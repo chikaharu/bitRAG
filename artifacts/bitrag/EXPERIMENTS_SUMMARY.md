@@ -37,6 +37,9 @@
 | H23 | xcorr[k] の peak 形状が類似度を表す | xcorr分布 | 類似=肩広(0.099), 自己=鋭鋒(0.363) | ✅ |
 | H24 | local+shift+global統合でOOV全段階を補完 | 3レベル統合 | 完全OOV 到達1→210 部分OOV 到達2→210 | ✅ |
 | H26 | 双方向伝播の交差でk=2〜4の意味経路を意図的に設計できる | v_fwd×v_bwd 橋渡しgram | 3経路再現 df:2≤df≤52 idf:avg=3.68 | ✅ |
+| H27 | M^k収束先は主題ベクトルに対応する | power method / eigenvector | top-20 tag Jaccard=0.70, Pearson=0.42 | △ |
+| H28 | xcorr集中度はハブ度を定式化できる | xcorr peak / hubness | 実験設計中 | － |
+| H32 | 疎検索ベンチで実用速度が出る | SparseDocBits / InvertedIndex | 疎Jaccard 0.18µs, 疎Shift 0.42µs | ✅ |
 
 ---
 
