@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "bitRAG — Bit Operation Semantic Space"
+version = "1.0.0"
+id = "artifacts/bitrag"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 19795
+
+[services.development]
+run = "pnpm --filter @workspace/bitrag run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/bitrag", "run", "build" ]
+publicDir = "artifacts/bitrag/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "19795"
+BASE_PATH = "/"

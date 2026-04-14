@@ -25,3 +25,22 @@ pnpm workspace monorepo using TypeScript. Each package manages its own dependenc
 - `pnpm --filter @workspace/api-server run dev` — run API server locally
 
 See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details.
+
+## Artifacts
+
+### bitRAG (`artifacts/bitrag`)
+- **Type**: React + Vite (frontend-only, no backend needed)
+- **Preview path**: `/`
+- **Port**: 19795
+- **Purpose**: Interactive educational app demonstrating bitRAG-style text generation using only set/bit operations (OR, XOR, AND, SUB). No neural networks.
+- **Key files**:
+  - `src/lib/corpus.ts` — built-in Japanese literary corpus, tag system, set operations, IDF scoring
+  - `src/lib/bitVector.ts` — bit vector encoding/decoding utilities
+  - `src/pages/BitRagPage.tsx` — main interactive page
+  - `src/components/BitVectorDisplay.tsx` — visual bit grid + tag chips
+  - `src/components/OpSelector.tsx` — OR/XOR/AND/SUB operation selector
+  - `src/components/FictionToggle.tsx` — 虚構 (fiction/noise) layer toggles
+  - `src/components/ScorePanel.tsx` — IDF-weighted top-k scoring display
+  - `src/components/GeneratedOutput.tsx` — generated text output
+  - `src/components/ExplainerPanel.tsx` — educational explainer accordion
+  - `src/components/PipelineVisualizer.tsx` — 虚構×データ×データ×虚構 pipeline diagram

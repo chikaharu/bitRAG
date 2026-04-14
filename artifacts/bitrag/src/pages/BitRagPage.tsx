@@ -1,0 +1,381 @@
+import { useState, useCallback } from "react";
+import { Plus, Trash2, Zap, Moon, Sun, BookOpen } from "lucide-react";
+import type { OpType } from "@/lib/corpus";
+import {
+  buildTagSet,
+  applyOp,
+  applyFiction,
+  retrieveTopK,
+  generateText,
+} from "@/lib/corpus";
+import { setToBitArray, hammingWeight } from "@/lib/bitVector";
+import { BitVectorDisplay } from "@/components/BitVectorDisplay";
+import { OpSelector } from "@/components/OpSelector";
+import { FictionToggle } from "@/components/FictionToggle";
+import { ScorePanel } from "@/components/ScorePanel";
+import { GeneratedOutput } from "@/components/GeneratedOutput";
+import { ExplainerPanel } from "@/components/ExplainerPanel";
+import { PipelineVisualizer } from "@/components/PipelineVisualizer";
+
+const PRESET_CONCEPTS = ["西遊記", "後悔", "失恋", "孤独", "自由", "愛", "戦い", "時間"];
+
+const PRESET_COMBOS = [
+  { concepts: ["西遊記", "失恋"], op: "OR" as OpType, label: "西遊記 ∪ 失恋" },
+  { concepts: ["孤独", "力"], op: "AND" as OpType, label: "孤独 ∩ 力" },
+  { concepts: ["愛", "後悔"], op: "XOR" as OpType, label: "愛 △ 後悔" },
+  { concepts: ["旅", "束縛"], op: "SUB" as OpType, label: "旅 \\ 束縛" },
+];
+
+interface ConceptEntry {
+  id: number;
+  text: string;
+}
+
+let _id = 0;
+const newEntry = (text = ""): ConceptEntry => ({ id: ++_id, text });
+
+export default function BitRagPage() {
+  const [concepts, setConcepts] = useState<ConceptEntry[]>([
+    newEntry("西遊記"),
+    newEntry("失恋"),
+  ]);
+  const [op, setOp] = useState<OpType>("OR");
+  const [fictBefore, setFictBefore] = useState(false);
+  const [fictBeforeIntensity, setFictBeforeIntensity] = useState(0.3);
+  const [fictAfter, setFictAfter] = useState(false);
+  const [fictAfterIntensity, setFictAfterIntensity] = useState(0.3);
+  const [topK, setTopK] = useState(6);
+  const [outputCount, setOutputCount] = useState(5);
+  const [isDark, setIsDark] = useState(false);
+  const [showExplainer, setShowExplainer] = useState(false);
+  const [isGenerated, setIsGenerated] = useState(false);
+
+  // Derived computation
+  const conceptTexts = concepts.map(c => c.text.trim()).filter(Boolean);
+
+  const rawTagSets = conceptTexts.map(buildTagSet);
+
+  const fictTagSets = rawTagSets.map(s =>
+    fictBefore ? applyFiction(s, fictBeforeIntensity) : s
+  );
+
+  let combined: Set<string>;
+  if (fictTagSets.length === 0) {
+    combined = new Set();
+  } else if (fictTagSets.length === 1) {
+    combined = fictTagSets[0];
+  } else {
+    combined = fictTagSets.slice(1).reduce(
+      (acc, s) => applyOp(acc, s, op),
+      fictTagSets[0]
+    );
+  }
+
+  const finalSet = fictAfter ? applyFiction(combined, fictAfterIntensity) : combined;
+
+  const scored = retrieveTopK(finalSet, topK);
+  const generated = isGenerated ? generateText(scored, outputCount) : [];
+
+  const handleGenerate = useCallback(() => {
+    setIsGenerated(true);
+  }, []);
+
+  const handleReset = useCallback(() => {
+    setIsGenerated(false);
+  }, []);
+
+  const addConcept = () => {
+    if (concepts.length < 4) {
+      setConcepts(c => [...c, newEntry()]);
+      setIsGenerated(false);
+    }
+  };
+
+  const removeConcept = (id: number) => {
+    setConcepts(c => c.filter(x => x.id !== id));
+    setIsGenerated(false);
+  };
+
+  const updateConcept = (id: number, text: string) => {
+    setConcepts(c => c.map(x => x.id === id ? { ...x, text } : x));
+    setIsGenerated(false);
+  };
+
+  const applyPreset = (combo: typeof PRESET_COMBOS[0]) => {
+    setConcepts(combo.concepts.map(t => newEntry(t)));
+    setOp(combo.op);
+    setIsGenerated(false);
+  };
+
+  const toggleDark = () => {
+    setIsDark(d => {
+      const next = !d;
+      document.documentElement.classList.toggle("dark", next);
+      return next;
+    });
+  };
+
+  const inputSizes = rawTagSets.map(s => hammingWeight(setToBitArray(s)));
+  const fictBitSets = rawTagSets.map(s => applyFiction(s, fictBeforeIntensity));
+  const fictBeforeSize = fictTagSets.reduce((sum, s) => sum + hammingWeight(setToBitArray(s)), 0);
+  const resultSize = hammingWeight(setToBitArray(combined));
+  const fictAfterSize = hammingWeight(setToBitArray(finalSet));
+
+  return (
+    <div className="min-h-screen bg-background text-foreground">
+      {/* Header */}
+      <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur-sm">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground text-sm font-bold">
+              b
+            </div>
+            <div>
+              <h1 className="text-sm font-bold text-foreground leading-tight">bitRAG</h1>
+              <p className="text-[10px] text-muted-foreground font-mono">bit演算だけで仮想データ空間を作る</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowExplainer(v => !v)}
+              data-testid="toggle-explainer"
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors
+                ${showExplainer ? "bg-primary/10 text-primary" : "bg-muted/60 text-muted-foreground hover:bg-muted"}`}
+            >
+              <BookOpen size={13} />
+              仕組み
+            </button>
+            <button
+              onClick={toggleDark}
+              data-testid="toggle-dark"
+              className="p-2 rounded-lg bg-muted/60 text-muted-foreground hover:bg-muted transition-colors"
+            >
+              {isDark ? <Sun size={14} /> : <Moon size={14} />}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+
+        {/* Pipeline visualizer */}
+        <PipelineVisualizer
+          concepts={conceptTexts}
+          op={op}
+          fictBefore={fictBefore}
+          fictAfter={fictAfter}
+          resultSize={resultSize}
+          inputSizes={inputSizes}
+          fictBeforeSize={fictBeforeSize}
+          fictAfterSize={fictAfterSize}
+          isGenerated={isGenerated}
+        />
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+          {/* LEFT: Input + Controls */}
+          <div className="lg:col-span-1 space-y-4">
+
+            {/* Preset quick starts */}
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">プリセット</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {PRESET_COMBOS.map(combo => (
+                  <button
+                    key={combo.label}
+                    onClick={() => applyPreset(combo)}
+                    data-testid={`preset-${combo.label}`}
+                    className="text-[10px] font-mono px-2 py-1.5 rounded-md bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors text-left truncate"
+                  >
+                    {combo.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Concept inputs */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">コンセプト入力</p>
+                {concepts.length < 4 && (
+                  <button
+                    onClick={addConcept}
+                    data-testid="add-concept"
+                    className="flex items-center gap-1 text-[10px] text-primary hover:text-primary/80 transition-colors"
+                  >
+                    <Plus size={11} /> 追加
+                  </button>
+                )}
+              </div>
+              <div className="space-y-2">
+                {concepts.map((c, i) => (
+                  <div key={c.id} className="relative" data-testid={`concept-wrapper-${i}`}>
+                    <input
+                      type="text"
+                      value={c.text}
+                      onChange={e => updateConcept(c.id, e.target.value)}
+                      placeholder={PRESET_CONCEPTS[i % PRESET_CONCEPTS.length]}
+                      data-testid={`concept-input-${i}`}
+                      className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-jp placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring pr-8 transition-shadow"
+                    />
+                    {concepts.length > 1 && (
+                      <button
+                        onClick={() => removeConcept(c.id)}
+                        data-testid={`remove-concept-${i}`}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-destructive transition-colors"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Operation selector */}
+            <OpSelector value={op} onChange={v => { setOp(v); setIsGenerated(false); }} />
+
+            {/* Fiction toggles — 虚構×データ×データ×虚構 */}
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                虚構レイヤー <span className="font-mono text-[10px]">虚構×データ×データ×虚構</span>
+              </p>
+              <FictionToggle
+                label="入力前に適用"
+                enabled={fictBefore}
+                intensity={fictBeforeIntensity}
+                onToggle={v => { setFictBefore(v); setIsGenerated(false); }}
+                onIntensity={v => { setFictBeforeIntensity(v); setIsGenerated(false); }}
+                position="before"
+              />
+              <FictionToggle
+                label="演算後に適用"
+                enabled={fictAfter}
+                intensity={fictAfterIntensity}
+                onToggle={v => { setFictAfter(v); setIsGenerated(false); }}
+                onIntensity={v => { setFictAfterIntensity(v); setIsGenerated(false); }}
+                position="after"
+              />
+            </div>
+
+            {/* Parameters */}
+            <div className="space-y-3 rounded-lg border border-border bg-card p-3">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">パラメータ</p>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs text-muted-foreground">Top-k 検索数</label>
+                  <span className="font-mono text-xs text-foreground">{topK}</span>
+                </div>
+                <input
+                  type="range" min={3} max={12} step={1} value={topK}
+                  onChange={e => { setTopK(+e.target.value); setIsGenerated(false); }}
+                  data-testid="topk-slider"
+                  className="w-full h-1.5 rounded-full cursor-pointer"
+                  style={{ accentColor: "hsl(var(--primary))" }}
+                />
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs text-muted-foreground">出力フラグメント数</label>
+                  <span className="font-mono text-xs text-foreground">{outputCount}</span>
+                </div>
+                <input
+                  type="range" min={1} max={8} step={1} value={outputCount}
+                  onChange={e => { setOutputCount(+e.target.value); setIsGenerated(false); }}
+                  data-testid="output-count-slider"
+                  className="w-full h-1.5 rounded-full cursor-pointer"
+                  style={{ accentColor: "hsl(var(--primary))" }}
+                />
+              </div>
+            </div>
+
+            {/* Generate button */}
+            <button
+              onClick={isGenerated ? handleReset : handleGenerate}
+              disabled={conceptTexts.length === 0}
+              data-testid="generate-button"
+              className={`
+                w-full flex items-center justify-center gap-2 rounded-lg px-4 py-3 text-sm font-semibold
+                transition-all duration-200
+                ${conceptTexts.length === 0
+                  ? "bg-muted text-muted-foreground cursor-not-allowed"
+                  : isGenerated
+                    ? "bg-muted text-muted-foreground hover:bg-muted/80"
+                    : "bg-primary text-primary-foreground hover:opacity-90 shadow-md primary-glow"
+                }
+              `}
+            >
+              <Zap size={15} className={isGenerated ? "" : "text-yellow-300"} />
+              {isGenerated ? "リセット" : "テキスト生成"}
+            </button>
+
+          </div>
+
+          {/* MIDDLE: Bit vector visualization */}
+          <div className="lg:col-span-1 space-y-3">
+            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">ビットベクトル可視化</p>
+
+            {/* Individual concepts */}
+            {conceptTexts.map((c, i) => (
+              <BitVectorDisplay
+                key={i}
+                label={`入力 ${i + 1}: ${c}`}
+                tagSet={fictBefore ? (fictBitSets[i] ?? rawTagSets[i]) : rawTagSets[i]}
+                color={i === 0 ? "primary" : i === 1 ? "secondary" : i === 2 ? "accent" : "muted"}
+              />
+            ))}
+
+            {/* Operation indicator */}
+            {conceptTexts.length >= 2 && (
+              <div className="flex items-center justify-center py-1">
+                <div className="flex items-center gap-2 px-4 py-1.5 rounded-full border border-border bg-muted/40 text-xs font-mono font-bold text-muted-foreground">
+                  <span>{op}</span>
+                  <span className="text-muted-foreground/50">
+                    {op === "OR" ? "A ∪ B" : op === "AND" ? "A ∩ B" : op === "XOR" ? "A △ B" : "A \\ B"}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Combined result */}
+            <BitVectorDisplay
+              label={fictAfter ? `${op} 結果 + 虚構後` : `${op} 結果`}
+              tagSet={finalSet}
+              color="result"
+            />
+
+            {/* Stats comparison */}
+            {conceptTexts.length >= 2 && (
+              <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">演算統計</p>
+                {rawTagSets.map((s, i) => (
+                  <div key={i} className="flex items-center justify-between text-[10px] font-mono">
+                    <span className="text-muted-foreground">入力{i + 1} ビット数</span>
+                    <span className="text-foreground font-semibold">{hammingWeight(setToBitArray(s))}</span>
+                  </div>
+                ))}
+                <div className="border-t border-border pt-1 flex items-center justify-between text-[10px] font-mono">
+                  <span className="text-muted-foreground">結果ビット数</span>
+                  <span className="text-primary font-bold">{fictAfterSize}</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT: Scores + Output */}
+          <div className="lg:col-span-1 space-y-4">
+            <ScorePanel results={scored} tagSet={finalSet} />
+            <GeneratedOutput lines={generated} isAnimating={isGenerated} />
+          </div>
+        </div>
+
+        {/* Explainer panel */}
+        {showExplainer && (
+          <div className="animate-in fade-in slide-in-from-bottom-4 duration-300">
+            <ExplainerPanel />
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
