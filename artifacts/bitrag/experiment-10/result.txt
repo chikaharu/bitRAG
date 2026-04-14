@@ -1,0 +1,27 @@
+実験No.10 結果
+
+入力
+- クエリgram(≥2字): 13  vocab: 129  S行列: 13×129=1677セル
+- ユニーク文字数: 40  → u64 の 40/64 bit を使用（単一ワードで収まった）
+
+── bitmask 例 ──────────────────────────────
+gram    bitmask                 popcount
+伝西    0x0000000100000800      2
+水滸伝  0x0000000001800800      3
+比喩    0x0000000000404000      2
+
+── ベンチマーク（×20,000回） ────────────────
+手法        time    ns/matrix    ns/cell    speedup
+HashSet     6.67s   333,611 ns   198.9 ns   ─
+BitFloat    0.10s     5,079 ns     3.0 ns   65.7x
+BitInt      0.07s     3,524 ns     2.1 ns   94.7x
+
+── 正確性の確認 ─────────────────────────────
+HashSet vs BitFloat 最大誤差: 0.00e0  不一致: 0セル
+HashSet vs BitInt  threshold 不一致: 0セル
+スコアリング結果: 全7文書で完全一致 ✓
+
+── 速度の内訳 ───────────────────────────────
+HashSet:   198.9 ns/cell = ヒープアロケーション×2 + intersection + union
+BitFloat:    3.0 ns/cell = AND + OR + POPCNT×2 + 除算
+BitInt:      2.1 ns/cell = AND + OR + POPCNT×2 + 整数比較（除算なし）

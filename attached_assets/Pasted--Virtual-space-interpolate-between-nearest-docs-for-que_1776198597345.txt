@@ -1,0 +1,118 @@
+# Virtual space: interpolate between nearest docs for query, then project back via nearest neighbors and blend
+
+import re, random, math
+from collections import defaultdict, Counter
+
+def ngrams(text, n):
+    text = text.lower()
+    return [text[i:i+n] for i in range(len(text)-n+1)]
+
+def grams(text):
+    G=set()
+    for n in [2,3,4]:
+        G |= set(ngrams(text,n))
+    return G
+
+# load
+path = "/mnt/data/akutagawa_nested.json.txt"
+raw = open(path, encoding="utf-8").read()
+
+texts = re.split(r"[。！？\n]", raw)
+texts = [t.strip() for t in texts if len(t.strip()) > 5]
+random.seed(0)
+random.shuffle(texts)
+texts = texts[:600]
+
+G_list = [grams(t) for t in texts]
+
+# df/idf
+df = Counter()
+for G in G_list:
+    for g in G:
+        df[g] += 1
+N = len(G_list)
+idf = {g: math.log((N+1)/(df[g]+1)) + 1 for g in df}
+
+# inverted index
+inv = defaultdict(set)
+for i, G in enumerate(G_list):
+    for g in G:
+        inv[g].add(i)
+
+def score_set(Gq, Gi):
+    return sum(idf.get(g,0) for g in (Gq & Gi))
+
+def topk_docs(Gq, k=10):
+    cand=set()
+    for g in Gq:
+        cand |= inv.get(g,set())
+    scored=[]
+    for i in cand:
+        s=score_set(Gq, G_list[i])
+        if s>0:
+            scored.append((s,i))
+    scored.sort(reverse=True)
+    return scored[:k]
+
+def interpolate_sets(Gi, Gj, alpha=0.5):
+    # weighted union by idf thresholding
+    # keep grams that are strong in either with weighting
+    # simulate interpolation: keep intersection + top idf from symmetric diff
+    inter = Gi & Gj
+    sym = (Gi | Gj) - inter
+    # rank sym by idf and keep top fraction
+    sym_sorted = sorted(list(sym), key=lambda g: -idf.get(g,0))
+    k = max(1, int(len(sym_sorted)*alpha))
+    return inter | set(sym_sorted[:k])
+
+def retrieve_from_set(Gq, topk=5):
+    cand=set()
+    for g in Gq:
+        cand |= inv.get(g,set())
+    scored=[]
+    for i in cand:
+        s=score_set(Gq, G_list[i])
+        if s>0:
+            scored.append((s,i))
+    scored.sort(reverse=True)
+    top=scored[:topk]
+    lines=[texts[i][:60] for _,i in top]
+    blend="。".join([texts[i][:40] for _,i in top[:3]])
+    return lines, blend
+
+# Query
+q = "西遊記 後悔 失恋"
+Gq = grams(q)
+
+# get top docs for two anchors: "西遊記" and "後悔 失恋"
+G_w = grams("西遊記")
+G_e = grams("後悔 失恋")
+
+top_w = topk_docs(G_w, k=5)
+top_e = topk_docs(G_e, k=5)
+
+# pick best anchors if available
+Gi = G_list[top_w[0][1]] if top_w else Gq
+Gj = G_list[top_e[0][1]] if top_e else Gq
+
+# create virtual sets with different alphas
+alphas = [0.3, 0.5, 0.7]
+
+print("=== Virtual Space Interpolation ===\n")
+print("[Anchors]")
+if top_w:
+    print("W:", texts[top_w[0][1]][:80])
+if top_e:
+    print("E:", texts[top_e[0][1]][:80])
+print()
+
+for a in alphas:
+    Gv = interpolate_sets(Gi, Gj, alpha=a)
+    lines, blend = retrieve_from_set(Gv)
+    print(f"[alpha={a}]")
+    print("Top hits:")
+    for l in lines:
+        print("-", l)
+    print("\nBlend:")
+    print(blend)
+    print("="*60)
