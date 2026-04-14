@@ -38,7 +38,7 @@ interface ConceptEntry {
 let _id = 0;
 const newEntry = (text = ""): ConceptEntry => ({ id: ++_id, text });
 
-export default function BitRagPage() {
+export default function BitRagPage({ hideHeader = false }: { hideHeader?: boolean }) {
   const [concepts, setConcepts] = useState<ConceptEntry[]>([
     newEntry("悲しみ"),
     newEntry("愛"),
@@ -139,21 +139,58 @@ export default function BitRagPage() {
   const fictAfterSize = finalSet.size;
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      {/* Header */}
-      <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur-sm">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground text-sm font-bold">
-              b
+    <div className={hideHeader ? "" : "min-h-screen bg-background text-foreground"}>
+      {/* Header — only when rendered standalone */}
+      {!hideHeader && (
+        <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur-sm">
+          <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground text-sm font-bold">
+                b
+              </div>
+              <div>
+                <h1 className="text-sm font-bold text-foreground leading-tight">bitRAG</h1>
+                <p className="text-[10px] text-muted-foreground font-mono">芥川龍之介作品集コーパス × bit演算</p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-sm font-bold text-foreground leading-tight">bitRAG</h1>
-              <p className="text-[10px] text-muted-foreground font-mono">芥川龍之介作品集コーパス × bit演算</p>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center rounded-lg border border-border overflow-hidden text-[10px] font-mono">
+                <button
+                  onClick={() => { setStructuredMode(false); setIsGenerated(false); }}
+                  data-testid="mode-free"
+                  className={`px-2.5 py-1.5 transition-colors ${!structuredMode ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                >自由</button>
+                <button
+                  onClick={() => { setStructuredMode(true); setIsGenerated(false); }}
+                  data-testid="mode-structured"
+                  className={`px-2.5 py-1.5 transition-colors ${structuredMode ? "bg-orange-500 text-white" : "text-muted-foreground hover:text-foreground"}`}
+                >虚構×D×D×虚構</button>
+              </div>
+              <button
+                onClick={() => setShowExplainer(v => !v)}
+                data-testid="toggle-explainer"
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors
+                  ${showExplainer ? "bg-primary/10 text-primary" : "bg-muted/60 text-muted-foreground hover:bg-muted"}`}
+              >
+                <BookOpen size={13} />
+                仕組み
+              </button>
+              <button
+                onClick={toggleDark}
+                data-testid="toggle-dark"
+                className="p-2 rounded-lg bg-muted/60 text-muted-foreground hover:bg-muted transition-colors"
+              >
+                {isDark ? <Sun size={14} /> : <Moon size={14} />}
+              </button>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {/* モード切替 */}
+        </header>
+      )}
+
+      {/* Sub-header controls when embedded in AppShell */}
+      {hideHeader && (
+        <div className="border-b border-border bg-background/90 backdrop-blur-sm">
+          <div className="max-w-7xl mx-auto px-4 py-2 flex items-center gap-2">
             <div className="flex items-center rounded-lg border border-border overflow-hidden text-[10px] font-mono">
               <button
                 onClick={() => { setStructuredMode(false); setIsGenerated(false); }}
@@ -175,16 +212,9 @@ export default function BitRagPage() {
               <BookOpen size={13} />
               仕組み
             </button>
-            <button
-              onClick={toggleDark}
-              data-testid="toggle-dark"
-              className="p-2 rounded-lg bg-muted/60 text-muted-foreground hover:bg-muted transition-colors"
-            >
-              {isDark ? <Sun size={14} /> : <Moon size={14} />}
-            </button>
           </div>
         </div>
-      </header>
+      )}
 
       <main className="max-w-7xl mx-auto px-4 py-6 space-y-6">
 

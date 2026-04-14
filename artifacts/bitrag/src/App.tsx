@@ -1,15 +1,93 @@
+import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import BitRagPage from "@/pages/BitRagPage";
+import HypothesisGraphPage from "@/pages/HypothesisGraphPage";
+import { GitBranch, Cpu, Moon, Sun } from "lucide-react";
 
 const queryClient = new QueryClient();
+
+type Page = "bitrag" | "hypothesis";
+
+function AppShell() {
+  const [page, setPage] = useState<Page>("bitrag");
+  const [isDark, setIsDark] = useState(false);
+
+  const toggleDark = () => {
+    setIsDark(d => {
+      const next = !d;
+      document.documentElement.classList.toggle("dark", next);
+      return next;
+    });
+  };
+
+  return (
+    <div className="min-h-screen bg-background text-foreground">
+      {/* Shared top nav */}
+      <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur-sm">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
+          {/* Logo */}
+          <div className="flex items-center gap-3">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground text-sm font-bold">
+              b
+            </div>
+            <div>
+              <h1 className="text-sm font-bold text-foreground leading-tight">bitRAG</h1>
+              <p className="text-[10px] text-muted-foreground font-mono">芥川龍之介作品集コーパス × bit演算</p>
+            </div>
+          </div>
+
+          {/* Tab navigation */}
+          <div className="flex items-center gap-2">
+            <div className="flex items-center rounded-lg border border-border overflow-hidden text-[11px] font-medium">
+              <button
+                onClick={() => setPage("bitrag")}
+                data-testid="tab-bitrag"
+                className={`flex items-center gap-1.5 px-3 py-1.5 transition-colors ${
+                  page === "bitrag"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Cpu size={12} />
+                ビットRAG
+              </button>
+              <button
+                onClick={() => setPage("hypothesis")}
+                data-testid="tab-hypothesis"
+                className={`flex items-center gap-1.5 px-3 py-1.5 transition-colors ${
+                  page === "hypothesis"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <GitBranch size={12} />
+                仮説グラフ
+              </button>
+            </div>
+
+            <button
+              onClick={toggleDark}
+              data-testid="toggle-dark-global"
+              className="p-2 rounded-lg bg-muted/60 text-muted-foreground hover:bg-muted transition-colors"
+            >
+              {isDark ? <Sun size={14} /> : <Moon size={14} />}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {page === "bitrag" ? <BitRagPage hideHeader /> : <HypothesisGraphPage />}
+    </div>
+  );
+}
 
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <BitRagPage />
+        <AppShell />
         <Toaster />
       </TooltipProvider>
     </QueryClientProvider>
