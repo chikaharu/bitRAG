@@ -5,6 +5,7 @@ pub mod idf;
 pub mod matrix;
 pub mod eval;
 pub mod scorer;
+pub mod sparse;
 
 pub use corpus::load_corpus;
 pub use ngram::{ngrams, gram_set};
