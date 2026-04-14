@@ -1,0 +1,10 @@
+[package]
+name = "bitrag_exp31"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bitrag-core = { path = "../../bitrag-core", features = ["avx2"] }
+
+[profile.release]
+opt-level = 3

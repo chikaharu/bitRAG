@@ -6,3 +6,6 @@ edition = "2021"
 [lib]
 name = "bitrag_core"
 path = "src/lib.rs"
+
+[features]
+avx2 = []
