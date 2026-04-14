@@ -204,3 +204,47 @@ pub fn precision_at_k(gold: &[usize], pred: &[usize], k: usize) -> f64 {
     let p: std::collections::HashSet<usize> = pred.iter().take(k).copied().collect();
     g.intersection(&p).count() as f64 / k as f64
 }
+
+// ── OOV 仮想トークン補完 ──────────────────────────────────────────────────
+
+/// クエリgramセット中の OOV gram をサブgram分解して vocab 内の仮想トークンを補完する
+/// 戦略: OOV gram の全連続部分列(長さ n-1 から 1)を試し、vocab にあるものを追加
+/// (仮想トークン: 存在しないgramを vocab 内の最近傍文字列に橋渡し)
+pub fn oov_virtual_shift(
+    query_grams: &std::collections::BTreeSet<String>,
+    vocab_terms: &[String],
+) -> std::collections::BTreeSet<String> {
+    let vocab_set: std::collections::HashSet<&str> =
+        vocab_terms.iter().map(|s| s.as_str()).collect();
+    let mut result = query_grams.clone();
+    for g in query_grams {
+        if vocab_set.contains(g.as_str()) { continue; }
+        let ch: Vec<char> = g.chars().collect();
+        // サブgram: 長さ n-1 → 1 の全連続部分列を vocab で探す
+        let mut found = false;
+        'outer: for sub_len in (1..ch.len()).rev() {
+            for start in 0..=(ch.len() - sub_len) {
+                let sub: String = ch[start..start+sub_len].iter().collect();
+                if vocab_set.contains(sub.as_str()) {
+                    result.insert(sub);
+                    found = true;
+                    if sub_len < ch.len() - 1 { break 'outer; } // 1段階小さいサブで発見
+                }
+            }
+            if found { break; }
+        }
+    }
+    result
+}
+
+/// OOV 率 (vocab に存在しない gram の割合)
+pub fn oov_rate(
+    query_grams: &std::collections::BTreeSet<String>,
+    vocab_terms: &[String],
+) -> f64 {
+    if query_grams.is_empty() { return 1.0; }
+    let vocab_set: std::collections::HashSet<&str> =
+        vocab_terms.iter().map(|s| s.as_str()).collect();
+    let oov = query_grams.iter().filter(|g| !vocab_set.contains(g.as_str())).count();
+    oov as f64 / query_grams.len() as f64
+}
