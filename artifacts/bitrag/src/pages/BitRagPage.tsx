@@ -2,7 +2,7 @@ import { useState, useCallback } from "react";
 import { Plus, Trash2, Zap, Moon, Sun, BookOpen } from "lucide-react";
 import type { OpType } from "@/lib/corpus";
 import {
-  buildTagSet,
+  buildGramSet,
   applyOp,
   applyFiction,
   retrieveTopK,
@@ -10,7 +10,7 @@ import {
   connectFragments,
   buildVirtualSpace,
 } from "@/lib/corpus";
-import { setToBitArray, hammingWeight } from "@/lib/bitVector";
+import { gramSetToBitArray, hammingWeight } from "@/lib/bitVector";
 import { BitVectorDisplay } from "@/components/BitVectorDisplay";
 import { OpSelector } from "@/components/OpSelector";
 import { FictionToggle } from "@/components/FictionToggle";
@@ -65,7 +65,7 @@ export default function BitRagPage() {
   // Derived computation
   const conceptTexts = concepts.map(c => c.text.trim()).filter(Boolean);
 
-  const rawTagSets = conceptTexts.map(buildTagSet);
+  const rawTagSets = conceptTexts.map(buildGramSet);
 
   const fictTagSets = rawTagSets.map(s =>
     fictBefore ? applyFiction(s, fictBeforeIntensity) : s
@@ -132,11 +132,11 @@ export default function BitRagPage() {
     });
   };
 
-  const inputSizes = rawTagSets.map(s => hammingWeight(setToBitArray(s)));
+  const inputSizes = rawTagSets.map(s => s.size);
   const fictBitSets = rawTagSets.map(s => applyFiction(s, fictBeforeIntensity));
-  const fictBeforeSize = fictTagSets.reduce((sum, s) => sum + hammingWeight(setToBitArray(s)), 0);
-  const resultSize = hammingWeight(setToBitArray(combined));
-  const fictAfterSize = hammingWeight(setToBitArray(finalSet));
+  const fictBeforeSize = fictTagSets.reduce((sum, s) => sum + s.size, 0);
+  const resultSize = combined.size;
+  const fictAfterSize = finalSet.size;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -507,7 +507,7 @@ export default function BitRagPage() {
                     {rawTagSets.map((s, i) => (
                       <div key={i} className="flex items-center justify-between text-[10px] font-mono">
                         <span className="text-muted-foreground">入力{i + 1} ビット数</span>
-                        <span className="text-foreground font-semibold">{hammingWeight(setToBitArray(s))}</span>
+                        <span className="text-foreground font-semibold">{s.size}</span>
                       </div>
                     ))}
                     <div className="border-t border-border pt-1 flex items-center justify-between text-[10px] font-mono">

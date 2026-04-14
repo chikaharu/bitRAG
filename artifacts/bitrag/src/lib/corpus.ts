@@ -321,38 +321,114 @@ export interface ScoredFragment {
   matchedTags: string[];
 }
 
-export function idfScore(tag: string): number {
-  const N = CORPUS.length;
-  const df = CORPUS.filter(f => f.tags.includes(tag)).length;
-  if (df === 0) return 0;
-  return Math.log((N + 1) / (df + 1)) + 1;
+// ── N-gram エンジン ──────────────────────────────────────────────────
+
+/**
+ * テキストから文字レベルのn-gram集合を生成（n=1,2,3,4）
+ * 例: "後悔" → {"後","悔","後悔"}  単字入力（愛,心 など）もn=1でカバー
+ */
+export function extractGrams(text: string, ns: number[] = [1, 2, 3, 4]): Set<string> {
+  const chars = Array.from(text.replace(/[\s　]/g, "").toLowerCase());
+  const grams = new Set<string>();
+  for (const n of ns) {
+    for (let i = 0; i <= chars.length - n; i++) {
+      grams.add(chars.slice(i, i + n).join(""));
+    }
+  }
+  return grams;
 }
 
-export function retrieveTopK(tagSet: Set<string>, k = 8): ScoredFragment[] {
-  const scored: ScoredFragment[] = CORPUS.map(frag => {
-    const matched = frag.tags.filter(t => tagSet.has(t));
-    const score = matched.reduce((sum, t) => sum + idfScore(t), 0);
-    return { fragment: frag, score, matchedTags: matched };
+// 遅延計算キャッシュ
+let _gramIDF: Map<string, number> | null = null;
+let _corpusGrams: Set<string>[] | null = null;
+
+function getCorpusGrams(): Set<string>[] {
+  if (!_corpusGrams) {
+    _corpusGrams = CORPUS.map(f => extractGrams(f.text));
+  }
+  return _corpusGrams;
+}
+
+/** コーパス全テキストからgramのIDF辞書を構築（初回のみ計算） */
+export function getGramIDF(): Map<string, number> {
+  if (_gramIDF) return _gramIDF;
+  const corpusGrams = getCorpusGrams();
+  const df = new Map<string, number>();
+  const N = CORPUS.length;
+  for (const grams of corpusGrams) {
+    for (const g of grams) df.set(g, (df.get(g) ?? 0) + 1);
+  }
+  const idf = new Map<string, number>();
+  for (const [g, freq] of df) {
+    idf.set(g, Math.log((N + 1) / (freq + 1)) + 1);
+  }
+  _gramIDF = idf;
+  return idf;
+}
+
+/** ユーザー入力テキスト → gramセット（コーパス語彙にある grams のみ） */
+export function buildGramSet(text: string): Set<string> {
+  const idf = getGramIDF();
+  const grams = extractGrams(text);
+  const result = new Set<string>();
+  for (const g of grams) {
+    if (idf.has(g)) result.add(g);
+  }
+  return result.size > 0 ? result : grams; // 語彙外でもrawgramを返す
+}
+
+/** gram の IDF スコア */
+export function gramIdfScore(gram: string): number {
+  return getGramIDF().get(gram) ?? 0;
+}
+
+/** gram IDF をそのまま tag API 互換として export（ScorePanel用） */
+export function idfScore(gram: string): number {
+  return gramIdfScore(gram);
+}
+
+/** gram集合ベースのTOP-K検索（タグ検索に置き換え） */
+export function retrieveTopK(gramSet: Set<string>, k = 8): ScoredFragment[] {
+  const corpusGrams = getCorpusGrams();
+  const idf = getGramIDF();
+
+  const scored: ScoredFragment[] = CORPUS.map((frag, i) => {
+    const fragGrams = corpusGrams[i];
+    const matched: string[] = [];
+    for (const g of gramSet) {
+      if (fragGrams.has(g)) matched.push(g);
+    }
+    // マッチgram をIDF降順でソート（表示用上位5件）
+    matched.sort((a, b) => (idf.get(b) ?? 0) - (idf.get(a) ?? 0));
+    const score = matched.reduce((sum, g) => sum + (idf.get(g) ?? 0), 0);
+    return { fragment: frag, score, matchedTags: matched.slice(0, 5) };
   });
+
   return scored
     .filter(s => s.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, k);
 }
 
-export function applyFiction(tagSet: Set<string>, intensity: number): Set<string> {
-  const result = new Set<string>(tagSet);
-  const allTagArr = ALL_TAGS.filter(t => !tagSet.has(t));
-  const numAdd = Math.floor(intensity * 4);
-  const numRemove = Math.floor(intensity * 2);
-  for (let i = 0; i < numAdd && i < allTagArr.length; i++) {
-    const idx = (i * 7 + 13) % allTagArr.length;
-    result.add(allTagArr[idx]);
+/** gram語彙からランダムにgramを追加/削除して「虚構」ノイズを注入 */
+export function applyFiction(gramSet: Set<string>, intensity: number): Set<string> {
+  const result = new Set<string>(gramSet);
+  const idf = getGramIDF();
+
+  // 高IDF（希少）gramを候補として取得
+  const vocab = [...idf.keys()]
+    .filter(g => !gramSet.has(g))
+    .sort((a, b) => (idf.get(b) ?? 0) - (idf.get(a) ?? 0));
+
+  const numAdd    = Math.floor(intensity * 8);
+  const numRemove = Math.floor(intensity * 4);
+
+  for (let i = 0; i < numAdd && i < vocab.length; i++) {
+    result.add(vocab[(i * 7 + 13) % vocab.length]);
   }
   const arr = Array.from(result);
   for (let i = 0; i < numRemove && arr.length > 1; i++) {
-    const idx = (i * 5 + 3) % arr.length;
-    result.delete(arr[idx]);
+    result.delete(arr[(i * 5 + 3) % arr.length]);
   }
   return result;
 }
@@ -433,11 +509,11 @@ export function buildVirtualSpace(params: VirtualParams): {
   steps: VirtualStep[];
   inputs: { f1: Set<string>; d1: Set<string>; d2: Set<string>; f2: Set<string>; noise: Set<string> };
 } {
-  const f1    = buildTagSet(params.f1);
-  const d1    = buildTagSet(params.d1);
-  const d2    = buildTagSet(params.d2);
-  const f2    = buildTagSet(params.f2);
-  const noise = params.noise ? buildTagSet(params.noise) : new Set<string>();
+  const f1    = buildGramSet(params.f1);
+  const d1    = buildGramSet(params.d1);
+  const d2    = buildGramSet(params.d2);
+  const f2    = buildGramSet(params.f2);
+  const noise = params.noise ? buildGramSet(params.noise) : new Set<string>();
 
   // 固定パイプライン: OR → XOR → SUB → XOR
   const s1 = applyOp(d1, d2, "OR");                                  // データ融合
