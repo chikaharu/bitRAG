@@ -1,0 +1,1 @@
+../../bible/es_corpus.txt

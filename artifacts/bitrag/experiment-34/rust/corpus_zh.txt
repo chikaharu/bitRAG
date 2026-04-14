@@ -1,0 +1,1 @@
+../../bible/zh_corpus.txt
