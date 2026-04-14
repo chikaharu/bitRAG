@@ -4,12 +4,11 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import BitRagPage from "@/pages/BitRagPage";
 import HypothesisGraphPage from "@/pages/HypothesisGraphPage";
-import ExperimentsPage from "@/pages/ExperimentsPage";
-import { GitBranch, Cpu, Moon, Sun, FlaskConical } from "lucide-react";
+import { GitBranch, Cpu, Moon, Sun } from "lucide-react";
 
 const queryClient = new QueryClient();
 
-type Page = "bitrag" | "hypothesis" | "experiments";
+type Page = "bitrag" | "hypothesis";
 
 function AppShell() {
   const [page, setPage] = useState<Page>("bitrag");
@@ -25,10 +24,8 @@ function AppShell() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      {/* Shared top nav */}
       <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur-sm">
         <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
-          {/* Logo */}
           <div className="flex items-center gap-3">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground text-sm font-bold">
               b
@@ -39,7 +36,6 @@ function AppShell() {
             </div>
           </div>
 
-          {/* Tab navigation */}
           <div className="flex items-center gap-2">
             <div className="flex items-center rounded-lg border border-border overflow-hidden text-[11px] font-medium">
               <button
@@ -66,18 +62,6 @@ function AppShell() {
                 <GitBranch size={12} />
                 仮説グラフ
               </button>
-              <button
-                onClick={() => setPage("experiments")}
-                data-testid="tab-experiments"
-                className={`flex items-center gap-1.5 px-3 py-1.5 transition-colors ${
-                  page === "experiments"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <FlaskConical size={12} />
-                実験ログ
-              </button>
             </div>
 
             <button
@@ -93,7 +77,6 @@ function AppShell() {
 
       {page === "bitrag" && <BitRagPage hideHeader />}
       {page === "hypothesis" && <HypothesisGraphPage />}
-      {page === "experiments" && <ExperimentsPage />}
     </div>
   );
 }
