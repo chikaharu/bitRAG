@@ -176,6 +176,76 @@ impl DocBits {
         score / denom
     }
 
+    // ── 相互相関 (Cross-Correlation) ─────────────────────────────
+
+    /// bit 積の相互相関関数 (binary)
+    ///
+    /// conv[k] = popcount(A & (B << k))  for k = -max_k .. +max_k
+    ///
+    /// 解釈:
+    ///   k=0  → 完全一致 (標準 AND popcount)
+    ///   k>0  → B を k bit 右に "ずらして" A と突き合わせる
+    ///          ≡ 語彙インデックスが k だけ大きい gram のずれ許容一致
+    ///   k<0  → 逆方向シフト
+    ///
+    /// 返り値: Vec<(k, count)>  k = -max_k..=max_k 順
+    pub fn xcorr(&self, other: &Self, max_k: usize) -> Vec<(i32, u32)> {
+        let mut result = Vec::with_capacity(2 * max_k + 1);
+        for ki in -(max_k as i32)..=(max_k as i32) {
+            let shifted = if ki >= 0 {
+                other.shift_left(ki as usize)   // B << k → 右シフト方向で一致
+            } else {
+                other.shift_right((-ki) as usize)
+            };
+            let count: u32 = self.words.iter().zip(&shifted)
+                .map(|(a, b)| (a & b).count_ones()).sum();
+            result.push((ki, count));
+        }
+        result
+    }
+
+    /// IDF² 加重 相互相関関数
+    ///
+    /// conv_idf[k] = Σ_{g ∈ A ∩ shift_k(B)} idf(g)²
+    ///
+    /// k=0 の値が標準 IDF² 加重 intersection と一致する。
+    /// k≠0 では語彙的に隣接する gram も部分スコアとして拾う。
+    pub fn xcorr_idf(&self, other: &Self, idf_sq: &[f32], max_k: usize) -> Vec<(i32, f32)> {
+        let mut result = Vec::with_capacity(2 * max_k + 1);
+        for ki in -(max_k as i32)..=(max_k as i32) {
+            let shifted = if ki >= 0 {
+                other.shift_left(ki as usize)
+            } else {
+                other.shift_right((-ki) as usize)
+            };
+            let mut score = 0.0f32;
+            for w in 0..self.nw {
+                let base = w * 64;
+                let mut bits = self.words[w] & shifted[w];
+                while bits != 0 {
+                    let pos = bits.trailing_zeros() as usize;
+                    score += idf_sq[base + pos];
+                    bits &= bits - 1;
+                }
+            }
+            result.push((ki, score));
+        }
+        result
+    }
+
+    /// 相互相関から畳み込みスコアを計算する
+    ///
+    /// score = Σ_k decay^|k| · conv[k]  / norm
+    ///
+    /// xcorr の結果をそのまま渡す (binary or IDF)
+    pub fn xcorr_to_score(xcorr: &[(i32, f32)], decay: f32, norm: f32) -> f32 {
+        if norm < 1e-9 { return 0.0; }
+        let score: f32 = xcorr.iter()
+            .map(|(k, v)| decay.powi(k.abs()) * v)
+            .sum();
+        score / norm
+    }
+
     /// IDF² 加重 Shift 類似度
     ///
     /// 各シフト k で AND した bit 列を trailing_zeros で走査し
