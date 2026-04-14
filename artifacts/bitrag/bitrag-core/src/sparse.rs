@@ -2,30 +2,37 @@
 ///
 /// ## 設計思想
 ///
-/// 密 (DocBits): 18,499 gram → 290 u64 words/文書
-///   - AND: nw=290回の u64演算
-///   - メモリ: nw × 8 bytes × N文書 (Wikiスケールで87GB)
+/// 密 (DocBits): vocab_size gram → nw u64 words/文書
+///   - Jaccard: nw回のAND+popcount → O(nw × N)
+///   - メモリ: nw × 8 × N bytes (Wikiスケールで88GB)
 ///
 /// 疎 (SparseDocBits): 非ゼロgramインデックスのみ保持
-///   - 平均88 gram/文書 → 88 × 4 bytes = 352 bytes/文書
-///   - 1.4M文書: 352MB × 2 ≈ 700MB → RAMに乗る
+///   - 平均avg_gram/文書 → avg_gram × 4 bytes/文書
+///   - Jaccard: postingリスト走査 → O(|Q| × avg_df) ← Nに依存しない
 ///
-/// ## 転置インデックス (InvertedIndex)
+/// ## スコア統一 (E34の課題解決)
 ///
-/// gram_idx → [doc0, doc5, doc42, ...]  (ソート済みu32)
+/// 密: score = Σ_{g∈Q∩D} idf²(g) / Σ_{g∈Q∪D} idf²(g)  (IDF² Jaccard)
+/// 疎: inter[d] = ポスティングから集計
+///     union[d] = q_norm + doc_norms[d] - inter[d]
+///     score[d] = inter[d] / union[d]   ← 密と完全に一致
 ///
-/// クエリの全gramのポスティングリストを走査してスコアを集計する。
-/// O(|Q| × avg_df) — docの総数Nに依存しない。
+/// ## Shift スパース対応
+///
+/// 密: popcount(Q & (D << k)) → nw u64のシフト+AND
+/// 疎: Q中のgramg → postings[g±k] を参照
+///       decay^k × idf²(g) を該当文書に加算
+///     → InvertedIndexのポスティングをずらしてアクセス
+///     → O(|Q| × max_shift × avg_df)
 
-/// スパース文書表現: 非ゼロgramインデックスのみ (ソート済み)
+/// スパース文書表現: 非ゼロgramインデックスのみ (ソート済みu32)
 #[derive(Debug, Clone)]
 pub struct SparseDocBits {
-    /// ソート済みgramインデックス (u32で最大42億gram対応)
     pub indices: Vec<u32>,
 }
 
 impl SparseDocBits {
-    /// DocBitsから変換
+    /// DocBitsのwords配列から変換
     pub fn from_dense(words: &[u64]) -> Self {
         let mut indices = Vec::new();
         for (w, &word) in words.iter().enumerate() {
@@ -39,68 +46,38 @@ impl SparseDocBits {
         Self { indices }
     }
 
-    /// gramインデックスのスライスから構築
-    pub fn from_sorted(indices: Vec<u32>) -> Self {
-        Self { indices }
-    }
+    pub fn count(&self) -> usize { self.indices.len() }
+    pub fn memory_bytes(&self) -> usize { self.indices.len() * 4 }
 
-    /// popcount (gram数)
-    pub fn count(&self) -> usize {
-        self.indices.len()
-    }
-
-    /// メモリ使用量 (bytes)
-    pub fn memory_bytes(&self) -> usize {
-        self.indices.len() * 4
-    }
-
-    /// Intersection (AND) のgram数 — マージソート O(|A|+|B|)
-    pub fn intersection_count(&self, other: &Self) -> u32 {
-        let (mut i, mut j, mut cnt) = (0, 0, 0u32);
-        while i < self.indices.len() && j < other.indices.len() {
-            match self.indices[i].cmp(&other.indices[j]) {
-                std::cmp::Ordering::Equal => { cnt += 1; i += 1; j += 1; }
-                std::cmp::Ordering::Less  => { i += 1; }
-                std::cmp::Ordering::Greater => { j += 1; }
-            }
-        }
-        cnt
-    }
-
-    /// IDF² 加重 Intersection スコア
+    /// IDF² 加重 Intersection スコア — マージソート O(|A|+|B|)
     pub fn intersection_idf(&self, other: &Self, idf_sq: &[f32]) -> f32 {
-        let (mut i, mut j, mut score) = (0, 0, 0.0f32);
+        let (mut i, mut j, mut s) = (0, 0, 0.0f32);
         while i < self.indices.len() && j < other.indices.len() {
             match self.indices[i].cmp(&other.indices[j]) {
-                std::cmp::Ordering::Equal => {
-                    score += idf_sq[self.indices[i] as usize];
-                    i += 1; j += 1;
-                }
-                std::cmp::Ordering::Less  => { i += 1; }
+                std::cmp::Ordering::Equal   => { s += idf_sq[self.indices[i] as usize]; i += 1; j += 1; }
+                std::cmp::Ordering::Less    => { i += 1; }
                 std::cmp::Ordering::Greater => { j += 1; }
             }
         }
-        score
+        s
     }
 
     /// IDF² 加重 Union スコア
     pub fn union_idf(&self, other: &Self, idf_sq: &[f32]) -> f32 {
-        let (mut i, mut j, mut score) = (0, 0, 0.0f32);
+        let (mut i, mut j, mut s) = (0, 0, 0.0f32);
         while i < self.indices.len() || j < other.indices.len() {
             let a = self.indices.get(i).copied().unwrap_or(u32::MAX);
             let b = other.indices.get(j).copied().unwrap_or(u32::MAX);
             match a.cmp(&b) {
-                std::cmp::Ordering::Equal   => {
-                    score += idf_sq[a as usize]; i += 1; j += 1;
-                }
-                std::cmp::Ordering::Less    => { score += idf_sq[a as usize]; i += 1; }
-                std::cmp::Ordering::Greater => { score += idf_sq[b as usize]; j += 1; }
+                std::cmp::Ordering::Equal   => { s += idf_sq[a as usize]; i += 1; j += 1; }
+                std::cmp::Ordering::Less    => { s += idf_sq[a as usize]; i += 1; }
+                std::cmp::Ordering::Greater => { s += idf_sq[b as usize]; j += 1; }
             }
         }
-        score
+        s
     }
 
-    /// IDF² 加重 Jaccard = intersection_idf / union_idf
+    /// IDF² 加重 Jaccard — 密DocBitsと完全に一致するスコア
     pub fn jaccard_idf(&self, other: &Self, idf_sq: &[f32]) -> f32 {
         let inter = self.intersection_idf(other, idf_sq);
         let union = self.union_idf(other, idf_sq);
@@ -110,80 +87,155 @@ impl SparseDocBits {
 
 /// 転置インデックス: gram_idx → ソート済みdoc_idリスト
 ///
-/// クエリgramのポスティングリストを走査してスコアを集計する。
-/// N文書に対しO(N)ではなくO(|Q|×avg_df)で動作する。
+/// doc_norms[d] = Σ_{g∈D} idf²(g) を事前計算し
+/// Jaccard union を O(1) で求められる。
 pub struct InvertedIndex {
-    /// gram_idx → [doc_id, ...]  (ソート済みu32)
     postings: Vec<Vec<u32>>,
+    /// 文書ごとの IDF² 総和 (union計算用)
+    pub doc_norms: Vec<f32>,
     pub vocab_size: usize,
     pub n_docs: usize,
 }
 
 impl InvertedIndex {
-    /// コーパスから転置インデックスを構築
-    pub fn build(docs: &[SparseDocBits], vocab_size: usize) -> Self {
+    /// コーパスとidf_sqからインデックスを構築
+    pub fn build(docs: &[SparseDocBits], vocab_size: usize, idf_sq: &[f32]) -> Self {
         let mut postings = vec![Vec::new(); vocab_size];
+        let mut doc_norms = vec![0.0f32; docs.len()];
+
         for (doc_id, doc) in docs.iter().enumerate() {
             for &gram_idx in &doc.indices {
-                postings[gram_idx as usize].push(doc_id as u32);
+                let g = gram_idx as usize;
+                if g < vocab_size {
+                    postings[g].push(doc_id as u32);
+                    doc_norms[doc_id] += idf_sq[g];
+                }
             }
         }
-        Self { postings, vocab_size, n_docs: docs.len() }
+
+        Self { postings, doc_norms, vocab_size, n_docs: docs.len() }
     }
 
-    /// ポスティングリスト長 (= 文書頻度df)
     pub fn df(&self, gram_idx: usize) -> usize {
         self.postings.get(gram_idx).map(|p| p.len()).unwrap_or(0)
     }
 
-    /// クエリgramセットでIDF²加重スコアを集計し上位k件を返す
+    /// ── IDF² Jaccard クエリ (密と完全一致) ─────────────────────
     ///
-    /// アルゴリズム:
-    ///   scores: Vec<f32> (n_docs) をゼロ初期化
-    ///   各クエリgramのポスティングリストを走査して idf_sq を加算
-    ///   → O(|Q| × avg_df)  N文書全体のスキャン不要
-    pub fn query_idf(
+    /// inter[d] = Σ_{g∈Q∩D} idf²(g)  ← ポスティングから集計
+    /// union[d] = q_norm + doc_norms[d] - inter[d]
+    /// score[d] = inter[d] / union[d]
+    pub fn query_jaccard_idf(
         &self,
         query: &SparseDocBits,
         idf_sq: &[f32],
         k: usize,
     ) -> Vec<(u32, f32)> {
+        let q_norm: f32 = query.indices.iter()
+            .map(|&g| idf_sq.get(g as usize).copied().unwrap_or(0.0))
+            .sum();
+
+        let mut inter = vec![0.0f32; self.n_docs];
+        for &gram_idx in &query.indices {
+            let g = gram_idx as usize;
+            if g >= self.vocab_size { continue; }
+            let w = idf_sq[g];
+            for &doc_id in &self.postings[g] {
+                inter[doc_id as usize] += w;
+            }
+        }
+
+        let mut results: Vec<(u32, f32)> = inter.iter().enumerate()
+            .filter_map(|(d, &i)| {
+                if i < 1e-9 { return None; }
+                let u = q_norm + self.doc_norms[d] - i;
+                if u < 1e-9 { return None; }
+                Some((d as u32, i / u))
+            })
+            .collect();
+
+        results.sort_unstable_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+        results.truncate(k);
+        results
+    }
+
+    /// ── Shift + IDF² クエリ (疎xcorr) ──────────────────────────
+    ///
+    /// k=0: 通常Jaccard inter
+    /// k≥1: クエリgramgに対してpostings[g-k]とpostings[g+k]を参照
+    ///       decay^k × idf²(g) を該当文書に加算
+    ///
+    /// → 密のpopcount(Q & (D<<k))と等価
+    ///   (語彙インデックス±kずれたgramの一致を捕捉)
+    ///
+    /// union近似: q_norm + doc_norms[d] (k=0と同じ分母で正規化)
+    pub fn query_shift_idf(
+        &self,
+        query: &SparseDocBits,
+        idf_sq: &[f32],
+        max_shift: usize,
+        decay: f32,
+        k: usize,
+    ) -> Vec<(u32, f32)> {
+        let q_norm: f32 = query.indices.iter()
+            .map(|&g| idf_sq.get(g as usize).copied().unwrap_or(0.0))
+            .sum();
+
         let mut scores = vec![0.0f32; self.n_docs];
 
+        // k=0: 通常intersection
         for &gram_idx in &query.indices {
-            let idx = gram_idx as usize;
-            if idx >= self.vocab_size { continue; }
-            let w = idf_sq[idx];
-            for &doc_id in &self.postings[idx] {
+            let g = gram_idx as usize;
+            if g >= self.vocab_size { continue; }
+            let w = idf_sq[g];
+            for &doc_id in &self.postings[g] {
                 scores[doc_id as usize] += w;
             }
         }
 
-        // union 正規化 (クエリgramの idf_sq合計でスケーリング)
-        let q_norm: f32 = query.indices.iter()
-            .map(|&g| idf_sq[g as usize])
-            .sum();
-        if q_norm > 1e-9 {
-            for s in &mut scores { *s /= q_norm; }
+        // k=1..max_shift: ポスティングをg±shiftで参照
+        for shift in 1..=max_shift {
+            let wt = decay.powi(shift as i32);
+            for &gram_idx in &query.indices {
+                let g = gram_idx as usize;
+                let w = idf_sq.get(g).copied().unwrap_or(0.0) * wt;
+                if w < 1e-12 { continue; }
+
+                // 右シフト: D中のgram(g-shift)がQのgramgと"近傍一致"
+                if g >= shift {
+                    for &doc_id in &self.postings[g - shift] {
+                        scores[doc_id as usize] += w;
+                    }
+                }
+                // 左シフト: D中のgram(g+shift)がQのgramgと"近傍一致"
+                let gl = g + shift;
+                if gl < self.vocab_size {
+                    for &doc_id in &self.postings[gl] {
+                        scores[doc_id as usize] += w;
+                    }
+                }
+            }
         }
 
-        // top-k 選択 (部分ソート)
-        let mut indexed: Vec<(u32, f32)> = scores.into_iter()
-            .enumerate()
-            .filter(|&(_, s)| s > 1e-9)
-            .map(|(i, s)| (i as u32, s))
+        // union正規化: q_norm + doc_norms[d]
+        let mut results: Vec<(u32, f32)> = scores.iter().enumerate()
+            .filter_map(|(d, &s)| {
+                if s < 1e-9 { return None; }
+                let u = (q_norm + self.doc_norms[d]).max(s);
+                Some((d as u32, s / u))
+            })
             .collect();
-        indexed.sort_unstable_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
-        indexed.truncate(k);
-        indexed
+
+        results.sort_unstable_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+        results.truncate(k);
+        results
     }
 
-    /// インデックス統計
     pub fn stats(&self) -> IndexStats {
         let total_postings: usize = self.postings.iter().map(|p| p.len()).sum();
         let nonempty = self.postings.iter().filter(|p| !p.is_empty()).count();
         let avg_df = if nonempty > 0 { total_postings as f32 / nonempty as f32 } else { 0.0 };
-        let mem_bytes = total_postings * 4 + self.postings.len() * 24; // 24 = Vec overhead
+        let mem_bytes = total_postings * 4 + self.postings.len() * 24;
         IndexStats { vocab_size: self.vocab_size, n_docs: self.n_docs,
             nonempty_grams: nonempty, total_postings, avg_df, mem_bytes }
     }
@@ -199,39 +251,30 @@ pub struct IndexStats {
     pub mem_bytes: usize,
 }
 
-/// Wikiスケールでのメモリ・速度を外挿するシミュレーター
+/// Wikiスケール外挿シミュレーター
 pub struct ScaleSimulator;
 
 impl ScaleSimulator {
-    /// N文書・V語彙・avg_gramで密/疎のコストを推定する
     pub fn estimate(n_docs: usize, vocab: usize, avg_gram: usize) -> ScaleEstimate {
-        // 密表現
         let nw = (vocab + 63) / 64;
         let dense_mem_bytes = n_docs * nw * 8;
-        let dense_query_ops = n_docs as u64 * nw as u64; // AND+popcount ops
+        let dense_query_ops = n_docs as u64 * nw as u64;
 
-        // 疎表現
         let sparse_mem_bytes = n_docs * avg_gram * 4;
         let avg_df = (n_docs * avg_gram) as f64 / vocab as f64;
-        let sparse_query_ops = (avg_gram as f64 * avg_df) as u64; // ポスティング走査
+        let sparse_query_ops = (avg_gram as f64 * avg_df) as u64;
 
-        // 密クエリ時間 (スカラー: 4億ops/s、SIMD: 32億ops/s)
         let dense_ms_scalar = dense_query_ops as f64 / 400_000_000.0 * 1000.0;
-        let dense_ms_simd   = dense_query_ops as f64 / 3_200_000_000.0 * 1000.0;
-        // メモリ帯域上限 (DDR5 50GB/s)
         let dense_ms_membw  = dense_mem_bytes as f64 / 50_000_000_000.0 * 1000.0;
         let dense_ms_actual = dense_ms_scalar.max(dense_ms_membw);
-        let dense_ms_simd_actual = dense_ms_simd.max(dense_ms_membw);
 
-        // 疎クエリ時間 (マージ走査: 10億ops/s)
         let sparse_ms = sparse_query_ops as f64 / 1_000_000_000.0 * 1000.0;
 
         ScaleEstimate {
             n_docs, vocab, avg_gram, nw,
             dense_mem_gb: dense_mem_bytes as f64 / 1e9,
             sparse_mem_mb: sparse_mem_bytes as f64 / 1e6,
-            dense_ms_scalar: dense_ms_actual,
-            dense_ms_simd: dense_ms_simd_actual,
+            dense_ms_actual,
             sparse_ms,
             speedup: dense_ms_actual / sparse_ms.max(0.001),
         }
@@ -246,8 +289,7 @@ pub struct ScaleEstimate {
     pub nw: usize,
     pub dense_mem_gb: f64,
     pub sparse_mem_mb: f64,
-    pub dense_ms_scalar: f64,
-    pub dense_ms_simd: f64,
+    pub dense_ms_actual: f64,
     pub sparse_ms: f64,
     pub speedup: f64,
 }
