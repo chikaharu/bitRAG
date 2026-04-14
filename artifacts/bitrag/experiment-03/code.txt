@@ -1,0 +1,12 @@
+実験No.3 コード要点
+
+観測に使った処理
+- grams(text) で 1,2,3-gram を作る
+- vocab にある gram だけ bitvec 化する
+- popcount で重なりを数える
+- IDF の高い gram をスコアに反映する
+
+見るべき点
+- 短い語が拾えるか
+- 希少 gram が上位を押し上げるか
+- bitset と naive の結果傾向が一致するか
