@@ -6,6 +6,7 @@ pub mod matrix;
 pub mod eval;
 pub mod scorer;
 pub mod sparse;
+pub mod positional;
 
 pub use corpus::load_corpus;
 pub use ngram::{ngrams, gram_set};
@@ -17,3 +18,4 @@ pub use matrix::{
     row_normalize, ppr, hop,
 };
 pub use eval::{gini, top_k, shorten, reach_count, row_sum_stats};
+pub use positional::{gram_positions, positional_sim, union_idf_for_doc};
