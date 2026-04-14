@@ -155,3 +155,52 @@ pub fn load_bytes(path: &str) -> (Vec<u8>, Vec<std::ops::Range<usize>>) {
     if start < raw.len() { ranges.push(start..raw.len()); }
     (raw, ranges)
 }
+
+// ── 行列ユーティリティ (E43+ で共通) ──────────────────────────────────────
+
+/// bloom Jaccard で n×n 類似度行列を構築
+pub fn build_bloom_matrix(docs: &[Vec<u64>], n: usize) -> Vec<f32> {
+    let mut m = vec![0.0f32; n * n];
+    for i in 0..n {
+        for j in 0..n { m[i * n + j] = jacc(&docs[i], &docs[j]) as f32; }
+    }
+    m
+}
+
+/// k ステップの hop をベクトルに適用
+pub fn apply_hops(v0: &[f32], m: &[f32], n: usize, k: usize) -> Vec<f32> {
+    use crate::matrix::hop;
+    let mut v = v0.to_vec();
+    for _ in 0..k { v = hop(&v, m, n); }
+    v
+}
+
+/// one-hot ベクトル
+pub fn one_hot(idx: usize, n: usize) -> Vec<f32> {
+    let mut v = vec![0.0f32; n]; v[idx] = 1.0; v
+}
+
+/// 上位 k インデックスを返す (降順)
+pub fn top_k_idx(v: &[f32], k: usize) -> Vec<usize> {
+    let mut idx: Vec<usize> = (0..v.len()).collect();
+    idx.sort_by(|&a, &b| v[b].partial_cmp(&v[a]).unwrap());
+    idx.into_iter().take(k).collect()
+}
+
+/// f32 スライスの Pearson 相関
+pub fn pearson_f32(a: &[f32], b: &[f32]) -> f64 {
+    let n = a.len() as f64;
+    let ma = a.iter().map(|&x| x as f64).sum::<f64>() / n;
+    let mb = b.iter().map(|&x| x as f64).sum::<f64>() / n;
+    let num: f64 = a.iter().zip(b).map(|(x,y)| ((*x as f64)-ma)*((*y as f64)-mb)).sum();
+    let da = a.iter().map(|x| ((*x as f64)-ma).powi(2)).sum::<f64>().sqrt();
+    let db = b.iter().map(|y| ((*y as f64)-mb).powi(2)).sum::<f64>().sqrt();
+    if da<1e-12||db<1e-12 { 0.0 } else { num/(da*db) }
+}
+
+/// Precision@k (HashSet 版)
+pub fn precision_at_k(gold: &[usize], pred: &[usize], k: usize) -> f64 {
+    let g: std::collections::HashSet<usize> = gold.iter().take(k).copied().collect();
+    let p: std::collections::HashSet<usize> = pred.iter().take(k).copied().collect();
+    g.intersection(&p).count() as f64 / k as f64
+}
