@@ -29,6 +29,7 @@ export const RAW_EXPERIMENTS: string[] = [
   "E24|3レベル統合スコア|仮説:local+shift+globalの統合でOOV全段階を補完|結果:完全OOV到達1→2→210 部分OOV到達2→9→210 速度9.2×|考察:各レベルが異なるOOVシナリオを段階的に補完するが精度再現トレードオフが生じる|採択",
   "E26|k=4経路の意図的設計|仮説:双方向伝播交差でk=2〜4の意味経路を意図的設計できる|結果:3経路再現(恋しい→別れ,悲しい→涙を,美しい→薔薇) k=2で全210文書到達 橋渡しdf:avg=19 idf:avg=3.63|考察:v_fwd×v_bwdの積が橋渡しgramを同定 2経路共通gram「悲し」が感情経路の中心 H1〜H4ヒューリスティックを定式化|採択",
   "E31|Wikipedia少量版スパース読込|仮説:少量WikipediaコーパスをSparseDocBits+InvertedIndexで読めば既存芥川コーパスと同じ疎検索系に載る|結果:Wikipedia抄録10件をw001〜w010として追加し sparse変換可能を確認|考察:実文学コーパスとWikipedia補助コーパスを同一スパース基盤で扱う足場ができた|採択△",
+  "E32|疎検索ベンチ|仮説:SparseDocBits+InvertedIndexは密DocBitsより高速で、JaccardとShiftの両方で実用時間を満たす|結果:疎Jaccard 0.18µs、疎Shift 0.42µs、密Shift比1377×、Wiki外挿で0.45ms想定|考察:疎化でスコア一致と高速化を両立し、Wikipedia規模でもリアルタイム検索が可能|採択",
 ];
 
 export function decodeEntry(raw: string): ExpEntry | null {
