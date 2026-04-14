@@ -32,7 +32,7 @@ export function ExplainerPanel() {
     <div className="rounded-xl border border-border bg-card overflow-hidden" data-testid="explainer-panel">
       <div className="px-4 py-3 bg-muted/30 border-b border-border">
         <h3 className="text-sm font-bold text-foreground">bitRAG — 仕組みの説明</h3>
-        <p className="text-xs text-muted-foreground mt-0.5">ニューラルネットワーク不要の意味空間構築</p>
+        <p className="text-xs text-muted-foreground mt-0.5">芥川龍之介作品集（青空文庫）をコーパスとした、ニューラルネット不要の意味空間構築</p>
       </div>
 
       <AccordionItem

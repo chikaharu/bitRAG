@@ -17,13 +17,15 @@ import { GeneratedOutput } from "@/components/GeneratedOutput";
 import { ExplainerPanel } from "@/components/ExplainerPanel";
 import { PipelineVisualizer } from "@/components/PipelineVisualizer";
 
-const PRESET_CONCEPTS = ["西遊記", "後悔", "失恋", "孤独", "自由", "愛", "戦い", "時間"];
+const PRESET_CONCEPTS = ["悲しみ", "後悔", "失恋", "孤独", "愛", "記憶", "西遊記", "夢", "自然", "月", "死", "芥川"];
 
 const PRESET_COMBOS = [
-  { concepts: ["西遊記", "失恋"], op: "OR" as OpType, label: "西遊記 ∪ 失恋" },
-  { concepts: ["孤独", "力"], op: "AND" as OpType, label: "孤独 ∩ 力" },
-  { concepts: ["愛", "後悔"], op: "XOR" as OpType, label: "愛 △ 後悔" },
-  { concepts: ["旅", "束縛"], op: "SUB" as OpType, label: "旅 \\ 束縛" },
+  { concepts: ["悲しみ", "愛"], op: "OR" as OpType, label: "悲しみ ∪ 愛" },
+  { concepts: ["孤独", "夜"], op: "AND" as OpType, label: "孤独 ∩ 夜" },
+  { concepts: ["後悔", "記憶"], op: "XOR" as OpType, label: "後悔 △ 記憶" },
+  { concepts: ["文学", "死"], op: "SUB" as OpType, label: "文学 \\ 死" },
+  { concepts: ["西遊記", "幻想"], op: "OR" as OpType, label: "西遊記 ∪ 幻想" },
+  { concepts: ["愛", "失恋", "月"], op: "OR" as OpType, label: "愛 ∪ 失恋 ∪ 月" },
 ];
 
 interface ConceptEntry {
@@ -36,8 +38,8 @@ const newEntry = (text = ""): ConceptEntry => ({ id: ++_id, text });
 
 export default function BitRagPage() {
   const [concepts, setConcepts] = useState<ConceptEntry[]>([
-    newEntry("西遊記"),
-    newEntry("失恋"),
+    newEntry("悲しみ"),
+    newEntry("愛"),
   ]);
   const [op, setOp] = useState<OpType>("OR");
   const [fictBefore, setFictBefore] = useState(false);
@@ -132,7 +134,7 @@ export default function BitRagPage() {
             </div>
             <div>
               <h1 className="text-sm font-bold text-foreground leading-tight">bitRAG</h1>
-              <p className="text-[10px] text-muted-foreground font-mono">bit演算だけで仮想データ空間を作る</p>
+              <p className="text-[10px] text-muted-foreground font-mono">芥川龍之介作品集コーパス × bit演算</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -179,7 +181,7 @@ export default function BitRagPage() {
             {/* Preset quick starts */}
             <div className="space-y-2">
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">プリセット</p>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {PRESET_COMBOS.map(combo => (
                   <button
                     key={combo.label}

@@ -34,7 +34,7 @@ See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and pa
 - **Port**: 19795
 - **Purpose**: Interactive educational app demonstrating bitRAG-style text generation using only set/bit operations (OR, XOR, AND, SUB). No neural networks.
 - **Key files**:
-  - `src/lib/corpus.ts` — built-in Japanese literary corpus, tag system, set operations, IDF scoring
+  - `src/lib/corpus.ts` — **210 real Akutagawa Ryunosuke literary fragments** (from Aozora Bunko, 200 extracted + 10 supplemental), 41 semantic tags, set operations, IDF scoring
   - `src/lib/bitVector.ts` — bit vector encoding/decoding utilities
   - `src/pages/BitRagPage.tsx` — main interactive page
   - `src/components/BitVectorDisplay.tsx` — visual bit grid + tag chips
