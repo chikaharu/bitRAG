@@ -1,0 +1,157 @@
+/// bloom.rs — 実験共通ユーティリティ
+///
+/// E37〜E40 で毎回コピーしていた関数をここに集約。
+/// 新実験は `use bitrag_core::bloom::*;` して main() の差分だけ書けばよい。
+
+use std::hint::black_box;
+use std::time::Instant;
+
+// ── ハッシュ ───────────────────────────────────────────────────────────────
+
+pub fn fnv64_bytes(data: &[u8]) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for &b in data { h ^= b as u64; h = h.wrapping_mul(0x100000001b3); }
+    h
+}
+
+pub fn fnv64_str(s: &str) -> u64 { fnv64_bytes(s.as_bytes()) }
+
+// ── bit操作 ───────────────────────────────────────────────────────────────
+
+#[inline]
+pub fn set_bit(b: &mut [u64], pos: usize) { b[pos / 64] |= 1u64 << (pos % 64); }
+
+pub fn nw(total_bits: usize) -> usize { (total_bits + 63) / 64 }
+
+// ── Jaccard (popcount) ────────────────────────────────────────────────────
+
+pub fn jacc(a: &[u64], b: &[u64]) -> f64 {
+    let (mut i, mut u) = (0u32, 0u32);
+    for (x, y) in a.iter().zip(b) {
+        i += (x & y).count_ones();
+        u += (x | y).count_ones();
+    }
+    if u == 0 { 0.0 } else { i as f64 / u as f64 }
+}
+
+// ── バイト bloom filter ───────────────────────────────────────────────────
+
+/// 混在: n=n_min..=n_max の全バイトgramを total_bits 空間にハッシュ
+pub fn merged_filter(data: &[u8], n_min: usize, n_max: usize, total_bits: usize) -> Vec<u64> {
+    let mut b = vec![0u64; nw(total_bits)];
+    for n in n_min..=n_max {
+        if data.len() < n { break; }
+        for i in 0..=data.len() - n {
+            set_bit(&mut b, fnv64_bytes(&data[i..i + n]) as usize % total_bits);
+        }
+    }
+    b
+}
+
+/// 分割: n=n_min..=n_max 各サイズに slot_bits ビットを割り当て連続配置
+pub fn part_filter(data: &[u8], n_min: usize, n_max: usize, slot_bits: usize) -> Vec<u64> {
+    let n_types = n_max - n_min + 1;
+    let mut b = vec![0u64; nw(slot_bits * n_types)];
+    for (ti, n) in (n_min..=n_max).enumerate() {
+        if data.len() < n { break; }
+        let offset = ti * slot_bits;
+        for i in 0..=data.len() - n {
+            set_bit(&mut b, offset + fnv64_bytes(&data[i..i + n]) as usize % slot_bits);
+        }
+    }
+    b
+}
+
+// ── char gram bloom filter ─────────────────────────────────────────────────
+
+/// 混在: char n-gram (n=n_min..=n_max) を total_bits 空間にハッシュ
+pub fn merged_char_filter(text: &str, n_min: usize, n_max: usize, total_bits: usize) -> Vec<u64> {
+    let ch: Vec<char> = text.chars().collect();
+    let mut b = vec![0u64; nw(total_bits)];
+    for n in n_min..=n_max {
+        if ch.len() < n { break; }
+        for i in 0..=ch.len() - n {
+            let g: String = ch[i..i + n].iter().collect();
+            set_bit(&mut b, fnv64_str(&g) as usize % total_bits);
+        }
+    }
+    b
+}
+
+/// 分割: char n-gram 各サイズに slot_bits ビットを割り当て
+pub fn part_char_filter(text: &str, n_min: usize, n_max: usize, slot_bits: usize) -> Vec<u64> {
+    let ch: Vec<char> = text.chars().collect();
+    let n_types = n_max - n_min + 1;
+    let mut b = vec![0u64; nw(slot_bits * n_types)];
+    for (ti, n) in (n_min..=n_max).enumerate() {
+        if ch.len() < n { break; }
+        let offset = ti * slot_bits;
+        for i in 0..=ch.len() - n {
+            let g: String = ch[i..i + n].iter().collect();
+            set_bit(&mut b, offset + fnv64_str(&g) as usize % slot_bits);
+        }
+    }
+    b
+}
+
+// ── 統計 ──────────────────────────────────────────────────────────────────
+
+pub fn avg_col(docs: &[Vec<u64>], bits: usize) -> f64 {
+    docs.iter()
+        .map(|d| d.iter().map(|w| w.count_ones() as f64).sum::<f64>())
+        .sum::<f64>() / (docs.len() as f64 * bits as f64)
+}
+
+pub fn mae_v(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum::<f64>() / a.len() as f64
+}
+
+pub fn pearson(a: &[f64], b: &[f64]) -> f64 {
+    let n = a.len() as f64;
+    let ma = a.iter().sum::<f64>() / n;
+    let mb = b.iter().sum::<f64>() / n;
+    let num: f64 = a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum();
+    let da = a.iter().map(|x| (x - ma).powi(2)).sum::<f64>().sqrt();
+    let db = b.iter().map(|y| (y - mb).powi(2)).sum::<f64>().sqrt();
+    if da < 1e-12 || db < 1e-12 { 0.0 } else { num / (da * db) }
+}
+
+// ── 速度計測 ──────────────────────────────────────────────────────────────
+
+pub fn measure_speed(q: &[u64], docs: &[Vec<u64>], reps: usize) -> f64 {
+    let t = Instant::now();
+    let mut sink = 0.0f64;
+    for _ in 0..reps { for d in docs { sink += jacc(q, d); } }
+    black_box(sink);
+    t.elapsed().as_nanos() as f64 / (reps as f64 * 1000.0)
+}
+
+// ── サンプルペア (LCG) ────────────────────────────────────────────────────
+
+pub fn lcg_pairs(n: usize, k: usize) -> Vec<(usize, usize)> {
+    let mut s = 42u64;
+    (0..k).map(|_| {
+        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let i = (s >> 33) as usize % n;
+        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let j = (s >> 33) as usize % n;
+        (i, j)
+    }).collect()
+}
+
+// ── コーパス (バイト列) ───────────────────────────────────────────────────
+
+/// ファイルをバイト列のまま行分割して返す (改行除去)
+pub fn load_bytes(path: &str) -> (Vec<u8>, Vec<std::ops::Range<usize>>) {
+    let raw = std::fs::read(path).unwrap_or_else(|_| panic!("{} not found", path));
+    let mut ranges = Vec::new();
+    let mut start = 0usize;
+    for (i, &b) in raw.iter().enumerate() {
+        if b == b'\n' {
+            if i > start { ranges.push(start..i); }
+            start = i + 1;
+        }
+    }
+    if start < raw.len() { ranges.push(start..raw.len()); }
+    (raw, ranges)
+}

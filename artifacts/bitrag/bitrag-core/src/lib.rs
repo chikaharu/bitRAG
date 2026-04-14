@@ -7,6 +7,7 @@ pub mod eval;
 pub mod scorer;
 pub mod sparse;
 pub mod positional;
+pub mod bloom;
 
 pub use corpus::load_corpus;
 pub use ngram::{ngrams, gram_set};
