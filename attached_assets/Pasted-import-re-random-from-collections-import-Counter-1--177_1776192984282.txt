@@ -1,0 +1,115 @@
+import re, random
+from collections import Counter
+
+# ======================
+# 1. 前処理
+# ======================
+
+def ngrams(text, n):
+    text = text.lower()
+    return [text[i:i+n] for i in range(len(text)-n+1)]
+
+def grams(text):
+    G=set()
+    for n in [2,3,4]:
+        G |= set(ngrams(text,n))
+    return G
+
+raw = open("/mnt/data/akutagawa_nested.json.txt", encoding="utf-8").read()
+
+texts = re.split(r"[。！？\n]", raw)
+texts = [t.strip() for t in texts if len(t.strip()) > 5]
+texts = texts[:500]
+
+G_list = [grams(t) for t in texts]
+
+# ======================
+# 2. IDF
+# ======================
+
+df = Counter()
+for G in G_list:
+    for g in G:
+        df[g] += 1
+
+N = len(G_list)
+idf = {g: (N / (df[g]+1)) for g in df}
+
+# ======================
+# 3. bit演算
+# ======================
+
+def OR(A,B): return A | B
+def AND(A,B): return A & B
+def XOR(A,B): return (A | B) - (A & B)
+def SUB(A,B): return A - B
+
+# ======================
+# 4. 仮想構造（核心）
+# 虚構 × データ × データ × 虚構
+# ======================
+
+def build_virtual():
+
+    # --- 虚構1（方向づけ） ---
+    F1 = grams("後悔 失恋 悲しい")
+
+    # --- データ ---
+    D1 = grams("西遊記")
+    D2 = grams("愛読書 思い出")
+
+    # --- 虚構2（歪み） ---
+    F2 = grams("孤独 虚無")
+
+    # 構造
+    V = OR(D1, D2)      # データ融合
+    V = XOR(V, F1)      # 感情注入（虚構）
+    V = SUB(V, grams("楽しい 冒険"))  # 明るさ削除
+    V = XOR(V, F2)      # 余韻（虚構）
+
+    return V
+
+# ======================
+# 5. スコア
+# ======================
+
+def score(Gq, Gi):
+    return sum(idf.get(g,0) for g in (Gq & Gi))
+
+# ======================
+# 6. デコーダ（文生成）
+# ======================
+
+def decode(Gv, topk=5):
+    scores = []
+
+    for i, Gi in enumerate(G_list):
+        s = score(Gv, Gi)
+        if s > 0:
+            scores.append((s, i))
+
+    scores.sort(reverse=True)
+    top = scores[:topk]
+
+    # --- 文再構成 ---
+    parts = []
+    for _, i in top:
+        t = texts[i]
+        parts.append(t[:40])
+
+    output = "。".join(parts)
+    return output, [texts[i] for _, i in top]
+
+# ======================
+# 7. 実行
+# ======================
+
+Gv = build_virtual()
+out, refs = decode(Gv)
+
+print("=== 生成文 ===")
+print(out)
+
+print("\n=== 参照文 ===")
+for r in refs:
+    print("-", r[:60])

@@ -369,3 +369,64 @@ export function generateText(topK: ScoredFragment[], count = 5): string[] {
   }
   return result;
 }
+
+// ── 感情極性ルールエンジン ──────────────────────────────────────────
+
+const TAG_NEGATIVE = new Set(["悲しみ","後悔","涙","孤独","失恋","死","別れ","沈黙","悪魔","戦い"]);
+const TAG_POSITIVE = new Set(["喜び","愛","花","春","美","生命","自由"]);
+const TAG_TEMPORAL  = new Set(["時間","月","夜","季節","秋","春"]);
+const TAG_ABSTRACT  = new Set(["幻想","夢","哲学","神仏","西遊記"]);
+
+type Polarity = "neg" | "pos" | "neutral";
+
+function emotionPolarity(tags: string[]): Polarity {
+  const neg = tags.filter(t => TAG_NEGATIVE.has(t)).length;
+  const pos = tags.filter(t => TAG_POSITIVE.has(t)).length;
+  if (neg > pos) return "neg";
+  if (pos > neg) return "pos";
+  return "neutral";
+}
+
+export interface ConnectorToken {
+  type: "text" | "connector";
+  value: string;
+  fragmentId?: string;
+}
+
+function chooseConnector(prev: CorpusFragment, curr: CorpusFragment): string {
+  const prevPol = emotionPolarity(prev.tags);
+  const currPol = emotionPolarity(curr.tags);
+  const prevAbstract = prev.tags.some(t => TAG_ABSTRACT.has(t));
+  const prevTemporal = prev.tags.some(t => TAG_TEMPORAL.has(t));
+  const currDeath    = curr.tags.includes("死");
+  const currSilence  = curr.tags.includes("沈黙");
+
+  if (prevAbstract && (currDeath || currPol === "neg")) return "——しかし、";
+  if (prevPol === "pos" && currPol === "neg")           return "けれど、";
+  if (prevPol === "neg" && currPol === "pos")           return "それでも、";
+  if (prevPol === "neg" && currSilence)                 return "やがて、";
+  if (prevTemporal)                                     return "やがて、";
+  if (prevPol === currPol && currPol === "neg")         return "そして、";
+  if (prevPol === currPol && currPol === "pos")         return "また、";
+  return "——";
+}
+
+/**
+ * TOP-Kフラグメントをタグ感情距離ルールで接続し、
+ * テキスト/接続詞トークン列として返す（UI側でハイライト可能）
+ */
+export function connectFragments(topK: ScoredFragment[], count = 5): ConnectorToken[] {
+  const frags = topK.slice(0, count).map(s => s.fragment);
+  if (frags.length === 0) return [];
+
+  const tokens: ConnectorToken[] = [];
+  tokens.push({ type: "text", value: frags[0].text, fragmentId: frags[0].id });
+
+  for (let i = 1; i < frags.length; i++) {
+    const connector = chooseConnector(frags[i - 1], frags[i]);
+    tokens.push({ type: "connector", value: connector });
+    tokens.push({ type: "text", value: frags[i].text, fragmentId: frags[i].id });
+  }
+
+  return tokens;
+}

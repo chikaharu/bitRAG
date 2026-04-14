@@ -7,6 +7,7 @@ import {
   applyFiction,
   retrieveTopK,
   generateText,
+  connectFragments,
 } from "@/lib/corpus";
 import { setToBitArray, hammingWeight } from "@/lib/bitVector";
 import { BitVectorDisplay } from "@/components/BitVectorDisplay";
@@ -76,7 +77,8 @@ export default function BitRagPage() {
   const finalSet = fictAfter ? applyFiction(combined, fictAfterIntensity) : combined;
 
   const scored = retrieveTopK(finalSet, topK);
-  const generated = isGenerated ? generateText(scored, outputCount) : [];
+  const generated      = isGenerated ? generateText(scored, outputCount) : [];
+  const connectedTokens = isGenerated ? connectFragments(scored, outputCount) : [];
 
   const handleGenerate = useCallback(() => {
     setIsGenerated(true);
@@ -367,7 +369,7 @@ export default function BitRagPage() {
           {/* RIGHT: Scores + Output */}
           <div className="lg:col-span-1 space-y-4">
             <ScorePanel results={scored} tagSet={finalSet} />
-            <GeneratedOutput lines={generated} isAnimating={isGenerated} />
+            <GeneratedOutput lines={generated} tokens={connectedTokens} isAnimating={isGenerated} />
           </div>
         </div>
 
