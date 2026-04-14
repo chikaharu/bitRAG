@@ -92,6 +92,49 @@ pub fn ppr(v0: &[f32], m: &[f32], n: usize, lambda: f32, steps: usize) -> Vec<f3
     v
 }
 
+/// バイナリ Shift 畳み込みで M_doc を構築する
+///
+/// M_doc[i][j] = sim_shift(D_i, D_j, max_shift, decay)
+pub fn build_mdoc_shift(
+    doc_bits: &[DocBits],
+    n: usize,
+    max_shift: usize,
+    decay: f32,
+) -> Vec<f32> {
+    let mut m = vec![0.0f32; n * n];
+    for i in 0..n {
+        for j in i..n {
+            let s = doc_bits[i].sim_shift(&doc_bits[j], max_shift, decay);
+            m[i * n + j] = s;
+            m[j * n + i] = s;
+        }
+    }
+    m
+}
+
+/// IDF² 加重 Shift 畳み込みで M_doc を構築する
+///
+/// M_doc[i][j] = sim_shift_idf(D_i, D_j, idf_sq, max_shift, decay)
+pub fn build_mdoc_shift_idf(
+    doc_bits: &[DocBits],
+    vocab: &Vocab,
+    n: usize,
+    max_shift: usize,
+    decay: f32,
+) -> Vec<f32> {
+    let mut m = vec![0.0f32; n * n];
+    for i in 0..n {
+        for j in i..n {
+            let s = doc_bits[i].sim_shift_idf(
+                &doc_bits[j], &vocab.idf_sq, max_shift, decay,
+            );
+            m[i * n + j] = s;
+            m[j * n + i] = s;
+        }
+    }
+    m
+}
+
 /// M^k ホップ (生の行列累乗、正規化なし)
 ///
 /// v_k = M^k · v₀

@@ -9,5 +9,9 @@ pub use corpus::load_corpus;
 pub use ngram::{ngrams, gram_set};
 pub use bitset::DocBits;
 pub use idf::Vocab;
-pub use matrix::{build_mdoc_binary, build_mdoc_idf, row_normalize, ppr};
+pub use matrix::{
+    build_mdoc_binary, build_mdoc_idf, build_mdoc_idf_masked,
+    build_mdoc_shift, build_mdoc_shift_idf,
+    row_normalize, ppr, hop,
+};
 pub use eval::{gini, top_k, shorten, reach_count, row_sum_stats};
