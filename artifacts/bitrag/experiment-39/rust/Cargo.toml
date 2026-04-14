@@ -1,0 +1,7 @@
+[package]
+name = "bitrag_exp39"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bitrag-core = { path = "../../bitrag-core" }
