@@ -411,10 +411,52 @@ function chooseConnector(prev: CorpusFragment, curr: CorpusFragment): string {
   return "——";
 }
 
-/**
- * TOP-Kフラグメントをタグ感情距離ルールで接続し、
- * テキスト/接続詞トークン列として返す（UI側でハイライト可能）
- */
+// ── 虚構×データ×データ×虚構 構造パイプライン ────────────────────────
+
+export interface VirtualParams {
+  f1: string;    // 虚構1: 方向づけ
+  d1: string;    // データ1
+  d2: string;    // データ2
+  f2: string;    // 虚構2: 余韻
+  noise?: string; // ノイズ除去（オプション）
+}
+
+export interface VirtualStep {
+  label: string;
+  op: string;
+  tagSet: Set<string>;
+  size: number;
+}
+
+export function buildVirtualSpace(params: VirtualParams): {
+  tagSet: Set<string>;
+  steps: VirtualStep[];
+  inputs: { f1: Set<string>; d1: Set<string>; d2: Set<string>; f2: Set<string>; noise: Set<string> };
+} {
+  const f1    = buildTagSet(params.f1);
+  const d1    = buildTagSet(params.d1);
+  const d2    = buildTagSet(params.d2);
+  const f2    = buildTagSet(params.f2);
+  const noise = params.noise ? buildTagSet(params.noise) : new Set<string>();
+
+  // 固定パイプライン: OR → XOR → SUB → XOR
+  const s1 = applyOp(d1, d2, "OR");                                  // データ融合
+  const s2 = applyOp(s1, f1, "XOR");                                 // 感情注入
+  const s3 = noise.size > 0 ? applyOp(s2, noise, "SUB") : s2;       // ノイズ除去
+  const s4 = applyOp(s3, f2, "XOR");                                 // 余韻
+
+  const steps: VirtualStep[] = [
+    { label: "D1 ∪ D2", op: "OR",  tagSet: s1, size: s1.size },
+    { label: "⊕ F1",    op: "XOR", tagSet: s2, size: s2.size },
+    ...(noise.size > 0
+      ? [{ label: "\\ noise", op: "SUB", tagSet: s3, size: s3.size }]
+      : []),
+    { label: "⊕ F2",    op: "XOR", tagSet: s4, size: s4.size },
+  ];
+
+  return { tagSet: s4, steps, inputs: { f1, d1, d2, f2, noise } };
+}
+
 export function connectFragments(topK: ScoredFragment[], count = 5): ConnectorToken[] {
   const frags = topK.slice(0, count).map(s => s.fragment);
   if (frags.length === 0) return [];
