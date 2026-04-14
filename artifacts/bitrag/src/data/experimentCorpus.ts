@@ -28,7 +28,7 @@ export const RAW_EXPERIMENTS: string[] = [
   "E23|xcorr形状類似度|仮説:xcorr[k]=popcount(A&(B<<k))の形状が類似度を表す|結果:自己一致集中度0.363 類似対0.099 OOV+2.1×top-1|考察:自己一致は鋭鋒 類似文書は肩が広い xcorrがOOV部分一致を補完|採択",
   "E24|3レベル統合スコア|仮説:local+shift+globalの統合でOOV全段階を補完|結果:完全OOV到達1→2→210 部分OOV到達2→9→210 速度9.2×|考察:各レベルが異なるOOVシナリオを段階的に補完するが精度再現トレードオフが生じる|採択",
   "E26|k=4経路の意図的設計|仮説:双方向伝播交差でk=2〜4の意味経路を意図的設計できる|結果:3経路再現(恋しい→別れ,悲しい→涙を,美しい→薔薇) k=2で全210文書到達 橋渡しdf:avg=19 idf:avg=3.63|考察:v_fwd×v_bwdの積が橋渡しgramを同定 2経路共通gram「悲し」が感情経路の中心 H1〜H4ヒューリスティックを定式化|採択",
-  "E30|Wikipedia少量版スパース読込|仮説:少量WikipediaコーパスをSparseDocBits+InvertedIndexで読めば既存芥川コーパスと同じ疎検索系に載る|結果:Wikipedia抄録10件をw001〜w010として追加し sparse変換可能を確認|考察:実文学コーパスとWikipedia補助コーパスを同一スパース基盤で扱う足場ができた|採択△",
+  "E31|Wikipedia少量版スパース読込|仮説:少量WikipediaコーパスをSparseDocBits+InvertedIndexで読めば既存芥川コーパスと同じ疎検索系に載る|結果:Wikipedia抄録10件をw001〜w010として追加し sparse変換可能を確認|考察:実文学コーパスとWikipedia補助コーパスを同一スパース基盤で扱う足場ができた|採択△",
 ];
 
 export function decodeEntry(raw: string): ExpEntry | null {
