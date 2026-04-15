@@ -224,19 +224,38 @@ function buildResolver(knownSet, realKnownSet, typeVocab, typeList, typeStrById,
     if (tid !== undefined && nv.id >= 0 && inFull(tid, nv.id)) return 'val_sim';
     if (nt.id >= 0 && nv.id >= 0 && nt.sim >= 0.25 && nv.sim >= 0.25 && inFull(nt.id, nv.id)) return 'both_sim';
 
-    // ⑥ 後ろ向き虚構: test TYPE の top-k 近傍 union で VAL を逆引き (10|10)
+    // ⑥ 後ろ向き虚構: test TYPE の top-k 近傍 union で VAL を逆引き (10)
+    const qbt = typeGramBits(e.typeStr);
+    const typeTop = [];
+    for (let id = 0; id < typeList.length; id++) {
+      const b = typeBitsets[id];
+      if (!b) continue;
+      const s = jaccardBits(qbt, b);
+      if (s >= 0.05) typeTop.push({ id, s });
+    }
+    typeTop.sort((a, b) => b.s - a.s);
+
     if (vid !== undefined) {
-      const qb = typeGramBits(e.typeStr);
-      const scored = [];
-      for (let id = 0; id < typeList.length; id++) {
-        const b = typeBitsets[id];
-        if (!b) continue;
-        const s = jaccardBits(qb, b);
-        if (s >= 0.05) scored.push({ id, s });
-      }
-      scored.sort((a, b) => b.s - a.s);
-      for (const { id } of scored.slice(0, 5)) {
+      for (const { id } of typeTop.slice(0, 5)) {
         if (inFull(id, vid)) return 'bwd_fictive';
+      }
+    }
+
+    // ⑦ 並列AND虚構: top-k TYPE × top-k VAL 全組み合わせ (01 AND 10 → 11)
+    if (e.valHex) {
+      const qbv = valGramBits(e.valHex);
+      const valTop = [];
+      for (let id = 0; id < valList.length; id++) {
+        const b = valBitsets[id];
+        if (!b) continue;
+        const s = jaccardBits(qbv, b);
+        if (s >= 0.05) valTop.push({ id, s });
+      }
+      valTop.sort((a, b) => b.s - a.s);
+      for (const { id: ti } of typeTop.slice(0, 5)) {
+        for (const { id: vi } of valTop.slice(0, 5)) {
+          if (inFull(ti, vi)) return 'and_fictive';
+        }
       }
     }
 
@@ -307,7 +326,7 @@ function buildKnownSet(excludeIdx) {
 }
 
 let totalEntries = 0, totalAlien = 0;
-const byStatus = { exact:0, fwd_fictive:0, rust_fb:0, type_sim:0, val_sim:0, both_sim:0, bwd_fictive:0, alien:0 };
+const byStatus = { exact:0, fwd_fictive:0, rust_fb:0, type_sim:0, val_sim:0, both_sim:0, bwd_fictive:0, and_fictive:0, alien:0 };
 const fileResults = [];
 
 for (let i = 0; i < files.length; i++) {
@@ -358,16 +377,18 @@ const tagOf = {
   val_sim:     '10',  // query-time VAL 逆引き
   both_sim:    '10',  // query-time 両次元逆引き
   bwd_fictive: '10',  // 後ろ向き虚構 (query-time top-k union)
+  and_fictive: '11→00', // 並列AND虚構 (01 AND 10 → 11を脱出)
   alien:       '11'
 };
-const cats = { '00':0, '01':0, '10':0, '11':0 };
+const cats = { '00':0, '01':0, '10':0, '11→00':0, '11':0 };
 for (const [k, v] of Object.entries(byStatus)) cats[tagOf[k] ?? '11'] += v;
 
 console.log('\n── カテゴリ (provenance 2-bit) ─────────────────────────────');
-console.log(`  00  オリジナル        ${cats['00'].toString().padStart(4)}  (${pct(cats['00'])}%)`);
-console.log(`  01  前向き虚構        ${cats['01'].toString().padStart(4)}  (${pct(cats['01'])}%)`);
-console.log(`  10  後ろ向き虚構      ${cats['10'].toString().padStart(4)}  (${pct(cats['10'])}%)`);
-console.log(`  11  虚偽(NOT)         ${cats['11'].toString().padStart(4)}  (${pct(cats['11'])}%)`);
+console.log(`  00     オリジナル        ${cats['00'].toString().padStart(4)}  (${pct(cats['00'])}%)`);
+console.log(`  01     前向き虚構        ${cats['01'].toString().padStart(4)}  (${pct(cats['01'])}%)`);
+console.log(`  10     後ろ向き虚構      ${cats['10'].toString().padStart(4)}  (${pct(cats['10'])}%)`);
+console.log(`  11→00  並列AND虚構       ${cats['11→00'].toString().padStart(4)}  (${pct(cats['11→00'])}%)  ← 11脱出`);
+console.log(`  11     虚偽(NOT)         ${cats['11'].toString().padStart(4)}  (${pct(cats['11'])}%)`);
 
 console.log('\n── 解決段階の内訳 ──────────────────────────────────────────');
 for (const [k, v] of Object.entries(byStatus)) {
