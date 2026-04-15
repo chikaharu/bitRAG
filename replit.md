@@ -94,6 +94,40 @@ M²[q][j] = Σ_i M¹[q][i] × M_doc[i][j]  (OOV2ホップ伝播)
 - **UI page**: `artifacts/bitrag/src/pages/E34Page.tsx` — 左右比較・集計チャート付き
 - **Integration**: `lib/integrations-anthropic-ai/` (Replit AI proxy, claude-haiku-4-5)
 
+---
+
+## nibble 型推論実験トラック (GitHub corpus × Rust)
+
+### ワークフロールール
+- **実験番号は細かく切る**: 各変更に x.y 形式 (例: 37.1, 37.2)
+- **mainのRustを更新するたびに実験番号をインクリメント**
+- 実験ディレクトリ: `artifacts/bitrag/experiment-{x.y}/`
+
+### コーパス
+`artifacts/bitrag/experiment-36/github_corpus/` — bore/htmlq/git-absorb/xh/starship の35 .rs ファイル
+
+### 実験一覧
+| 実験 | 追加手法 | alien率 |
+|------|----------|---------|
+| 36 base | nibble u4 gram + TYPE×VAL 仕訳 | 18.94% |
+| 36 | 虚構挿入 (fictivalInsertion θ=0.25) | 17.72% |
+| 36 | Shift+popcount bitset Jaccard (1024-bit) | 11.61% |
+| 36 | fwd/bwd 虚構分離 (realKs snapshot) | 10.79% |
+| 36 | 並列AND虚構 top-5×top-5 | 3.46% |
+| 36 | 論理softmax (P(bit)≥0.5 consensus) | 2.44% |
+| 36 | 4-hop path_bridge (Ti→Vi←Ti'→Vi') | **0.20%** |
+| 37.1 | 2-bit カテゴリ × クエリーインターフェース | — |
+
+### 数学的核心
+```
+nibble gram: 1024-bit bitset (32×Uint32), セグメント0-3各256 bits
+Jaccard: AND/OR popcount32
+虚構挿入: sim(Ti,Tj)≥0.25 → VAL 相互転写
+2-bit provenance: 00=original, 01=fwd_fictive, 10=bwd_fictive, 11→00=path_bridge
+Klein 4群: M^k = ((2^k-2)/4)·J + M, 固有値λ=[2,1,1,0]
+4-hop: TYPE_test~→Ti→Vi←Ti'→Vi'~→VAL_test (共有VAL橋渡し)
+```
+
 ### 次の問い
 1. α* の解析式 (普遍性)
 2. M^k 収束先 = 主題ベクトル検証

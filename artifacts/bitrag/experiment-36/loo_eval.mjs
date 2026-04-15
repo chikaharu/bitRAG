@@ -333,6 +333,27 @@ function buildResolver(knownSet, realKnownSet, typeVocab, typeList, typeStrById,
         const consensus = logicalSoftmaxBits(w, valBitsets);
         if (jaccardBits(qbv2, consensus) >= 0.05) return 'ent0_type2val';
       }
+
+      // ⑨ 経路作成: 4-hop TYPE-VAL 二部グラフ橋渡し
+      // TYPE_test ~→ Ti →(knownSet) Vi ←(knownSet) Ti' →(knownSet) Vi' ~→ VAL_test
+      // Ti と Ti' は共有 VAL Vi を持つ → TYPE-TYPE 共起経路
+      for (const { id: ti } of typeTop.slice(0, 10)) {
+        const visTi = typeToVals.get(ti);
+        if (!visTi) continue;
+        for (const vi of visTi) {
+          const tisPrime = valToTypes.get(vi);
+          if (!tisPrime) continue;
+          for (const tiP of tisPrime) {
+            if (tiP === ti) continue;
+            const visPrime = typeToVals.get(tiP);
+            if (!visPrime) continue;
+            for (const viP of visPrime) {
+              const b = valBitsets[viP];
+              if (b && jaccardBits(qbv2, b) >= 0.05) return 'path_bridge';
+            }
+          }
+        }
+      }
     }
 
     return 'alien';
@@ -405,7 +426,7 @@ function buildKnownSet(excludeIdx) {
 }
 
 let totalEntries = 0, totalAlien = 0;
-const byStatus = { exact:0, fwd_fictive:0, rust_fb:0, type_sim:0, val_sim:0, both_sim:0, bwd_fictive:0, and_fictive:0, ent0_val2type:0, ent0_type2val:0, alien:0 };
+const byStatus = { exact:0, fwd_fictive:0, rust_fb:0, type_sim:0, val_sim:0, both_sim:0, bwd_fictive:0, and_fictive:0, ent0_val2type:0, ent0_type2val:0, path_bridge:0, alien:0 };
 const fileResults = [];
 
 for (let i = 0; i < files.length; i++) {
@@ -459,6 +480,7 @@ const tagOf = {
   and_fictive:   '11→00', // 並列AND虚構 (01 AND 10 → 11を脱出)
   ent0_val2type: '11→00', // H(TYPE|VAL)=0 逆算 (VAL→Ti→TYPE sim)
   ent0_type2val: '11→00', // H(VAL|TYPE)=0 逆算 (TYPE→Vi→VAL sim)
+  path_bridge:   '11→00', // 4-hop 経路作成 (Ti→Vi←Ti'→Vi'~VAL)
   alien:         '11'
 };
 const cats = { '00':0, '01':0, '10':0, '11→00':0, '11':0 };
