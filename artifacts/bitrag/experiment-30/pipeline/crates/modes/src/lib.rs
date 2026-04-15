@@ -36,18 +36,21 @@ struct Vocab {
 ///
 /// `pseudo = true` のとき2種の疑似gramを追加する:
 ///
-/// 案A — 8bit周期位置エンコーディング
-///   slot = i % 8 (文字位置 i を 8 スロットに写像)
+/// 案A — トークン由来スロット + 直交8bitカウンタ
+///   slot = (char as u32) % 8  ← 位置ではなくトークン自身がスロットを決める
+///   スロットと出現順は独立: 同じ文字は常に同じスロットにマップされる
 ///
 ///   ① 初回 (slot_count[slot] == 0):
-///       §p{slot}  … presence bit (8スロット分の1bit)
+///       §p{slot}  … presence bit  (「このスロット種のトークンが存在する」)
 ///
-///   ② 衝突 (slot 既占):
-///       §c{slot}_{n}  … 直交8bitカウンタ (n = 1〜255)
+///   ② 2回目以降 (slot 既占):
+///       §c{slot}_{n}  … 直交8bitカウンタ (n = 1〜255 で飽和)
 ///       presence層と counter層は語彙上の別ビット → 完全直交
 ///
-///   効果: 同じgramでも出現周期(位置パターン)が違えば Jaccard が下がる
-///         長文・短文の「密度差」もカウンタ層に現れる
+///   効果:
+///     - 文書長に依存しない (位置ではなく頻度をカウント)
+///     - 同じ文字種の分布が違う文書は counter プロファイルが異なる
+///     - 漢字・ひらがな・記号は Unicode 帯が異なる → 自然にスロットが分離
 ///
 /// 案B — gram 遷移トークン `§{bg1}→{bg2}`
 ///   連続bigram間のエッジを語彙化 → 順序敏感化
@@ -66,7 +69,7 @@ fn gram_set(text: &str, pseudo: bool) -> BTreeSet<String> {
         }
 
         if pseudo {
-            let slot = i % 8;
+            let slot = (chars[i] as u32 % 8) as usize;  // トークン由来スロット
             if slot_count[slot] == 0 {
                 // ① presence bit (初回)
                 s.insert(format!("§p{slot}"));
