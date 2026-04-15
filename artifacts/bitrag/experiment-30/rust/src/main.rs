@@ -291,9 +291,15 @@ fn divider() { println!("{}", "━".repeat(72)); }
 // Mode B: plain SVD (隣接なし)
 // Mode C: 分岐重視 — branching(s) = 1 - max_j A[s,j]  既選択から遠い節を優先
 // Mode D: 連続強調 — continuity(s) = Σⱼ A[s,j]        既選択に近い節を優先
+// Mode E: 虚構挿入トークン主体
+//   fiction_bits = Union(tokens of Jac≥0.03 sentences) - query_bits
+//   composite = (fiction_idf_gain × 1.0 + query_idf_gain × 0.30) × (0.5 + 0.5 × pca_imp)
+//             + γ_f × dag_continuity(si) × (1 + pca_imp)
+//   終了: fiction_cov ≥ FIC_THR かつ query_cov ≥ cov_threshold
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Mode { Plain, Branching, Continuity }
+enum Mode { Plain, Branching, Continuity, Fiction }
 
+// 戻り値: (selected_indices, query_coverage, fiction_coverage, n_fiction_tokens)
 fn compress_sentences(
     all_sentences: &[(&str, usize)],
     sent_bits: &[DocBits],
@@ -302,9 +308,9 @@ fn compress_sentences(
     idf_lin: &[f32],
     cov_threshold: f32,
     mode: Mode,
-) -> (Vec<usize>, f32) {
+) -> (Vec<usize>, f32, f32, usize) {
     let n_sents = all_sentences.len();
-    if n_sents == 0 { return (vec![], 0.0); }
+    if n_sents == 0 { return (vec![], 0.0, 0.0, 0); }
 
     // クエリ idf 合計
     let total_query_idf: f32 = (0..vocab.nw).map(|w| {
@@ -320,13 +326,50 @@ fn compress_sentences(
         }).sum()
     }).collect();
 
-    // active gram
+    // ── 虚構挿入トークン (Mode E) ─────────────────────────────────
+    // Jaccard(sentence, query) ≥ 0.03 の文の全トークン union からクエリ bits を引く
+    // = LLM が「クエリ周辺で幻覚しやすい」候補トークン群
+    const FICTION_JAC_THR: f32 = 0.03;
+    const FICTION_W: f32 = 1.00;  // fiction gain 重み
+    const QUERY_W_E:  f32 = 0.30;  // query gain 重み (secondary)
+    const FIC_COV_THR: f32 = 0.60; // fiction coverage 終了閾値
+
+    let fiction_bits: Vec<u64> = if mode == Mode::Fiction {
+        let mut fb = vec![0u64; vocab.nw];
+        for si in 0..n_sents {
+            if jaccard_bits(&sent_bits[si], qb) >= FICTION_JAC_THR {
+                for w in 0..vocab.nw { fb[w] |= sent_bits[si].words[w]; }
+            }
+        }
+        for w in 0..vocab.nw { fb[w] &= !qb.words[w]; }
+        fb
+    } else {
+        vec![0u64; vocab.nw]
+    };
+
+    let total_fiction_idf: f32 = if mode == Mode::Fiction {
+        (0..vocab.nw).map(|w| {
+            let base = w * 64; let mut s = 0.0f32; let mut bits = fiction_bits[w];
+            while bits != 0 { s += idf_lin[base + bits.trailing_zeros() as usize]; bits &= bits - 1; } s
+        }).sum()
+    } else { 0.0 };
+
+    let n_fiction_tokens = if mode == Mode::Fiction {
+        fiction_bits.iter().map(|&w| w.count_ones() as usize).sum::<usize>()
+    } else { 0 };
+
+    // active gram: Mode E は fiction + query tokens を SVD に含める
     let active_grams: Vec<usize> = (0..vocab.terms.len())
-        .filter(|&gi| { let w = gi / 64; let b = gi % 64;
-            w < qb.words.len() && (qb.words[w] >> b) & 1 == 1 })
+        .filter(|&gi| {
+            let w = gi / 64; let b = gi % 64;
+            let in_q = w < qb.words.len() && (qb.words[w] >> b) & 1 == 1;
+            let in_f = mode == Mode::Fiction
+                && w < fiction_bits.len() && (fiction_bits[w] >> (gi % 64)) & 1 == 1;
+            in_q || in_f
+        })
         .collect();
     let n_active = active_grams.len();
-    if n_active == 0 { return (vec![], 0.0); }
+    if n_active == 0 { return (vec![], 0.0, 0.0, 0); }
 
     // ── DAG 構築 (Branching / Continuity) ───────────────────────
     // dag[i][j]: 非対称 — 上三角 α_U=0.40 (意味寄り前向き)
@@ -343,15 +386,14 @@ fn compress_sentences(
     };
 
     // ── IDF 重み付き gram×文 行列 ────────────────────────────────
-    // Continuity: 出次数で列をスケール M[g,s] × √(1 + out_deg[s])
-    // out_deg[s] = 前向き影響力 — 後続節の多い節を SVD で強調
+    // Continuity / Fiction: 出次数で列をスケール M[g,s] × √(1 + out_deg[s])
     let mut mat = vec![0.0f32; n_active * n_sents];
     for (ri, &gi) in active_grams.iter().enumerate() {
         let w = gi / 64; let b = gi % 64;
         let idf_val = idf_lin[gi];
         for si in 0..n_sents {
             if w < sent_bits[si].words.len() && (sent_bits[si].words[w] >> b) & 1 == 1 {
-                let deg_weight = if mode == Mode::Continuity {
+                let deg_weight = if mode == Mode::Continuity || mode == Mode::Fiction {
                     (1.0 + out_deg[si]).sqrt()
                 } else { 1.0 };
                 mat[ri * n_sents + si] = idf_val * deg_weight;
@@ -383,12 +425,15 @@ fn compress_sentences(
     // Mode D (continuity):  DAG 双方向流入合計
     //   continuity(si) = Σ_{sj∈sel} (dag[si,sj] + dag[sj,si])
     //   = si→sj の前向き寄与 + sj→si の後向き寄与
-    let gamma_branch = if mode == Mode::Branching  { 0.18f32 } else { 0.0f32 };
-    let gamma_cont   = if mode == Mode::Continuity { 0.15f32 } else { 0.0f32 };
+    let gamma_branch  = if mode == Mode::Branching  { 0.18f32 } else { 0.0f32 };
+    let gamma_cont    = if mode == Mode::Continuity { 0.15f32 } else { 0.0f32 };
+    let gamma_fiction = if mode == Mode::Fiction    { 0.12f32 } else { 0.0f32 };
 
     let mut remaining_q = qb.words.clone();
+    let mut remaining_f = fiction_bits.clone();
     let mut selected: Vec<usize> = Vec::new();
     let mut cum_q_idf = 0.0f32;
+    let mut cum_f_idf = 0.0f32;
 
     loop {
         // DAG 方向付き接続スコア
@@ -396,14 +441,12 @@ fn compress_sentences(
             match mode {
                 Mode::Plain => 0.0,
                 Mode::Branching => {
-                    // si 視点の最大接続重み — 高いほど既選択に近い → 低スコア
                     let best = selected.iter()
                         .map(|&sj| dag[si][sj])
                         .fold(0.0f32, f32::max);
-                    1.0 - best  // 孤立していれば高い
+                    1.0 - best
                 }
-                Mode::Continuity => {
-                    // 双方向流入: dag[si→sj] + dag[sj→si]
+                Mode::Continuity | Mode::Fiction => {
                     selected.iter()
                         .map(|&sj| dag[si][sj] + dag[sj][si])
                         .sum::<f32>()
@@ -411,18 +454,33 @@ fn compress_sentences(
             }
         }).collect();
 
-        let gamma = if mode == Mode::Branching { gamma_branch } else { gamma_cont };
+        let gamma = match mode {
+            Mode::Branching  => gamma_branch,
+            Mode::Continuity => gamma_cont,
+            Mode::Fiction    => gamma_fiction,
+            Mode::Plain      => 0.0,
+        };
 
         // 未選択候補をスコアで並べる
         let mut cand_scores: Vec<(usize, f32)> = (0..n_sents)
             .filter(|si| !selected.contains(si))
             .map(|si| {
-                let idf_gain: f32 = (0..vocab.nw).map(|w| {
+                let q_gain: f32 = (0..vocab.nw).map(|w| {
                     let base = w * 64; let mut s = 0.0f32;
                     let mut bits = remaining_q[w] & sent_bits[si].words[w];
                     while bits != 0 { s += idf_lin[base + bits.trailing_zeros() as usize]; bits &= bits - 1; } s
                 }).sum();
-                let composite = idf_gain * (0.5 + 0.5 * pca_imp[si])
+                let f_gain: f32 = if mode == Mode::Fiction {
+                    (0..vocab.nw).map(|w| {
+                        let base = w * 64; let mut s = 0.0f32;
+                        let mut bits = remaining_f[w] & sent_bits[si].words[w];
+                        while bits != 0 { s += idf_lin[base + bits.trailing_zeros() as usize]; bits &= bits - 1; } s
+                    }).sum()
+                } else { 0.0 };
+                let idf_drive = if mode == Mode::Fiction {
+                    f_gain * FICTION_W + q_gain * QUERY_W_E
+                } else { q_gain };
+                let composite = idf_drive * (0.5 + 0.5 * pca_imp[si])
                     + gamma * adj_score[si] * (1.0 + pca_imp[si]);
                 (si, composite)
             })
@@ -434,23 +492,41 @@ fn compress_sentences(
             None => break,
             Some((si, score)) if score < 1e-9 => { let _ = si; break; }
             Some((si, _)) => {
-                // gain = remaining ∩ sent のIDF (除去前に計算)
-                let gain_idf: f32 = (0..vocab.nw).map(|w| {
+                let gain_q: f32 = (0..vocab.nw).map(|w| {
                     let base = w * 64; let mut s = 0.0f32;
                     let mut bits = remaining_q[w] & sent_bits[si].words[w];
                     while bits != 0 { s += idf_lin[base + bits.trailing_zeros() as usize]; bits &= bits - 1; } s
                 }).sum();
+                let gain_f: f32 = if mode == Mode::Fiction {
+                    (0..vocab.nw).map(|w| {
+                        let base = w * 64; let mut s = 0.0f32;
+                        let mut bits = remaining_f[w] & sent_bits[si].words[w];
+                        while bits != 0 { s += idf_lin[base + bits.trailing_zeros() as usize]; bits &= bits - 1; } s
+                    }).sum()
+                } else { 0.0 };
                 for w in 0..vocab.nw { remaining_q[w] &= !sent_bits[si].words[w]; }
-                cum_q_idf += gain_idf;
+                if mode == Mode::Fiction {
+                    for w in 0..vocab.nw { remaining_f[w] &= !sent_bits[si].words[w]; }
+                    cum_f_idf += gain_f;
+                }
+                cum_q_idf += gain_q;
                 selected.push(si);
-                if cum_q_idf / total_query_idf.max(1e-9) >= cov_threshold { break; }
+                let q_done = cum_q_idf / total_query_idf.max(1e-9) >= cov_threshold;
+                // fiction tokens が存在しない場合は f_done=true (B と同等の終了)
+                let f_done = mode != Mode::Fiction
+                    || total_fiction_idf < 1e-9
+                    || cum_f_idf / total_fiction_idf >= FIC_COV_THR;
+                if q_done && f_done { break; }
             }
         }
     }
-
     selected.sort();
     let info_preserved = cum_q_idf / total_query_idf.max(1e-9);
-    (selected, info_preserved)
+    let fiction_cov = if total_fiction_idf > 1e-9 {
+        cum_f_idf / total_fiction_idf
+    } else { 0.0 };
+    // n_fiction_tokens はクエリ毎の診断ログ用に返す
+    (selected, info_preserved, fiction_cov, n_fiction_tokens)
 }
 
 // ── セグメント連続性評価 ─────────────────────────────────────────
@@ -506,6 +582,7 @@ fn main() {
     let mut stat_b = CompStat::default();
     let mut stat_c = CompStat::default();
     let mut stat_d = CompStat::default();
+    let mut stat_e = CompStat::default();
 
     for (qi, (query, domain, max_docs, cov_thr)) in test_cases.iter().enumerate() {
         divider();
@@ -550,43 +627,57 @@ fn main() {
         }
         println!();
 
-        // ── 3モード実行 ─────────────────────────────────────────
-        let (sel_b, info_b) = compress_sentences(
+        // ── 4モード実行 ─────────────────────────────────────────
+        let (sel_b, info_b, _, _) = compress_sentences(
             &all_sentences, &sent_bits, &qb, &vocab, &idf_lin, *cov_thr, Mode::Plain,
         );
-        let (sel_c, info_c) = compress_sentences(
+        let (sel_c, info_c, _, _) = compress_sentences(
             &all_sentences, &sent_bits, &qb, &vocab, &idf_lin, *cov_thr, Mode::Branching,
         );
-        let (sel_d, info_d) = compress_sentences(
+        let (sel_d, info_d, _, _) = compress_sentences(
             &all_sentences, &sent_bits, &qb, &vocab, &idf_lin, *cov_thr, Mode::Continuity,
+        );
+        let (sel_e, info_e, fic_cov_e, n_fic_e) = compress_sentences(
+            &all_sentences, &sent_bits, &qb, &vocab, &idf_lin, *cov_thr, Mode::Fiction,
         );
 
         let chars_b = sel_b.iter().map(|&si| all_sentences[si].0.chars().count()).sum::<usize>();
         let chars_c = sel_c.iter().map(|&si| all_sentences[si].0.chars().count()).sum::<usize>();
         let chars_d = sel_d.iter().map(|&si| all_sentences[si].0.chars().count()).sum::<usize>();
+        let chars_e = sel_e.iter().map(|&si| all_sentences[si].0.chars().count()).sum::<usize>();
         let segs_b = count_contiguous_segments(&sel_b, &all_sentences);
         let segs_c = count_contiguous_segments(&sel_c, &all_sentences);
         let segs_d = count_contiguous_segments(&sel_d, &all_sentences);
+        let segs_e = count_contiguous_segments(&sel_e, &all_sentences);
         let cont_b = 1.0 - segs_b as f32 / sel_b.len().max(1) as f32;
         let cont_c = 1.0 - segs_c as f32 / sel_c.len().max(1) as f32;
         let cont_d = 1.0 - segs_d as f32 / sel_d.len().max(1) as f32;
+        let cont_e = 1.0 - segs_e as f32 / sel_e.len().max(1) as f32;
 
-        // 表
+        // 表 (fiction tokens カラム追加)
         println!("  ── 圧縮比較 ──");
-        println!("    {:24}  {:>6}  {:>6}  {:>6}  {:>6}  {:>8}",
-            "Mode", "文字数", "圧縮率", "情保率", "断片", "連続度");
-        println!("    {:─<24}  {:─>6}  {:─>6}  {:─>6}  {:─>6}  {:─>8}", "", "", "", "", "", "");
-        println!("    {:24}  {:>6}  {:>5.1}%  {:>5.1}%  {:>6}  {:>8}",
-            "A: 非圧縮", original_chars, 100.0, 100.0, retrieved.len(), "─");
-        println!("    {:24}  {:>6}  {:>5.1}%  {:>5.1}%  {:>6}  {:>8.3}",
+        println!("    {:26}  {:>6}  {:>6}  {:>6}  {:>6}  {:>8}  {:>9}",
+            "Mode", "文字数", "圧縮率", "情保率", "断片", "連続度", "虚構Cov");
+        println!("    {:─<26}  {:─>6}  {:─>6}  {:─>6}  {:─>6}  {:─>8}  {:─>9}", "", "", "", "", "", "", "");
+        println!("    {:26}  {:>6}  {:>5.1}%  {:>5.1}%  {:>6}  {:>8}  {:>9}",
+            "A: 非圧縮", original_chars, 100.0, 100.0, retrieved.len(), "─", "─");
+        println!("    {:26}  {:>6}  {:>5.1}%  {:>5.1}%  {:>6}  {:>8.3}  {:>9}",
             "B: SVD plain",
-            chars_b, chars_b as f32 / original_chars.max(1) as f32 * 100.0, info_b * 100.0, segs_b, cont_b);
-        println!("    {:24}  {:>6}  {:>5.1}%  {:>5.1}%  {:>6}  {:>8.3}",
+            chars_b, chars_b as f32 / original_chars.max(1) as f32 * 100.0,
+            info_b * 100.0, segs_b, cont_b, "─");
+        println!("    {:26}  {:>6}  {:>5.1}%  {:>5.1}%  {:>6}  {:>8.3}  {:>9}",
             "C: 分岐重視",
-            chars_c, chars_c as f32 / original_chars.max(1) as f32 * 100.0, info_c * 100.0, segs_c, cont_c);
-        println!("    {:24}  {:>6}  {:>5.1}%  {:>5.1}%  {:>6}  {:>8.3}",
+            chars_c, chars_c as f32 / original_chars.max(1) as f32 * 100.0,
+            info_c * 100.0, segs_c, cont_c, "─");
+        println!("    {:26}  {:>6}  {:>5.1}%  {:>5.1}%  {:>6}  {:>8.3}  {:>9}",
             "D: 連続強調(分岐無視)",
-            chars_d, chars_d as f32 / original_chars.max(1) as f32 * 100.0, info_d * 100.0, segs_d, cont_d);
+            chars_d, chars_d as f32 / original_chars.max(1) as f32 * 100.0,
+            info_d * 100.0, segs_d, cont_d, "─");
+        println!("    {:26}  {:>6}  {:>5.1}%  {:>5.1}%  {:>6}  {:>8.3}  {:>8.1}%",
+            "E: 虚構挿入主体",
+            chars_e, chars_e as f32 / original_chars.max(1) as f32 * 100.0,
+            info_e * 100.0, segs_e, cont_e, fic_cov_e * 100.0);
+        println!("    ↳ fiction tokens: {}", n_fic_e);
         println!();
 
         // 選択文
@@ -601,14 +692,15 @@ fn main() {
         print_sel("Mode B 選択文", &sel_b);
         print_sel("Mode C 選択文 (分岐重視)", &sel_c);
         print_sel("Mode D 選択文 (連続強調)", &sel_d);
+        print_sel("Mode E 選択文 (虚構挿入主体)", &sel_e);
 
-        // B→D の差分
-        let new_d: Vec<usize> = sel_d.iter().filter(|si| !sel_b.contains(si)).copied().collect();
-        let lost_d: Vec<usize> = sel_b.iter().filter(|si| !sel_d.contains(si)).copied().collect();
-        if !new_d.is_empty() || !lost_d.is_empty() {
-            println!("  ── B→D 差分 (連続強調で増減) ──");
-            for &si in &lost_d { println!("    [-D] 「{}」", all_sentences[si].0); }
-            for &si in &new_d  { println!("    [+D] 「{}」", all_sentences[si].0); }
+        // B→E 差分
+        let new_e: Vec<usize>  = sel_e.iter().filter(|si| !sel_b.contains(si)).copied().collect();
+        let lost_e: Vec<usize> = sel_b.iter().filter(|si| !sel_e.contains(si)).copied().collect();
+        if !new_e.is_empty() || !lost_e.is_empty() {
+            println!("  ── B→E 差分 (虚構挿入で増減) ──");
+            for &si in &lost_e { println!("    [-E] 「{}」", all_sentences[si].0); }
+            for &si in &new_e  { println!("    [+E] 「{}」", all_sentences[si].0); }
             println!();
         }
 
@@ -634,17 +726,23 @@ fn main() {
             ("chars_b",        &chars_b.to_string()),
             ("chars_c",        &chars_c.to_string()),
             ("chars_d",        &chars_d.to_string()),
+            ("chars_e",        &chars_e.to_string()),
             ("info_b",         &format!("{:.3}", info_b)),
             ("info_c",         &format!("{:.3}", info_c)),
             ("info_d",         &format!("{:.3}", info_d)),
+            ("info_e",         &format!("{:.3}", info_e)),
+            ("fic_cov_e",      &format!("{:.3}", fic_cov_e)),
+            ("n_fic_e",        &n_fic_e.to_string()),
             ("cont_b",         &format!("{:.3}", cont_b)),
             ("cont_c",         &format!("{:.3}", cont_c)),
             ("cont_d",         &format!("{:.3}", cont_d)),
+            ("cont_e",         &format!("{:.3}", cont_e)),
             ("system",         &escape_json(&system_msg)),
             ("passages_full",  &escape_json(&make_passages(&(0..n_sents).collect::<Vec<_>>()))),
             ("passages_b",     &escape_json(&make_passages(&sel_b))),
             ("passages_c",     &escape_json(&make_passages(&sel_c))),
             ("passages_d",     &escape_json(&make_passages(&sel_d))),
+            ("passages_e",     &escape_json(&make_passages(&sel_e))),
             ("instruction",    &escape_json(&instruction)),
         ]);
         let path = format!("{}/../../experiment-30/contexts/context_{}.json", env!("CARGO_MANIFEST_DIR"), qi + 1);
@@ -654,18 +752,21 @@ fn main() {
         stat_b.push(chars_b as f32 / original_chars.max(1) as f32, info_b, segs_b as f32 / sel_b.len().max(1) as f32);
         stat_c.push(chars_c as f32 / original_chars.max(1) as f32, info_c, segs_c as f32 / sel_c.len().max(1) as f32);
         stat_d.push(chars_d as f32 / original_chars.max(1) as f32, info_d, segs_d as f32 / sel_d.len().max(1) as f32);
+        stat_e.push(chars_e as f32 / original_chars.max(1) as f32, info_e, segs_e as f32 / sel_e.len().max(1) as f32);
     }
 
     divider();
     println!("【総合統計 (4クエリ平均)】\n");
-    println!("  {:24}  {:>8}  {:>8}  {:>8}", "", "圧縮率", "情報保持", "連続度");
-    println!("  {:─<24}  {:─>8}  {:─>8}  {:─>8}", "", "", "", "");
-    println!("  {:24}  {:>7.1}%  {:>7.1}%  {:>8}", "B: SVD plain",
+    println!("  {:26}  {:>8}  {:>8}  {:>8}", "", "圧縮率", "情報保持", "連続度");
+    println!("  {:─<26}  {:─>8}  {:─>8}  {:─>8}", "", "", "", "");
+    println!("  {:26}  {:>7.1}%  {:>7.1}%  {:>8}", "B: SVD plain",
         stat_b.avg_ratio() * 100.0, stat_b.avg_info() * 100.0, "─");
-    println!("  {:24}  {:>7.1}%  {:>7.1}%  {:>7.3}", "C: 分岐重視",
+    println!("  {:26}  {:>7.1}%  {:>7.1}%  {:>7.3}", "C: 分岐重視",
         stat_c.avg_ratio() * 100.0, stat_c.avg_info() * 100.0, 1.0 - stat_c.avg_frag());
-    println!("  {:24}  {:>7.1}%  {:>7.1}%  {:>7.3}", "D: 連続強調(分岐無視)",
+    println!("  {:26}  {:>7.1}%  {:>7.1}%  {:>7.3}", "D: 連続強調(分岐無視)",
         stat_d.avg_ratio() * 100.0, stat_d.avg_info() * 100.0, 1.0 - stat_d.avg_frag());
+    println!("  {:26}  {:>7.1}%  {:>7.1}%  {:>7.3}", "E: 虚構挿入主体",
+        stat_e.avg_ratio() * 100.0, stat_e.avg_info() * 100.0, 1.0 - stat_e.avg_frag());
     println!();
     println!("  ── 連続度の解釈 ──");
     println!("    1.0 = 全文が1つの連続セグメント / 0.0 = 全文が孤立断片");

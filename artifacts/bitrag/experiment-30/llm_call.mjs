@@ -13,8 +13,8 @@ const contextDir = join(import.meta.dirname, 'contexts');
 const files    = readdirSync(contextDir).filter(f => f.endsWith('.json')).sort();
 const contexts = files.map(f => JSON.parse(readFileSync(join(contextDir, f), 'utf-8')));
 
-console.log(`=== 実験30 LLM パイプライン (gpt-5.2) — 3モード比較 ===`);
-console.log(`コンテキスト: ${contexts.length} 件  ×  3 モード (B/C/D)\n`);
+console.log(`=== 実験30 LLM パイプライン (gpt-5.2) — 4モード比較 ===`);
+console.log(`コンテキスト: ${contexts.length} 件  ×  4 モード (B/C/D/E)\n`);
 
 async function callLLM(system, passages, query, instruction) {
   const resp = await fetch(`${baseURL}/chat/completions`, {
@@ -49,11 +49,16 @@ for (let i = 0; i < contexts.length; i++) {
 
   const modeResults = {};
 
-  for (const mode of ['b', 'c', 'd']) {
+  for (const mode of ['b', 'c', 'd', 'e']) {
     const passages = ctx[`passages_${mode}`];
-    const label    = mode === 'b' ? 'B:plain' : mode === 'c' ? 'C:branch' : 'D:cont';
+    const label    = mode === 'b' ? 'B:plain'
+                   : mode === 'c' ? 'C:branch'
+                   : mode === 'd' ? 'D:cont'
+                   : 'E:fiction';
     const chars    = ctx[`chars_${mode}`];
     const info     = ctx[`info_${mode}`];
+    const ficCov   = mode === 'e' ? ctx.fic_cov_e : null;
+    const nFic     = mode === 'e' ? ctx.n_fic_e   : null;
 
     const t0 = Date.now();
     let res;
@@ -66,7 +71,8 @@ for (let i = 0; i < contexts.length; i++) {
     }
     const elapsed = Date.now() - t0;
 
-    console.log(`\n  [Mode ${label}] chars=${chars} info=${(info*100).toFixed(0)}% (${elapsed}ms)`);
+    const ficStr = ficCov !== null ? ` ficCov=${(ficCov*100).toFixed(0)}% nFic=${nFic}` : '';
+    console.log(`\n  [Mode ${label}] chars=${chars} info=${(info*100).toFixed(0)}%${ficStr} (${elapsed}ms)`);
     console.log(`  └─ ${res.reply.replace(/\n/g, '\n     ')}`);
     console.log(`     tokens: prompt=${res.prompt_tokens} completion=${res.completion_tokens}`);
 
@@ -74,6 +80,7 @@ for (let i = 0; i < contexts.length; i++) {
       passages,
       chars,
       info,
+      ...(mode === 'e' ? { fic_cov: ficCov, n_fic: nFic } : {}),
       reply: res.reply,
       latency_ms: elapsed,
       prompt_tokens: res.prompt_tokens,
