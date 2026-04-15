@@ -3,12 +3,5 @@
 version = 4
 
 [[package]]
-name = "bitrag-core"
-version = "0.1.0"
-
-[[package]]
 name = "bitrag_exp33"
 version = "0.1.0"
-dependencies = [
- "bitrag-core",
-]

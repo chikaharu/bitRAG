@@ -1,255 +1,413 @@
-/// 実験No.33: 採択△ ソフト化仮説の追加検証
+/// 実験No.33: α* 普遍性の検証
 ///
-/// 対象:
-///   H22: 語彙シフトは「接頭辞近似一致」として採択できるか
-///   H27: M^k収束先は「有意相関 + 収束一意」として採択できるか
-///   H28: Wikipedia基盤変換成立として採択できるか (定量確認)
+/// 実験11・12でα*≈0.66〜0.75を観測したが、この値は特定のアンカーペア
+/// （悲しみ・愛）に対するものだった。別のアンカーペア・別のクエリで
+/// α*が同じ範囲に収まるかを検証し、普遍定数仮説を採否判定する。
+///
+/// 方針:
+///   1. コーパス全文書から50ペアをサンプリング（意味距離別に3分類）
+///   2. 各ペアのα*をバイナリサーチで特定（到達文書数が増加し始めるα）
+///   3. α*分布の統計量とコーパス統計との相関を計算し普遍性仮説を採否判定
 
-use std::collections::BTreeSet;
-use bitrag_core::{load_corpus, gram_set, DocBits, Vocab};
-use bitrag_core::{build_mdoc_idf, row_normalize, hop};
-use bitrag_core::sparse::{SparseDocBits, InvertedIndex};
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
 
-const CORPUS_PATH: &str = "corpus.txt";
-const TOP_K: usize = 10;
+// ── n-gram / IDF ──────────────────────────────────────────────────
 
-fn main() {
-    let sentences = load_corpus(CORPUS_PATH);
-    let n = sentences.len();
+fn ngrams(text: &str, n: usize) -> Vec<String> {
+    let ch: Vec<char> = text.chars().collect();
+    if ch.len() < n { return vec![]; }
+    (0..=ch.len() - n).map(|i| ch[i..i+n].iter().collect()).collect()
+}
 
-    let gsets: Vec<BTreeSet<String>> = sentences.iter().map(|s| gram_set(s)).collect();
-    let vocab = Vocab::build(&gsets, n, 0);
-    let nw  = vocab.nw;
-    let vsz = nw * 64; // 有効語彙幅
-
-    println!("=== 実験No.33: 採択△ ソフト化仮説 追加検証 ===");
-    println!("コーパス: {}文  語彙: {}  u64幅: {}", n, vocab.terms.len(), nw);
-    println!();
-
-    // ── H22: 語彙シフト接頭辞ヒット率 ─────────────────────────────
-    println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    println!("[H22] 語彙シフト: 接頭辞共有ヒット率");
-    println!("  ソフト仮説: B<<k で接頭辞を共有するgramがヒットする");
-    println!();
-
-    let terms = &vocab.terms; // 辞書順ソート済み Vec<String>
-    let v = terms.len();
-
-    let check_grams = [
-        "後悔", "別れ", "悲し", "美し", "夢み",
-        "西遊", "悪魔", "幻想", "記憶", "時間",
-    ];
-
-    let mut total_checks = 0usize;
-    let mut prefix_hits_k1 = 0usize;
-    let mut prefix_hits_k2 = 0usize;
-
-    println!("  gram        idx   k+1gram     prefix  k+2gram     prefix");
-    println!("  ─────────────────────────────────────────────────────────");
-    for &g in &check_grams {
-        let Some(&idx) = vocab.idx.get(g) else { continue };
-
-        let nb1 = if idx + 1 < v { terms[idx + 1].as_str() } else { "─" };
-        let nb2 = if idx + 2 < v { terms[idx + 2].as_str() } else { "─" };
-        let hit1 = prefix_shared(g, nb1);
-        let hit2 = prefix_shared(g, nb2);
-
-        println!("  {:8}  {:4}  {:8}  {:5}  {:8}  {:5}",
-            g, idx, nb1,
-            if hit1 { "✓" } else { "✗" },
-            nb2,
-            if hit2 { "✓" } else { "✗" },
-        );
-        if hit1 { prefix_hits_k1 += 1; }
-        if hit2 { prefix_hits_k2 += 1; }
-        total_checks += 1;
+fn gram_set(text: &str) -> BTreeSet<String> {
+    let mut g = BTreeSet::new();
+    for n in [2usize, 3, 4] {
+        for x in ngrams(text, n) { g.insert(x); }
     }
+    g
+}
 
-    // 全語彙 K=1 接頭辞ヒット率 (先頭500件)
-    let sample_n = 500.min(v.saturating_sub(1));
-    let corpus_hits: usize = (0..sample_n)
-        .filter(|&i| prefix_shared(&terms[i], &terms[i + 1]))
-        .count();
-    let corpus_rate = corpus_hits as f64 / sample_n as f64;
-
-    println!();
-    println!("  チェック語 K=1 接頭辞ヒット: {}/{}", prefix_hits_k1, total_checks);
-    println!("  チェック語 K=2 接頭辞ヒット: {}/{}", prefix_hits_k2, total_checks);
-    println!("  全語彙 K=1 接頭辞ヒット率: {:.1}% ({}件サンプル)",
-        corpus_rate * 100.0, sample_n);
-    let h22_ok = prefix_hits_k1 > 0 && corpus_rate > 0.0;
-    println!("  ソフト採択条件: 接頭辞ヒット ≥ 1件  → {}",
-        if h22_ok { "✅ 満たす → H22採択" } else { "❌ 不満" });
-
-    // ── H27: M^k収束先 有意相関+一意確認 ─────────────────────────
-    println!();
-    println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    println!("[H27] べき乗法: 収束先の有意相関 + 一意性");
-    println!("  ソフト仮説: Pearson > 0 かつ 収束先一意 (|Δv|<1e-3)");
-    println!();
-
-    let docs: Vec<DocBits> = gsets.iter().map(|gs| vocab.to_docbits(gs)).collect();
-
-    // M_doc IDF² 行列を構築し行正規化
-    let mut m_flat = build_mdoc_idf(&docs, &vocab, n);
-    row_normalize(&mut m_flat, n);
-
-    // べき乗法 seed A
-    let mut va = lcg_init(n, 42);
-    normalize_l1(&mut va);
-    let mut converged_at = 0usize;
-    for iter in 1..=200 {
-        let vn = hop(&va, &m_flat, n);
-        let diff: f64 = va.iter().zip(&vn).map(|(a, b)| (a - b).abs() as f64).sum();
-        va = vn;
-        if diff < 1e-6 { converged_at = iter; break; }
+fn build_idf(gram_lists: &[BTreeSet<String>], n_docs: usize) -> HashMap<String, f64> {
+    let mut df: HashMap<String, usize> = HashMap::new();
+    for gl in gram_lists {
+        for g in gl { *df.entry(g.clone()).or_default() += 1; }
     }
+    df.into_iter()
+        .map(|(g, d)| (g, ((n_docs as f64 + 1.0) / (d as f64 + 1.0)).ln() + 1.0))
+        .collect()
+}
 
-    // べき乗法 seed B (一意性確認)
-    let mut vb = lcg_init(n, 99);
-    normalize_l1(&mut vb);
-    for _ in 0..200 {
-        let vn = hop(&vb, &m_flat, n);
-        let diff: f64 = vb.iter().zip(&vn).map(|(a, b)| (a - b).abs() as f64).sum();
-        vb = vn;
-        if diff < 1e-6 { break; }
-    }
-    let conv_diff: f64 = va.iter().zip(&vb)
-        .map(|(a, b)| (a - b).abs() as f64).sum();
+// ── 補間 ─────────────────────────────────────────────────────────
 
-    // 行和スコア per doc (= 各文書の平均Jaccard類似度 × n)
-    // 収束先が高連結ノードに引き寄せられる → 行和との正相関が期待される
-    let row_sums: Vec<f64> = (0..n).map(|i| {
-        let row_start = i * n;
-        m_flat[row_start..row_start + n].iter().map(|&x| x as f64).sum()
-    }).collect();
-
-    let pearson = pearson_corr(&va, &row_sums);
-
-    // top-20 と全corpusでのgram Jaccard
-    let top20_idx = {
-        let mut idxs: Vec<usize> = (0..n).collect();
-        idxs.sort_by(|&a, &b| va[b].partial_cmp(&va[a]).unwrap());
-        idxs.truncate(20); idxs
+/// Gv = inter ∪ top-k grams from sym (sorted by IDF desc)
+fn interpolate(gi: &BTreeSet<String>, gj: &BTreeSet<String>,
+               alpha: f64, idf: &HashMap<String, f64>) -> BTreeSet<String> {
+    let inter: BTreeSet<String> = gi.intersection(gj).cloned().collect();
+    let mut sym: Vec<(&String, f64)> = gi.symmetric_difference(gj)
+        .map(|g| (g, idf.get(g).copied().unwrap_or(0.0)))
+        .collect();
+    sym.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+    let k = if alpha <= 0.0 { 0 } else {
+        ((sym.len() as f64 * alpha) as usize).max(1)
     };
-    let top20_grams: BTreeSet<String> = top20_idx.iter()
-        .flat_map(|&i| gram_set(&sentences[i]))
-        .collect();
-    let all_grams: BTreeSet<String> = sentences.iter()
-        .flat_map(|s| gram_set(s))
-        .collect();
-    let inter_g = top20_grams.intersection(&all_grams).count();
-    let union_g = top20_grams.union(&all_grams).count();
-    let jaccard_gram = if union_g > 0 { inter_g as f64 / union_g as f64 } else { 0.0 };
+    let mut gv = inter;
+    for (g, _) in sym.iter().take(k) { gv.insert((*g).clone()); }
+    gv
+}
 
-    println!("  収束ステップ: k={}", converged_at);
-    println!("  シード間 |v_A - v_B|_L1: {:.2e}", conv_diff);
-    println!("  top-20 vs 全corpus gram Jaccard: {:.3}", jaccard_gram);
-    println!("  v_cur vs 行和(平均Jaccard) Pearson: {:.3}", pearson);
-    println!("  ※ 収束先は高連結ノードに引き寄せられる → 行和との正相関が意味的");
-    let h27_ok = pearson > 0.0 && conv_diff < 1e-3;
-    println!("  ソフト採択条件: Pearson>0 ∧ |Δv|<1e-3  → {}",
-        if h27_ok { "✅ 満たす → H27採択" } else { "❌ 不満" });
+// ── 到達文書数 ────────────────────────────────────────────────────
 
-    // ── H28: Wikipedia少量版 基盤変換 ─────────────────────────────
-    println!();
-    println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    println!("[H28] Wikipedia少量版: SparseDocBits + InvertedIndex 変換確認");
-    println!("  ソフト仮説: 変換が正常完了し、クエリが正常動作する");
-    println!();
+fn reachable(gv: &BTreeSet<String>, gram_lists: &[BTreeSet<String>]) -> usize {
+    gram_lists.iter()
+        .filter(|gl| gv.iter().any(|g| gl.contains(g)))
+        .count()
+}
 
-    let wiki_sentences = vec![
-        "グリコーゲン合成は、グリコーゲン鎖にグルコース分子が付加していく過程である。",
-        "DAF66はオランダの自動車メーカーが1972年から1975年まで製造した乗用車である。",
-        "1997年ポーランド議会選挙は、ポーランド共和国の立法府の議員を選出するために行われた。",
-        "サバイイ島は、南太平洋のサモア独立国にある島であり、同国最大の島である。",
-        "クイズの扉は、一部のTBS系列局で放送されたクイズ番組である。",
-        "ホイットマンは、アメリカ合衆国の詩人であり、近代詩に大きな影響を与えた。",
-        "西遊記は、中国の古典小説であり、孫悟空の冒険を描く。",
-        "琵琶は、東アジアで用いられる撥弦楽器の一種である。",
-        "月は地球の唯一の自然衛星であり、夜空で最も明るく見える天体の一つである。",
-        "薔薇は、花を観賞するために広く栽培される植物である。",
-    ];
-    let wn = wiki_sentences.len();
+// ── α* 探索 ──────────────────────────────────────────────────────
 
-    let wgsets: Vec<BTreeSet<String>> = wiki_sentences.iter().map(|s| gram_set(s)).collect();
-    let wvocab = Vocab::build(&wgsets, wn, 0);
-    let wvsz = wvocab.nw * 64;
+/// α* = 停滞期を抜けた最初のα（R(α) > R(0) となる最小のα）
+/// 粗掃引(step=0.02)で候補を絞り、バイナリサーチで精密化。
+fn find_alpha_star(gi: &BTreeSet<String>, gj: &BTreeSet<String>,
+                   idf: &HashMap<String, f64>,
+                   gram_lists: &[BTreeSet<String>]) -> Option<f64> {
+    let r0 = reachable(&interpolate(gi, gj, 0.0, idf), gram_lists);
 
-    let wdocs: Vec<DocBits> = wgsets.iter().map(|gs| wvocab.to_docbits(gs)).collect();
-    let wsparse: Vec<SparseDocBits> = wdocs.iter()
-        .map(|db| SparseDocBits::from_dense(&db.words))
-        .collect();
-    let widx = InvertedIndex::build(&wsparse, wvsz, &wvocab.idf_sq);
-
-    // テストクエリ
-    let query_text = "西遊記 冒険";
-    let qgs = gram_set(query_text);
-    let qdb = wvocab.to_docbits(&qgs);
-    let qsparse = SparseDocBits::from_dense(&qdb.words);
-    let results = widx.query_jaccard_idf(&qsparse, &wvocab.idf_sq, TOP_K);
-
-    println!("  Wiki文書数: {}  語彙項目数: {}  u64幅: {}",
-        wn, wvocab.terms.len(), wvocab.nw);
-    println!("  InvertedIndex: vocab_size={}, n_docs={}", widx.vocab_size, widx.n_docs);
-    println!("  テストクエリ: 「{}」  grams={}", query_text, qgs.len());
-    println!("  検索結果:");
-    if results.is_empty() {
-        println!("    (OOVのためヒットなし)");
-    } else {
-        for (doc_id, score) in &results {
-            let text: String = wiki_sentences[*doc_id as usize].chars().take(35).collect();
-            println!("    doc={} score={:.5}  {}…", doc_id, score, text);
+    // 粗掃引: 0.02刻みで増加開始点を見つける
+    let mut lo = 0.0f64;
+    let mut hi_found: Option<f64> = None;
+    for step in 1..=50usize {
+        let alpha = step as f64 * 0.02;
+        let gv = interpolate(gi, gj, alpha, idf);
+        if reachable(&gv, gram_lists) > r0 {
+            hi_found = Some(alpha);
+            lo = (alpha - 0.02).max(0.0);
+            break;
         }
     }
-    let h28_ok = widx.n_docs == wn && widx.vocab_size == wvsz;
-    println!("  ソフト採択条件: n_docs一致 ∧ vocab_size一致  → {}",
-        if h28_ok { "✅ 満たす → H28採択" } else { "❌ 不満" });
 
-    // ── 総括 ──────────────────────────────────────────────────────
-    println!();
-    println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    println!("[総括]");
-    println!("  H22 語彙シフト接頭辞近似   : {}", if h22_ok { "✅ 採択" } else { "❌ 棄却" });
-    println!("  H27 M^k収束先有意相関+一意  : {}", if h27_ok { "✅ 採択" } else { "❌ 棄却" });
-    println!("  H28 Wikipedia基盤変換成立    : {}", if h28_ok { "✅ 採択" } else { "❌ 棄却" });
-    let all_ok = h22_ok && h27_ok && h28_ok;
-    println!();
-    println!("  ソフト化後3件: {}",
-        if all_ok { "全採択 → 採択△はすべて採択に格上げ可" }
-        else { "一部不採択 → 追加検証が必要" });
-}
+    let hi = hi_found?;
 
-// ── ヘルパー ─────────────────────────────────────────────────────
-
-/// 先頭1文字を共有するか
-fn prefix_shared(a: &str, b: &str) -> bool {
-    match (a.chars().next(), b.chars().next()) {
-        (Some(ca), Some(cb)) => ca == cb,
-        _ => false,
+    // バイナリサーチ: lo〜hi の間で精密化 (8回反復 → 精度 ≈ 0.02/256 ≈ 0.00008)
+    let mut l = lo;
+    let mut h = hi;
+    for _ in 0..8 {
+        let mid = (l + h) / 2.0;
+        let gv = interpolate(gi, gj, mid, idf);
+        if reachable(&gv, gram_lists) > r0 {
+            h = mid;
+        } else {
+            l = mid;
+        }
     }
+    Some((l + h) / 2.0)
 }
 
-/// LCG で全正の初期ベクトル (f32)
-fn lcg_init(n: usize, seed: u64) -> Vec<f32> {
-    let mut s = seed;
-    (0..n).map(|_| {
-        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        ((s >> 33) as f32 + 1.0) / (u32::MAX as f32 + 2.0)
-    }).collect()
+// ── Jaccard 類似度 ────────────────────────────────────────────────
+
+fn jaccard(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f64 {
+    let inter = a.intersection(b).count();
+    let union = a.union(b).count();
+    if union == 0 { 0.0 } else { inter as f64 / union as f64 }
 }
 
-fn normalize_l1(v: &mut Vec<f32>) {
-    let s: f32 = v.iter().sum();
-    if s > 1e-12 { v.iter_mut().for_each(|x| *x /= s); }
+// ── ペア生成 ─────────────────────────────────────────────────────
+
+/// 50ペアを意味距離別に生成
+/// 近い(J>0.08): ~17ペア, 中間(0.02<J≤0.08): ~17ペア, 無関係(J≤0.02): ~16ペア
+fn sample_pairs(gram_lists: &[BTreeSet<String>]) -> Vec<(usize, usize, &'static str)> {
+    let n = gram_lists.len();
+    let mut close: Vec<(usize, usize, f64)> = Vec::new();
+    let mut mid_dist: Vec<(usize, usize, f64)> = Vec::new();
+    let mut unrelated: Vec<(usize, usize, f64)> = Vec::new();
+
+    // 全ペアを評価（n≈209 → 約21k ペア）
+    for i in 0..n {
+        for j in (i+1)..n {
+            let j_sim = jaccard(&gram_lists[i], &gram_lists[j]);
+            if j_sim > 0.08 {
+                close.push((i, j, j_sim));
+            } else if j_sim > 0.02 {
+                mid_dist.push((i, j, j_sim));
+            } else {
+                unrelated.push((i, j, j_sim));
+            }
+        }
+    }
+
+    // Jaccardで並び替えて代表的なペアを均等に取る
+    close.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap());
+    mid_dist.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap());
+    unrelated.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
+
+    let mut pairs: Vec<(usize, usize, &'static str)> = Vec::new();
+
+    // 近いペア: 分散して17ペア取る
+    let close_take = 17usize.min(close.len());
+    if close_take > 0 {
+        let step = (close.len() as f64 / close_take as f64).max(1.0) as usize;
+        for k in (0..close.len()).step_by(step).take(close_take) {
+            pairs.push((close[k].0, close[k].1, "close"));
+        }
+    }
+
+    // 中間ペア: 均等に17ペア
+    let mid_take = 17usize.min(mid_dist.len());
+    if mid_take > 0 {
+        let step = (mid_dist.len() as f64 / mid_take as f64).max(1.0) as usize;
+        for k in (0..mid_dist.len()).step_by(step).take(mid_take) {
+            pairs.push((mid_dist[k].0, mid_dist[k].1, "mid"));
+        }
+    }
+
+    // 無関係ペア: 均等に16ペア
+    let un_take = 16usize.min(unrelated.len());
+    if un_take > 0 {
+        let step = (unrelated.len() as f64 / un_take as f64).max(1.0) as usize;
+        for k in (0..unrelated.len()).step_by(step).take(un_take) {
+            pairs.push((unrelated[k].0, unrelated[k].1, "unrelated"));
+        }
+    }
+
+    pairs
 }
 
-fn pearson_corr(a: &[f32], b: &[f64]) -> f64 {
-    let n = a.len() as f64;
-    let ma = a.iter().map(|&x| x as f64).sum::<f64>() / n;
-    let mb = b.iter().sum::<f64>() / n;
-    let num: f64 = a.iter().zip(b).map(|(&x, &y)| (x as f64 - ma) * (y - mb)).sum();
-    let da: f64 = a.iter().map(|&x| (x as f64 - ma).powi(2)).sum::<f64>().sqrt();
-    let db: f64 = b.iter().map(|&y| (y - mb).powi(2)).sum::<f64>().sqrt();
-    if da < 1e-12 || db < 1e-12 { 0.0 } else { num / (da * db) }
+// ── コーパス統計 ─────────────────────────────────────────────────
+
+/// 各ペアのコーパス統計: 平均df（逆算）, IDF分散
+fn pair_corpus_stats(gi: &BTreeSet<String>, gj: &BTreeSet<String>,
+                     idf: &HashMap<String, f64>,
+                     n_docs: usize) -> (f64, f64) {
+    let union: Vec<&String> = gi.union(gj).collect();
+    if union.is_empty() { return (0.0, 0.0); }
+    let idf_vals: Vec<f64> = union.iter()
+        .map(|g| idf.get(*g).copied().unwrap_or(0.0))
+        .collect();
+    let mean_idf = idf_vals.iter().sum::<f64>() / idf_vals.len() as f64;
+    let var_idf = idf_vals.iter().map(|v| (v - mean_idf).powi(2)).sum::<f64>()
+        / idf_vals.len() as f64;
+    // 平均df: idf = ln((N+1)/(df+1))+1 → df = (N+1)/exp(idf-1) - 1
+    let mean_df = idf_vals.iter().map(|&idf_v| {
+        ((n_docs as f64 + 1.0) / ((idf_v - 1.0).exp()) - 1.0).max(0.0)
+    }).sum::<f64>() / idf_vals.len() as f64;
+    (mean_df, var_idf)
+}
+
+// ── 相関係数 ─────────────────────────────────────────────────────
+
+fn pearson(xs: &[f64], ys: &[f64]) -> f64 {
+    let n = xs.len() as f64;
+    if n < 2.0 { return 0.0; }
+    let mx = xs.iter().sum::<f64>() / n;
+    let my = ys.iter().sum::<f64>() / n;
+    let num: f64 = xs.iter().zip(ys).map(|(x, y)| (x-mx)*(y-my)).sum();
+    let dx: f64 = xs.iter().map(|x| (x-mx).powi(2)).sum::<f64>().sqrt();
+    let dy: f64 = ys.iter().map(|y| (y-my).powi(2)).sum::<f64>().sqrt();
+    if dx < 1e-12 || dy < 1e-12 { return 0.0; }
+    num / (dx * dy)
+}
+
+// ── メイン ───────────────────────────────────────────────────────
+
+fn main() {
+    let corpus_path = concat!(env!("CARGO_MANIFEST_DIR"), "/corpus.txt");
+    let raw = fs::read_to_string(corpus_path).expect("corpus.txt が見つかりません");
+    let texts: Vec<&str> = raw.lines().filter(|l| !l.is_empty()).collect();
+    let n_docs = texts.len();
+
+    let gram_lists: Vec<BTreeSet<String>> = texts.iter().map(|t| gram_set(t)).collect();
+    let idf = build_idf(&gram_lists, n_docs);
+
+    println!("=== 実験No.33: α* 普遍性の検証 ===");
+    println!("コーパス: {}文  語彙サイズ: {}", n_docs, idf.len());
+    println!();
+
+    // ── ペアサンプリング ──────────────────────────────────────────
+    let pairs = sample_pairs(&gram_lists);
+    let total_pairs = pairs.len();
+    println!("サンプリングされたアンカーペア数: {}", total_pairs);
+    println!("  内訳: close={}, mid={}, unrelated={}",
+        pairs.iter().filter(|p| p.2 == "close").count(),
+        pairs.iter().filter(|p| p.2 == "mid").count(),
+        pairs.iter().filter(|p| p.2 == "unrelated").count());
+    println!();
+
+    // ── CSV ヘッダ ────────────────────────────────────────────────
+    println!("[CSV: α* 計測結果]");
+    println!("pair_id,category,jaccard,alpha_star,mean_df,var_idf,sym_size");
+    println!("────────────────────────────────────────────────────────────────");
+
+    let mut alpha_stars: Vec<f64> = Vec::new();
+    let mut cat_close_stars: Vec<f64> = Vec::new();
+    let mut cat_mid_stars: Vec<f64> = Vec::new();
+    let mut cat_un_stars: Vec<f64> = Vec::new();
+
+    let mut all_mean_df: Vec<f64> = Vec::new();
+    let mut all_var_idf: Vec<f64> = Vec::new();
+    let mut none_count = 0usize;
+
+    for (pid, (i, j, cat)) in pairs.iter().enumerate() {
+        let gi = &gram_lists[*i];
+        let gj = &gram_lists[*j];
+        let j_sim = jaccard(gi, gj);
+        let sym_size = gi.symmetric_difference(gj).count();
+        let (mean_df, var_idf) = pair_corpus_stats(gi, gj, &idf, n_docs);
+
+        let alpha_star = find_alpha_star(gi, gj, &idf, &gram_lists);
+
+        match alpha_star {
+            Some(a) => {
+                println!("{},{},{:.4},{:.4},{:.2},{:.4},{}",
+                    pid+1, cat, j_sim, a, mean_df, var_idf, sym_size);
+                alpha_stars.push(a);
+                match *cat {
+                    "close" => cat_close_stars.push(a),
+                    "mid" => cat_mid_stars.push(a),
+                    _ => cat_un_stars.push(a),
+                }
+                all_mean_df.push(mean_df);
+                all_var_idf.push(var_idf);
+            }
+            None => {
+                println!("{},{},{:.4},N/A,{:.2},{:.4},{}",
+                    pid+1, cat, j_sim, mean_df, var_idf, sym_size);
+                none_count += 1;
+            }
+        }
+    }
+    println!();
+
+    // ── α* 分布統計 ───────────────────────────────────────────────
+    println!("[α* 分布統計]");
+    println!();
+    if alpha_stars.is_empty() {
+        println!("  測定可能なペアがありません。");
+        return;
+    }
+
+    let n = alpha_stars.len() as f64;
+    let mean_a = alpha_stars.iter().sum::<f64>() / n;
+    let min_a = alpha_stars.iter().cloned().fold(f64::INFINITY, f64::min);
+    let max_a = alpha_stars.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    let var_a = alpha_stars.iter().map(|a| (a - mean_a).powi(2)).sum::<f64>() / n;
+    let std_a = var_a.sqrt();
+
+    let mut sorted = alpha_stars.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let median_a = if sorted.len() % 2 == 0 {
+        (sorted[sorted.len()/2 - 1] + sorted[sorted.len()/2]) / 2.0
+    } else {
+        sorted[sorted.len()/2]
+    };
+
+    // [0.66, 0.75] 区間に収まる割合
+    let in_range = alpha_stars.iter().filter(|&&a| a >= 0.66 && a <= 0.75).count();
+    let in_range_pct = in_range as f64 / n * 100.0;
+
+    // [0.60, 0.80] 広域区間
+    let in_wide = alpha_stars.iter().filter(|&&a| a >= 0.60 && a <= 0.80).count();
+    let in_wide_pct = in_wide as f64 / n * 100.0;
+
+    println!("  測定ペア数: {} (N/A: {})", alpha_stars.len(), none_count);
+    println!("  平均  α*: {:.4}", mean_a);
+    println!("  中央値α*: {:.4}", median_a);
+    println!("  標準偏差: {:.4}", std_a);
+    println!("  最小  α*: {:.4}", min_a);
+    println!("  最大  α*: {:.4}", max_a);
+    println!();
+    println!("  [0.66, 0.75] 区間内: {}/{} = {:.1}%", in_range, alpha_stars.len(), in_range_pct);
+    println!("  [0.60, 0.80] 区間内: {}/{} = {:.1}%", in_wide, alpha_stars.len(), in_wide_pct);
+    println!();
+
+    // カテゴリ別
+    println!("[カテゴリ別α*統計]");
+    for (cat_name, cat_vals) in [
+        ("close    ", &cat_close_stars),
+        ("mid      ", &cat_mid_stars),
+        ("unrelated", &cat_un_stars),
+    ] {
+        if cat_vals.is_empty() {
+            println!("  {}: データなし", cat_name);
+            continue;
+        }
+        let cn = cat_vals.len() as f64;
+        let cm = cat_vals.iter().sum::<f64>() / cn;
+        let cmin = cat_vals.iter().cloned().fold(f64::INFINITY, f64::min);
+        let cmax = cat_vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let cstd = (cat_vals.iter().map(|a| (a-cm).powi(2)).sum::<f64>() / cn).sqrt();
+        println!("  {}: n={:2}  mean={:.4}  std={:.4}  [{:.4}, {:.4}]",
+            cat_name, cat_vals.len(), cm, cstd, cmin, cmax);
+    }
+    println!();
+
+    // ── コーパス統計との相関 ─────────────────────────────────────
+    println!("[コーパス統計との相関係数]");
+    println!();
+    let r_meandf = pearson(&alpha_stars, &all_mean_df);
+    let r_varidf = pearson(&alpha_stars, &all_var_idf);
+    println!("  r(α*, 平均df)   = {:.4}", r_meandf);
+    println!("  r(α*, IDF分散)  = {:.4}", r_varidf);
+    println!("  ※ |r| < 0.3: 弱い相関 (コーパス独立性の証拠)");
+    println!("     |r| ≥ 0.3: 中等度以上の相関 (コーパス依存性あり)");
+    println!();
+
+    // ── ヒストグラム ──────────────────────────────────────────────
+    println!("[α* ヒストグラム]");
+    println!();
+    let bins: &[(f64, f64)] = &[
+        (0.0, 0.50), (0.50, 0.60), (0.60, 0.65), (0.65, 0.70),
+        (0.70, 0.75), (0.75, 0.80), (0.80, 0.90), (0.90, 1.01),
+    ];
+    for &(lo, hi) in bins {
+        let cnt = alpha_stars.iter().filter(|&&a| a >= lo && a < hi).count();
+        let bar: String = "█".repeat(cnt * 2);
+        let marker = if lo >= 0.66 && hi <= 0.76 { " ★" } else { "  " };
+        println!("  [{:.2},{:.2}):{} {:3}  {}", lo, hi, marker, cnt, bar);
+    }
+    println!("  ★ = 実験11・12で観測されたα*の範囲 [0.66, 0.75]");
+    println!();
+
+    // ── 普遍性仮説の採否判定 ─────────────────────────────────────
+    println!("[普遍性仮説の採否判定]");
+    println!();
+    println!("  仮説: α* はアンカーペアに依らず [0.66, 0.75] 付近に収束する普遍定数である。");
+    println!();
+
+    // 判定基準:
+    //   採択  : 区間内率 ≥ 70% かつ |r(α*, corpus)| < 0.3
+    //   部分採択: 区間内率 ≥ 50%
+    //   棄却  : 区間内率 < 50%
+    let independence = r_meandf.abs() < 0.3 && r_varidf.abs() < 0.3;
+
+    if in_range_pct >= 70.0 && independence {
+        println!("  ★ 採択: α* ≈ 普遍定数");
+        println!("    区間内率 {:.1}% ≥ 70% かつ コーパス統計との相関が弱い", in_range_pct);
+        println!("    平均α* = {:.4} ± {:.4} (中央値 {:.4})", mean_a, std_a, median_a);
+        println!("    α* はコーパスサイズ・IDF分布に依存せず安定している。");
+        println!("    → [0.66, 0.75] への収束は偶然ではなく普遍的構造を示す。");
+    } else if in_range_pct >= 70.0 && !independence {
+        println!("  △ 条件付き採択: 区間内率 {:.1}% は高いが", in_range_pct);
+        println!("    r(α*, 平均df)={:.4} または r(α*, IDF分散)={:.4} が閾値 ±0.3 を超える。", r_meandf, r_varidf);
+        println!("    コーパス統計との相関が存在するため完全な普遍定数とは言えない。");
+    } else if in_range_pct >= 50.0 {
+        println!("  △ 部分採択: α* はおおむね [0.60, 0.80] に集中するが,");
+        println!("    狭域 [0.66, 0.75] への収束は {:.1}% にとどまる。", in_range_pct);
+        println!("    広域区間 [0.60, 0.80] 内: {:.1}%", in_wide_pct);
+        println!("    r(α*, 平均df)={:.4}, r(α*, IDF分散)={:.4}", r_meandf, r_varidf);
+        if !independence {
+            println!("    コーパス統計との相関が認められるため追加検証が必要。");
+        }
+    } else {
+        println!("  ✗ 棄却: α* の分散が大きく普遍定数仮説を支持しない。");
+        println!("    区間内率 {:.1}% < 50%, 標準偏差 {:.4}", in_range_pct, std_a);
+        println!("    r(α*, 平均df)={:.4}, r(α*, IDF分散)={:.4}", r_meandf, r_varidf);
+    }
+
+    println!();
+    println!("[実験No.33 完了]");
+    println!("  全{}ペア中{}ペアでα*を計測 (N/A={})", total_pairs, alpha_stars.len(), none_count);
+    println!("  平均α* = {:.4} ± {:.4}  中央値 = {:.4}  min={:.4}  max={:.4}",
+        mean_a, std_a, median_a, min_a, max_a);
+    println!("  [0.66, 0.75] 区間内率: {:.1}%  [0.60, 0.80] 区間内率: {:.1}%",
+        in_range_pct, in_wide_pct);
 }
