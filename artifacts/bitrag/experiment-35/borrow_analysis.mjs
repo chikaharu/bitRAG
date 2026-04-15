@@ -24,39 +24,41 @@ const STD_MACROS = new Set([
   'unimplemented','unreachable','dbg','write','writeln',
 ]);
 
-// ── トークナイザ (正規化前の生コードに適用) ──────────────────────
+// ── トークナイザ ──────────────────────────────────────────────────
 function tokenize(rawCode) {
   return rawCode.match(
     /'[a-zA-Z_][a-zA-Z0-9_]*|"[^"]*"|\b\d+\b|[a-zA-Z_][a-zA-Z0-9_]*|[&*:;,<>(){}\[\].!=+\-\/|^%@#~?]/g
   ) || [];
 }
 
-// 識別子を観測順で v0, v1, v2 ... に番号付け
-// キーワード・型・マクロはそのまま保持
-function normalize(code) {
-  const raw = tokenize(code);
-  const idMap = new Map();   // 識別子 → v{n}
-  let counter = 0;
+// ── グローバル語彙 (コーパス全体から構築) ─────────────────────────
+// 同一トークン → 常に同じ整数 (変数・キーワード・記号すべて統一)
+let VOCAB = null;   // Map<token, id>
 
-  return raw.map(tok => {
-    // 文字列リテラル
-    if (tok.startsWith('"')) return 'STR';
-    // 数値リテラル
-    if (/^\d+$/.test(tok)) return 'NUM';
-    // 寿命アノテーション ('a, 'static, '_)
-    if (tok.startsWith("'")) return tok;
-    // 演算子・区切り文字 (1文字の記号)
-    if (!/[a-zA-Z_]/.test(tok)) return tok;
-    // Rust キーワード・プリミティブ型・標準型・マクロ → そのまま
-    if (KEYWORDS.has(tok) || PRIM_TYPES.has(tok) || STD_TYPES.has(tok) || STD_MACROS.has(tok)) return tok;
-    // ユーザー定義型 (先頭大文字) → TYPE{n}
-    if (/^[A-Z]/.test(tok)) {
-      if (!idMap.has(tok)) idMap.set(tok, counter++);
-      return `T${idMap.get(tok)}`;
+function buildVocab(docs) {
+  VOCAB = new Map();
+  for (const doc of docs) {
+    for (const tok of tokenize(doc)) {
+      // 文字列/数値リテラルはカテゴリ単位で登録
+      const key = tok.startsWith('"') ? '"STR"'
+                : /^\d+$/.test(tok)   ? '0'
+                : tok;
+      if (!VOCAB.has(key)) VOCAB.set(key, VOCAB.size);
     }
-    // ユーザー識別子 → v{n} (観測順)
-    if (!idMap.has(tok)) idMap.set(tok, counter++);
-    return `v${idMap.get(tok)}`;
+  }
+  // UNK: 語彙外トークン用
+  VOCAB.set('__UNK__', VOCAB.size);
+}
+
+// コードをグローバル語彙の整数列に変換
+function normalize(code) {
+  if (!VOCAB) throw new Error('buildVocab() を先に呼ぶこと');
+  return tokenize(code).map(tok => {
+    const key = tok.startsWith('"') ? '"STR"'
+              : /^\d+$/.test(tok)   ? '0'
+              : tok;
+    const id = VOCAB.has(key) ? VOCAB.get(key) : VOCAB.get('__UNK__');
+    return String(id);
   }).join(' ');
 }
 
@@ -116,28 +118,62 @@ const projectRaw = readFileSync(
 );
 
 const allRaw = [...BORROW_CORPUS_RAW, ...projectRaw];
+
+// 1. グローバル語彙をコーパス全体から構築
+buildVocab(allRaw);
+
+// 2. 語彙テーブルの先頭を表示
+const vocabPreview = [...VOCAB.entries()].slice(0, 20)
+  .map(([tok, id]) => `${id}:${tok}`).join('  ');
+console.log(`語彙サイズ: ${VOCAB.size}  (先頭20件: ${vocabPreview})`);
+console.log();
+
+// 3. known gram 集合を構築
 const known = new Set();
 for (const doc of allRaw) for (const g of gramSet(doc)) known.add(g);
 console.log(`corpus: ${allRaw.length} docs (正例${BORROW_CORPUS_RAW.length} + project${projectRaw.length})`);
 console.log(`known token-grams: ${known.size}\n`);
 
 // ── NOT 解析 ─────────────────────────────────────────────────────
+// 整数ID → 元トークン の逆引き表
+function makeRevVocab() {
+  const rev = new Map();
+  for (const [tok, id] of VOCAB) rev.set(id, tok);
+  return rev;
+}
+
+// 整数 gram を元トークン列に逆引き (可読性のため)
+function decodeGram(gram, rev) {
+  return gram.split(' ').map(t => {
+    const id = parseInt(t);
+    return isNaN(id) ? t : (rev.get(id) ?? `?${t}`);
+  }).join(' ');
+}
+
 function notAnalyze(label, code, note = '') {
+  const rev = makeRevVocab();
   const norm = normalize(code);
-  const tokens = norm.split(' ').filter(Boolean);
+  const ids  = norm.split(' ').filter(Boolean);
   const qGrams = gramSet(code);
   const alien = new Set([...qGrams].filter(g => !known.has(g)));
   const errRate = alien.size / qGrams.size;
 
-  const alienTrans = [...alien].filter(g => g.startsWith('§'));
   const alienGram  = [...alien].filter(g => !g.startsWith('§'));
+  const alienTrans = [...alien].filter(g => g.startsWith('§'));
   const bar = '█'.repeat(Math.round(errRate * 30));
+
+  // 整数列 → 元トークン列で表示
+  const decoded = ids.map(i => rev.get(parseInt(i)) ?? `?${i}`).join(' ');
 
   console.log(`【${label}】  error_rate=${(errRate*100).toFixed(1)}%  ${bar}`);
   if (note) console.log(`  ※ ${note}`);
-  console.log(`  tokens    : ${tokens.join(' ')}`);
-  console.log(`  alien gram: ${alienGram.slice(0,5).join(' | ') || '(なし)'}`);
-  console.log(`  alien →   : ${alienTrans.slice(0,8).join(' | ') || '(なし)'}`);
+  console.log(`  ids     : ${ids.join(' ')}`);
+  console.log(`  decoded : ${decoded}`);
+  // alien gram を逆引きして表示
+  const alienDec = alienGram.slice(0, 4).map(g => `[${decodeGram(g, rev)}]`).join('  ');
+  console.log(`  alien   : ${alienDec || '(なし)'}`);
+  if (alienTrans.length > 0)
+    console.log(`  alien § : ${alienTrans.slice(0,6).join(' | ')}`);
   console.log();
 }
 
