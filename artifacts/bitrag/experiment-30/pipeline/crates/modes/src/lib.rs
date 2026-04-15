@@ -36,11 +36,11 @@ struct Vocab {
 ///
 /// `pseudo = true` のとき2種の疑似gramを追加する:
 ///
-/// 案A — 32bit周期位置エンコーディング
-///   slot = i % 32 (文字位置 i を 32 スロットに写像)
+/// 案A — 8bit周期位置エンコーディング
+///   slot = i % 8 (文字位置 i を 8 スロットに写像)
 ///
 ///   ① 初回 (slot_count[slot] == 0):
-///       §p{slot}  … presence bit (32スロット分の1bit)
+///       §p{slot}  … presence bit (8スロット分の1bit)
 ///
 ///   ② 衝突 (slot 既占):
 ///       §c{slot}_{n}  … 直交8bitカウンタ (n = 1〜255)
@@ -57,7 +57,7 @@ fn gram_set(text: &str, pseudo: bool) -> BTreeSet<String> {
     let mut s = BTreeSet::new();
 
     // 案A 用: スロットごとの衝突カウンタ (8bit → 0〜255で飽和)
-    let mut slot_count = [0u8; 32];
+    let mut slot_count = [0u8; 8];
 
     for i in 0..n {
         // 通常 n-gram (1〜3文字)
@@ -66,7 +66,7 @@ fn gram_set(text: &str, pseudo: bool) -> BTreeSet<String> {
         }
 
         if pseudo {
-            let slot = i % 32;
+            let slot = i % 8;
             if slot_count[slot] == 0 {
                 // ① presence bit (初回)
                 s.insert(format!("§p{slot}"));
