@@ -1,0 +1,12 @@
+[package]
+name = "xnor_gram_sq"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "xnor_gram_sq"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

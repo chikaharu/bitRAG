@@ -48,8 +48,9 @@ Thumbs.db
 .cache/
 .local/
 
-# Experiment artifacts (binaries/generated files)
-artifacts/bitrag/experiment-*/
+# Experiment artifacts (compiled/binary outputs — source .mjs/.md files are tracked)
+artifacts/bitrag/experiment-*/results/
+artifacts/bitrag/experiment-*/target/
 # E48 binary output (source lives in e48/ not experiment-48/)
 artifacts/bitrag/e48/target/
 # rustc compilation outputs inadvertently placed in workspace root

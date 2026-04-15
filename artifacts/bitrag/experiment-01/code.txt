@@ -1,0 +1,18 @@
+実験No.1 コード要点
+
+変更対象
+- artifacts/bitrag/src/lib/corpus.ts
+- artifacts/bitrag/src/lib/bitVector.ts
+- artifacts/bitrag/src/components/BitVectorDisplay.tsx
+- artifacts/bitrag/src/components/ScorePanel.tsx
+- artifacts/bitrag/src/pages/BitRagPage.tsx
+
+主要変更
+- タグ集合をmulti n-gram集合へ変更
+- 1,2,3,4-gramを抽出
+- コーパス全文からgram IDFを構築
+- 64bit hashフィンガープリントで可視化
+- 構造モードもgram集合で動作
+
+備考
+タグベースの意味ネットワークは廃止せず、表示用の文脈ラベルとして残す余地がある。

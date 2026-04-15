@@ -1,0 +1,216 @@
+fn ngrams(text: &str, n: usize) -> Vec<String> { let text = text.to_lowercase(); let chars: Vec<char> = text.chars().collect(); if chars.len() < n { return vec![]; } (0..=chars.len() - n) .map(|i| chars[i..i + n].iter().collect()) .collect() }
+fn grams(text: &str) -> Vec<String> { let mut g = std::collections::BTreeSet::new(); for n in [1usize, 2, 3] { for x in ngrams(text, n) { g.insert(x); } } g.into_iter().collect() }
+fn pair_count(a: &[String], b: &[String]) -> usize { let pa: std::collections::BTreeSet<(String, String)> = a .iter() .flat_map(|x| a.iter().map(move |y| (x.clone(), y.clone()))) .filter(|(x, y)| x < y) .collect(); let pb: std::collections::BTreeSet<(String, String)> = b .iter() .flat_map(|x| b.iter
+fn popcount_and(a: &[u8], b: &[u8]) -> usize { a.iter().zip(b).map(|(x, y)| (x & y) as usize).sum() }
+fn main() { let texts = vec![ "水滸伝 西遊記 の 物語", "タイトル 作品 断片", "西遊記 は 旅 と 冒険", "ノイズ だ これは 無関係", ]; let gs: Vec<Vec<String>> = texts.iter().map(|t| grams(t)).collect(); let mut vocab = std::collections::BTreeSet::new(); for g in &gs { for x in g { vocab.insert(x.clone()); } } let vocab: Vec<String> = vo
+fn ngrams(text: &str, n: usize) -> Vec<String> { let chars: Vec<char> = text.chars().collect(); if chars.len() < n { return vec![]; } (0..=chars.len() - n) .map(|i| chars[i..i + n].iter().collect()) .collect() }
+fn build_vocab(grams_list: &[Vec<String>]) -> Vec<String> { let mut set = std::collections::BTreeSet::new(); for gs in grams_list { for g in gs { set.insert(g.clone()); } } set.into_iter().collect() }
+fn to_u8_vec(gs: &[String], index: &std::collections::HashMap<String, usize>, d: usize) -> Vec<u8> { let mut v = vec![0u8; d]; for g in gs { if let Some(&i) = index.get(g) { v[i] = 1; } } v }
+fn to_u64_vec(gs: &[String], index: &std::collections::HashMap<String, usize>, d: usize) -> Vec<u64> { let words = (d + 63) / 64; let mut v = vec![0u64; words]; for g in gs { if let Some(&i) = index.get(g) { v[i / 64] |= 1u64 << (i % 64); } } v }
+fn popcount_u8(a: &[u8], b: &[u8]) -> usize { a.iter().zip(b).map(|(x, y)| (x & y) as usize).sum() }
+fn popcount_u64(a: &[u64], b: &[u64]) -> usize { a.iter().zip(b).map(|(x, y)| (x & y).count_ones() as usize).sum() }
+unsafe fn popcount_avx2(a: &[u64], b: &[u64]) -> usize { a.iter().zip(b).map(|(x, y)| (x & y).count_ones() as usize).sum() }
+fn bench<F: Fn() -> usize>(name: &str, texts: &[&str], f: F) -> Vec<usize> {
+fn main() { let texts = vec![ "水滸伝 西遊記 の 物語", "タイトル 作品 断片", "西遊記 は 旅 と 冒険", "ノイズ だ これは 無関係", ]; let gs_list: Vec<Vec<String>> = texts.iter().map(|t| grams(t)).collect(); let query = "水滸伝 西遊記"; let gq = grams(query); let vocab = build_vocab(&gs_list); let d = vocab.len(); let index: std::collections:
+fn grams(text: &str) -> BTreeSet<String> { let mut g = BTreeSet::new(); for n in [1usize, 2, 3] { for x in ngrams(&text.replace(' ', ""), n) { g.insert(x); } } g }
+fn build_idf(docs: &[BTreeSet<String>]) -> HashMap<String, f64> { let n = docs.len() as f64; let mut df: HashMap<String, usize> = HashMap::new(); for doc in docs { for g in doc { *df.entry(g.clone()).or_default() += 1; } } df.into_iter() .map(|(g, f)| (g, ((n + 1.0) / (f as f64 + 1.0)).ln() + 1.0)) 
+struct Matrix<'a> { query_grams: &'a BTreeSet<String>, docs: &'a [BTreeSet<String>], idf: &'a HashMap<String, f64>, }
+impl<'a> Matrix<'a> { fn cell(&self, gram: &str, doc_idx: usize) -> f64 { if self.docs[doc_idx].contains(gram) { *self.idf.get(gram).unwrap_or(&0.0) } else { 0.0 } } fn score_idf(&self, i: usize) -> f64 { self.query_grams.iter() .map(|g| self.cell(g, i)) .sum() } fn coverage(&self, i: usize) -> f64 
+fn print_matrix(&self, texts: &[&str]) { let grams_v: Vec<&String> = self.query_grams.iter().collect(); let col_w = 10usize;
+fn main() { let texts = vec![ "水滸伝 西遊記 の 物語",
+fn chars_set(s: &str) -> HashSet<char> { s.chars().collect() }
+fn jaccard(a: &str, b: &str) -> f64 { let ca = chars_set(a); let cb = chars_set(b); let inter = ca.intersection(&cb).count(); let union = ca.union(&cb).count(); if union == 0 { 0.0 } else { inter as f64 / union as f64 } }
+fn build_sim_matrix<'a>( query_grams: &'a BTreeSet<String>,
+fn hard_score(query_grams: &BTreeSet<String>, doc: &BTreeSet<String>, idf: &HashMap<String, f64>) -> f64 { query_grams.iter() .filter(|q| doc.contains(*q)) .map(|q| idf.get(q).copied().unwrap_or(0.0)) .sum() }
+fn main() { let texts = vec![ "水滸伝 西遊記 の 物語", "水滸伝 の 英雄 たち", "西遊記 は 旅 と 冒険", "比喩 と 象徴 の 物語", "芥川 の 文学 的 比喩 表現", "水滸 の 戦士 と 遊記",
+fn jaccard(a: &str, b: &str) -> f64 { let ca = chars_set(a); let cb = chars_set(b); let i = ca.intersection(&cb).count(); let u = ca.union(&cb).count(); if u == 0 { 0.0 } else { i as f64 / u as f64 } }
+fn ngrams(text: &str, n: usize) -> Vec<String> { let ch: Vec<char> = text.chars().collect(); if ch.len() < n { return vec![]; } (0..=ch.len() - n).map(|i| ch[i..i+n].iter().collect()).collect() }
+fn hard(gq: &BTreeSet<String>, di: &BTreeSet<String>) -> usize { gq.intersection(di).count() }
+fn g2_intersect_h2(gq: &BTreeSet<String>, di: &BTreeSet<String>) -> usize { let inter = hard(gq, di); inter * inter
+fn soft_sum_raw(gq: &BTreeSet<String>, di: &BTreeSet<String>) -> f64 { gq.iter().flat_map(|q| di.iter().map(move |v| jaccard(q, v))) .filter(|&s| s >= THRESHOLD) .sum() }
+fn soft_g2h2(gq: &BTreeSet<String>, di: &BTreeSet<String>) -> f64 { soft_sum_raw(gq, di).powi(2) }
+fn soft_max(gq: &BTreeSet<String>, di: &BTreeSet<String>, idf: &HashMap<String, f64>) -> f64 { gq.iter().map(|q| { di.iter() .map(|v| { let s = if q == v { 1.0 } else { jaccard(q, v) }; if s >= THRESHOLD { s * idf.get(v).copied().unwrap_or(0.0) } else { 0.0 } }) .fold(0.0_f64, f64::max) }).sum() }
+fn dominant_gram(gq: &BTreeSet<String>, di: &BTreeSet<String>, idf: &HashMap<String, f64>) -> Vec<(String, String, f64)>
+fn ngrams(text: &str, n: usize) -> Vec<String> { let ch: Vec<char> = text.chars().collect(); if ch.len() < n { return vec![]; } (0..=ch.len()-n).map(|i| ch[i..i+n].iter().collect()).collect() }
+fn build_idf(docs: &[BTreeSet<String>]) -> HashMap<String, f64> { let n = docs.len() as f64; let mut df: HashMap<String, usize> = HashMap::new(); for doc in docs { for g in doc { *df.entry(g.clone()).or_default() += 1; } } df.into_iter() .map(|(g, f)| (g, ((n+1.0)/(f as f64+1.0)).ln() + 1.0)) .colle
+fn build_s(query_grams: &[String], vocab: &[String]) -> Vec<Vec<f64>> { query_grams.iter().map(|q| vocab.iter().map(|v| jaccard(q, v)).collect() ).collect() }
+fn mat_mul_transpose(s: &[Vec<f64>]) -> Vec<Vec<f64>> { let m = s.len(); let n = s[0].len(); let mut g = vec![vec![0.0f64; m]; m]; for i in 0..m { for j in 0..=i {
+fn mat_sq(g: &[Vec<f64>]) -> Vec<Vec<f64>> { let m = g.len(); let mut g2 = vec![vec![0.0f64; m]; m]; for i in 0..m { for j in 0..=i { let dot: f64 = (0..m).map(|k| g[i][k] * g[k][j]).sum(); g2[i][j] = dot; g2[j][i] = dot; } } g2 }
+fn print_block_summary(label: &str, mat: &[Vec<f64>], grams: &[String], clusters: &[(&str, Vec<usize>)]) { println!("── {} ブロック平均 ──", label); let w = 12usize;
+fn print_topk_offdiag(label: &str, mat: &[Vec<f64>], grams: &[String], k: usize) { println!("── {} 非対角上位{}（クラスタ間の橋） ──", label, k); let mut entries: Vec<(f64, usize, usize)> = vec![]; for i in 0..grams.len() { for j in 0..i { entries.push((mat[i][j], i, j)); } } entries.sort_by(|a, b| b.0.partial_cm
+fn main() { let texts = vec![ "水滸伝 西遊記 の 物語", "水滸伝 の 英雄 たち", "西遊記 は 旅 と 冒険", "比喩 と 象徴 の 物語", "芥川 の 文学 的 比喩 表現", "水滸 の 戦士 と 遊記", "ノイズ だ これは 無関係", ]; let query = "水滸伝 西遊記 比喩"; let threshold = 0.4; let doc_grams: Vec<BTreeSet<String>> = texts.iter().map(|t| grams(t)).collect(); let idf = build_idf(&doc
+fn jaccard_hashset(a: &str, b: &str) -> f64 { let ca: HashSet<char> = a.chars().collect(); let cb: HashSet<char> = b.chars().collect(); let i = ca.intersection(&cb).count(); let u = ca.union(&cb).count(); if u == 0 { 0.0 } else { i as f64 / u as f64 } }
+fn s_matrix_hashset(qg: &[String], vocab: &[String], thresh: f64) -> Vec<Vec<f64>> { qg.iter().map(|q| vocab.iter().map(|v| { let j = jaccard_hashset(q, v); if j >= thresh { j } else { 0.0 } }).collect() ).collect() }
+fn build_char_map(grams: &[&str]) -> HashMap<char, u8> { let mut chars: BTreeSet<char> = BTreeSet::new(); for g in grams { for c in g.chars() { chars.insert(c); } } chars.into_iter().enumerate().map(|(i, c)| (c, i as u8)).collect() }
+fn to_bits(gram: &str, char_map: &HashMap<char, u8>) -> u64 { gram.chars().fold(0u64, |acc, c| { acc | char_map.get(&c).map_or(0, |&b| 1u64 << b) }) }
+fn jaccard_bits_f(a: u64, b: u64) -> f64 { let inter = (a & b).count_ones(); let union = (a | b).count_ones(); if union == 0 { 0.0 } else { inter as f64 / union as f64 } }
+fn s_matrix_bitfloat( qbits: &[u64], vbits: &[u64], thresh: f64
+fn jaccard_bits_int_check(a: u64, b: u64) -> bool {
+fn s_matrix_bitint( qbits: &[u64], vbits: &[u64]
+fn bench_hashset(qg: &[String], vocab: &[String]) -> (f64, Vec<Vec<f64>>) { let result = s_matrix_hashset(qg, vocab, THRESHOLD); let t0 = Instant::now(); for _ in 0..ITERS { let _ = s_matrix_hashset(qg, vocab, THRESHOLD); } (t0.elapsed().as_secs_f64(), result) }
+fn bench_bitfloat(qbits: &[u64], vbits: &[u64]) -> (f64, Vec<Vec<f64>>) { let result = s_matrix_bitfloat(qbits, vbits, THRESHOLD); let t0 = Instant::now(); for _ in 0..ITERS { let _ = s_matrix_bitfloat(qbits, vbits, THRESHOLD); } (t0.elapsed().as_secs_f64(), result) }
+fn bench_bitint(qbits: &[u64], vbits: &[u64]) -> (f64, Vec<Vec<bool>>) { let result = s_matrix_bitint(qbits, vbits); let t0 = Instant::now(); for _ in 0..ITERS { let _ = s_matrix_bitint(qbits, vbits); } (t0.elapsed().as_secs_f64(), result) }
+fn score_from_s_float( s_row: &[f64], doc_vocab_mask: &[bool], vocab: &[String], idf: &HashMap<String, f64>
+fn main() { let texts = vec![ "水滸伝 西遊記 の 物語", "水滸伝 の 英雄 たち", "西遊記 は 旅 と 冒険", "比喩 と 象徴 の 物語", "芥川 の 文学 的 比喩 表現", "水滸 の 戦士 と 遊記", "ノイズ だ これは 無関係", ]; let query = "水滸伝 西遊記 比喩"; let doc_grams: Vec<BTreeSet<String>> = texts.iter().map(|t| grams(t)).collect(); let idf = build_idf(&doc_grams);
+fn ngrams(text: &str, n: usize) -> Vec<String> {
+fn gram_set(text: &str) -> BTreeSet<String> { let mut g = BTreeSet::new();
+fn build_idf(gram_lists: &[BTreeSet<String>]) -> HashMap<String, f64> { let n = gram_lists.len() as f64; let mut df: HashMap<String, usize> = HashMap::new(); for gl in gram_lists { for g in gl { *df.entry(g.clone()).or_default() += 1; } } df.into_iter() .map(|(g, f)| (g, ((n + 1.0) / (f as f64 + 1.0
+fn build_inverted(gram_lists: &[BTreeSet<String>]) -> HashMap<String, Vec<usize>> { let mut inv: HashMap<String, Vec<usize>> = HashMap::new(); for (i, gl) in gram_lists.iter().enumerate() { for g in gl { inv.entry(g.clone()).or_default().push(i); } } inv }
+fn score(gq: &BTreeSet<String>, gi: &BTreeSet<String>, idf: &HashMap<String, f64>) -> f64 { gq.intersection(gi).map(|g| idf.get(g).copied().unwrap_or(0.0)).sum() }
+fn topk(gq: &BTreeSet<String>, gram_lists: &[BTreeSet<String>], inv: &HashMap<String, Vec<usize>>, idf: &HashMap<String, f64>, k: usize)
+fn interpolate(gi: &BTreeSet<String>, gj: &BTreeSet<String>, alpha: f64, idf: &HashMap<String, f64>)
+fn shorten(s: &str, n: usize) -> String { s.chars().take(n).collect() }
+fn ngrams(text: &str, n: usize) -> Vec<String> { let ch: Vec<char> = text.chars().collect(); if ch.len() < n { return vec![]; } (0..=ch.len() - n).map(|i| ch[i..i + n].iter().collect()).collect() }
+fn gram_set(text: &str) -> BTreeSet<String> { let mut g = BTreeSet::new(); for n in [2usize, 3, 4] { for x in ngrams(text, n) { g.insert(x); } } g }
+fn score_doc(gv: &BTreeSet<String>, di: &BTreeSet<String>, idf: &HashMap<String, f64>) -> f64 { gv.intersection(di).map(|g| idf.get(g).copied().unwrap_or(0.0)).sum() }
+fn main() { let corpus_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../corpus.txt"); let raw = fs::read_to_string(corpus_path).expect("corpus.txt"); let texts: Vec<&str> = raw.lines().filter(|l| !l.is_empty()).collect(); let n_docs = texts.len(); let gram_lists: Vec<BTreeSet<String>> = texts.iter().
+fn interpolate(gi: &BTreeSet<String>, gj: &BTreeSet<String>, alpha: f64, idf: &HashMap<String, f64>) -> BTreeSet<String> { let inter: BTreeSet<String> = gi.intersection(gj).cloned().collect(); let mut sym: Vec<(&String, f64)> = gi.symmetric_difference(gj) .map(|g| (g, idf.get(g).copied().unwrap_or(0
+fn main() { let corpus_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../corpus.txt"); let raw = fs::read_to_string(corpus_path).expect("corpus.txt"); let texts: Vec<&str> = raw.lines().filter(|l| !l.is_empty()).collect(); let gram_lists: Vec<BTreeSet<String>> = texts.iter().map(|t| gram_set(t)).colle
+fn bits_zero() -> Bits { [0u64; N] }
+fn bits_set(b: &mut Bits, idx: usize) { b[idx / 64] |= 1u64 << (idx % 64); }
+fn bits_popcount_and(a: &Bits, b: &Bits) -> u32 { (0..N).map(|i| (a[i] & b[i]).count_ones()).sum() }
+fn score_vt_bitset(q: &Bits, gv_w: &Bits, gv_e: &Bits) -> (u32, u32) { (bits_popcount_and(q, gv_w), bits_popcount_and(q, gv_e)) }
+fn build_inv(gram_lists: &[BTreeSet<String>]) -> HashMap<String, Vec<usize>> { let mut inv: HashMap<String, Vec<usize>> = HashMap::new(); for (i, gl) in gram_lists.iter().enumerate() { for g in gl { inv.entry(g.clone()).or_default().push(i); } } inv }
+fn idf_score(gq: &BTreeSet<String>, gi: &BTreeSet<String>, idf: &HashMap<String, f64>) -> f64 { gq.intersection(gi).map(|g| idf.get(g).copied().unwrap_or(0.0)).sum() }
+struct Anchor { gram_set: BTreeSet<String>, docs: Vec<usize>,
+fn vt_candidate_size(gi: &BTreeSet<String>, gj: &BTreeSet<String>) -> usize { let gi_only = gi.difference(gj).count(); let gj_only = gj.difference(gi).count(); gi_only * gj_only }
+struct Bitset { words: Vec<u64>, nwords: usize, }
+impl Bitset { fn new(nwords: usize) -> Self { Self { words: vec![0u64; nwords], nwords } } fn set(&mut self, idx: usize) { self.words[idx / 64] |= 1u64 << (idx % 64); } fn and_count(&self, other: &Self) -> u32 { self.words.iter().zip(&other.words).map(|(a, b)| (a & b).count_ones()).sum() } fn or_cou
+fn jaccard_hs(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f32 { let inter = a.intersection(b).count(); let union = a.len() + b.len() - inter; if union == 0 { 0.0 } else { inter as f32 / union as f32 } }
+struct Bitset { words: Vec<u64> } impl Bitset { fn new(n: usize) -> Self { Self { words: vec![0u64; n] } } fn set(&mut self, i: usize) { self.words[i / 64] |= 1u64 << (i % 64); } fn jaccard(&self, o: &Self) -> f32 { let (mut inter, mut union) = (0u32, 0u32); for (a, b) in self.words.iter().zip(&o.wo
+fn l1_diff(a: &[f32], b: &[f32]) -> f32 { a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum() }
+fn rank_list(scores: &[f32]) -> Vec<usize> { let mut v: Vec<(f32, usize)> = scores.iter().enumerate() .filter(|(_, &s)| s > 1e-9) .map(|(i, &s)| (s, i)).collect(); v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap()); v.iter().map(|(_, i)| *i).collect() }
+fn rank_corr(a: &[usize], b: &[usize], k: usize) -> f64 { let ka: Vec<usize> = a.iter().take(k).cloned().collect(); let get_rank = |list: &[usize], doc: usize| -> Option<usize> { list.iter().position(|&x| x == doc) }; let mut d2_sum = 0.0f64; let mut n = 0; for &doc in &ka { if let (Some(ra), Some(r
+fn main() { let corpus_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../corpus.txt"); let raw = fs::read_to_string(corpus_path).expect("corpus.txt"); let texts: Vec<&str> = raw.lines().filter(|l| !l.is_empty()).collect(); let n = texts.len(); let gram_lists: Vec<BTreeSet<String>> = texts.iter().map(|
+struct Bitset { words: Vec<u64> } impl Bitset { fn new(n: usize) -> Self { Self { words: vec![0u64; n] } } fn set(&mut self, i: usize) { self.words[i / 64] |= 1u64 << (i % 64); } fn jaccard(&self, o: &Self) -> f32 { let (mut inter, mut uni) = (0u32, 0u32); for (a, b) in self.words.iter().zip(&o.word
+fn build_m_doc(doc_bits: &[Bitset], n: usize) -> Vec<f32> { let mut m = vec![0.0f32; n * n]; for i in 0..n { for j in i..n { let s = doc_bits[i].jaccard(&doc_bits[j]); m[i * n + j] = s; m[j * n + i] = s; } } m }
+fn propagate(v: &[f32], m_doc: &[f32], n: usize) -> Vec<f32> { let mut out = vec![0.0f32; n]; for i in 0..n { if v[i] < 1e-10 { continue; } for j in 0..n { out[j] += v[i] * m_doc[i * n + j]; } } out }
+fn l1_norm(v: &[f32]) -> f32 { v.iter().map(|x| x.abs()).sum() }
+fn normalize(v: &[f32]) -> Vec<f32> { let s = l1_norm(v); if s < 1e-12 { return v.to_vec(); } v.iter().map(|x| x / s).collect() }
+fn top_k(scores: &[f32], texts: &[&str], k: usize) -> Vec<(f32, usize)> { let mut v: Vec<(f32, usize)> = scores.iter().enumerate() .filter(|(_, &s)| s > 1e-9) .map(|(i, &s)| (s, i)).collect(); v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap()); v.truncate(k); v }
+fn reached(scores: &[f32]) -> usize { scores.iter().filter(|&&s| s > 1e-9).count() }
+fn propagate(v: &[f32], m: &[f32], n: usize) -> Vec<f32> { let mut out = vec![0.0f32; n]; for i in 0..n { if v[i] < 1e-10 { continue; } for j in 0..n { out[j] += v[i] * m[i * n + j]; } } out }
+fn ppr_step(v: &[f32], v0: &[f32], m: &[f32], n: usize, lambda: f32) -> Vec<f32> { let prop = propagate(v, m, n); prop.iter().zip(v0).map(|(p, q)| (1.0 - lambda) * p + lambda * q).collect() }
+fn l1_norm(v: &[f32]) -> f32 { v.iter().map(|x| x.abs()).sum() } fn l2_norm(v: &[f32]) -> f32 { v.iter().map(|x| x * x).sum::<f32>().sqrt() }
+fn l2_norm(v: &[f32]) -> f32 { v.iter().map(|x| x * x).sum::<f32>().sqrt() } fn normalize_l1(v: &[f32]) -> Vec<f32> { let s = l1_norm(v); if s < 1e-12 { return v.to_vec(); } v.iter().map(|x| x / s).collect() }
+fn normalize_l2(v: &[f32]) -> Vec<f32> { let s = l2_norm(v); if s < 1e-12 { return v.to_vec(); } v.iter().map(|x| x / s).collect() }
+fn top5(scores: &[f32], texts: &[&str]) -> Vec<(f32, String)> { let mut v: Vec<(f32, usize)> = scores.iter().enumerate() .filter(|(_, &s)| s > 1e-9).map(|(i, &s)| (s, i)).collect(); v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap()); v.iter().take(5).map(|(s, i)| (*s, texts[*i].chars().take(42).collec
+fn hub_score(m: &[f32], n: usize) -> (f32, f32, usize) {
+fn reached(v: &[f32]) -> usize { v.iter().filter(|&&s| s > 1e-9).count() }
+fn cosine(a: &[f32], b: &[f32]) -> f32 { let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum(); let na = l2_norm(a); let nb = l2_norm(b); if na < 1e-12 || nb < 1e-12 { 0.0 } else { dot / (na * nb) } }
+struct Method<'a> { name: &'a str, scores: Vec<f32> } let mut methods: Vec<Method> = vec![];
+fn propagate_dense(v: &[f32], m: &[f32], n: usize) -> Vec<f32> { let mut out = vec![0.0f32; n]; for i in 0..n { if v[i].abs() < 1e-12 { continue; } for j in 0..n { out[j] += v[i] * m[i * n + j]; } } out }
+fn ppr_step(v: &[f32], v0: &[f32], m: &[f32], n: usize, lambda: f32) -> Vec<f32> { let p = propagate_dense(v, m, n); p.iter().zip(v0).map(|(a, b)| (1.0 - lambda) * a + lambda * b).collect() }
+fn l1(v: &[f32]) -> f32 { v.iter().map(|x| x.abs()).sum() } fn l2(v: &[f32]) -> f32 { v.iter().map(|x| x * x).sum::<f32>().sqrt() }
+fn l2(v: &[f32]) -> f32 { v.iter().map(|x| x * x).sum::<f32>().sqrt() } fn norm_l1(v: &[f32]) -> Vec<f32> { let s = l1(v); if s < 1e-12 { v.to_vec() } else { v.iter().map(|x| x / s).collect() } }
+fn row_normalize(m: &mut Vec<f32>, n: usize) { for i in 0..n { let s: f32 = m[i * n..(i + 1) * n].iter().sum(); if s > 1e-12 { for j in 0..n { m[i * n + j] /= s; } } } }
+fn top_k(scores: &[f32], texts: &[&str], k: usize) -> Vec<(f32, String)> { let mut v: Vec<(f32, usize)> = scores.iter().enumerate() .filter(|(_, &s)| s > 1e-9).map(|(i, &s)| (s, i)).collect(); v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap()); v.truncate(k); v.iter().map(|(s, i)| (*s, texts[*i].chars
+fn entropy_bits(p: f32) -> f32 { if p <= 0.0 || p >= 1.0 { 0.0 } else { -(p * p.log2() + (1.0-p) * (1.0-p).log2()) } }
+fn gini(v: &[f32]) -> f32 { let mut s = v.to_vec(); s.sort_by(|a, b| a.partial_cmp(b).unwrap()); let n = s.len() as f32; let sum: f32 = s.iter().sum(); if sum < 1e-12 { return 0.0; } let w: f32 = s.iter().enumerate().map(|(i, &x)| (2*i+1) as f32 * x).sum(); (w / (n * sum)) - (n + 1.0) / n }
+struct Bitset { words: Vec<u64> } impl Bitset { fn new(nw: usize) -> Self { Self { words: vec![0u64; nw] } } fn set(&mut self, i: usize) { self.words[i/64] |= 1u64 << (i%64); } fn jaccard(&self, o: &Self) -> f32 { let (mut r, mut u) = (0u32, 0u32); for (a, b) in self.words.iter().zip(&o.words) { r +
+struct Config<'a> { name: &'a str, m_doc: Vec<f32>, use_idf_m1: bool } let configs: Vec<Config> = { let mut m_mask = m_raw.clone();
+pub fn ngrams(text: &str, n: usize) -> Vec<String> { let ch: Vec<char> = text.chars().collect(); if ch.len() < n { return vec![]; } (0..=ch.len() - n).map(|i| ch[i..i + n].iter().collect()).collect() }
+pub fn gram_set(text: &str) -> BTreeSet<String> { let mut g = BTreeSet::new(); for n in [2usize, 3, 4] { for x in ngrams(text, n) { g.insert(x); } } g }
+pub fn load_corpus(path: &str) -> Vec<String> { fs::read_to_string(path) .unwrap_or_else(|e| panic!("corpus 読み込み失敗 {path}: {e}")) .lines() .filter(|l| !l.is_empty()) .map(|l| l.to_string()) .collect() }
+pub fn build_mdoc_binary(doc_bits: &[DocBits], n: usize) -> Vec<f32> { let mut m = vec![0.0f32; n * n]; for i in 0..n { for j in i..n { let s = doc_bits[i].jaccard_binary(&doc_bits[j]); m[i * n + j] = s; m[j * n + i] = s; } } m }
+pub fn build_mdoc_idf(doc_bits: &[DocBits], vocab: &Vocab, n: usize) -> Vec<f32> { let mut m = vec![0.0f32; n * n]; for i in 0..n { for j in i..n { let s = doc_bits[i].jaccard_idf(&doc_bits[j], &vocab.idf_sq); m[i * n + j] = s; m[j * n + i] = s; } } m }
+pub fn build_mdoc_idf_masked( gram_lists: &[BTreeSet<String>],
+pub fn row_normalize(m: &mut [f32], n: usize) { for i in 0..n { let s: f32 = m[i * n..(i + 1) * n].iter().sum(); if s > 1e-12 { for j in 0..n { m[i * n + j] /= s; } } } }
+pub fn ppr(v0: &[f32], m: &[f32], n: usize, lambda: f32, steps: usize) -> Vec<f32> { let mut v = v0.to_vec(); for _ in 0..steps { let mut nv = vec![0.0f32; n]; for i in 0..n { if v[i] < 1e-12 { continue; } for j in 0..n { nv[j] += v[i] * m[i * n + j]; } } for (a, b) in nv.iter_mut().zip(v0) { *a = (
+pub fn build_mdoc_shift( doc_bits: &[DocBits],
+pub fn build_mdoc_shift_idf( doc_bits: &[DocBits],
+pub fn hop(v: &[f32], m: &[f32], n: usize) -> Vec<f32> { let mut nv = vec![0.0f32; n]; for i in 0..n { if v[i] < 1e-12 { continue; } for j in 0..n { nv[j] += v[i] * m[i * n + j]; } } nv }
+pub struct DocBits { pub words: Vec<u64>, pub nw: usize, }
+impl DocBits { pub fn new(nw: usize) -> Self { Self { words: vec![0u64; nw], nw } }
+pub fn shift_left(&self, k: usize) -> Vec<u64> { let kw = k / 64; let kb = k % 64; let mut out = vec![0u64; self.nw]; for i in kw..self.nw { let lo = self.words[i - kw]; out[i] = if kb == 0 { lo } else { let hi = if i > kw { self.words[i - kw - 1] } else { 0 }; (lo << kb) | (hi >> (64 - kb)) }; } ou
+pub fn jaccard_binary(&self, other: &Self) -> f32 { let (mut inter, mut union) = (0u32, 0u32); for (a, b) in self.words.iter().zip(&other.words) { inter += (a & b).count_ones(); union += (a | b).count_ones(); } if union == 0 { 0.0 } else { inter as f32 / union as f32 } }
+pub fn jaccard_idf(&self, other: &Self, idf_sq: &[f32]) -> f32 { let (mut inter, mut union) = (0.0f32, 0.0f32); for w in 0..self.nw { let base = w * 64; let a = self.words[w]; let b = other.words[w]; let mut bits = a & b; while bits != 0 { let pos = bits.trailing_zeros() as usize; inter += idf_sq[ba
+pub fn jaccard_idf_bins( bin_a: &[Vec<u64>],
+pub fn sim_shift(&self, other: &Self, max_shift: usize, decay: f32) -> f32 { let sa: f32 = self.words.iter().map(|w| w.count_ones() as f32).sum(); let sb: f32 = other.words.iter().map(|w| w.count_ones() as f32).sum(); let denom = sa + sb; if denom < 1e-9 { return 0.0; } let mut score = 0.0f32; let m
+pub fn xcorr(&self, other: &Self, max_k: usize) -> Vec<(i32, u32)> { let mut result = Vec::with_capacity(2 * max_k + 1); for ki in -(max_k as i32)..=(max_k as i32) { let shifted = if ki >= 0 { other.shift_left(ki as usize)
+pub fn xcorr_idf(&self, other: &Self, idf_sq: &[f32], max_k: usize) -> Vec<(i32, f32)> { let mut result = Vec::with_capacity(2 * max_k + 1); for ki in -(max_k as i32)..=(max_k as i32) { let shifted = if ki >= 0 { other.shift_left(ki as usize) } else { other.shift_right((-ki) as usize) }; let mut sco
+pub fn xcorr_to_score(xcorr: &[(i32, f32)], decay: f32, norm: f32) -> f32 { if norm < 1e-9 { return 0.0; } let score: f32 = xcorr.iter() .map(|(k, v)| decay.powi(k.abs()) * v) .sum(); score / norm }
+pub fn gini(v: &[f32]) -> f32 { let mut s = v.to_vec(); s.sort_by(|a, b| a.partial_cmp(b).unwrap()); let n = s.len() as f32; let sum: f32 = s.iter().sum(); if sum < 1e-12 { return 0.0; } let w: f32 = s.iter().enumerate() .map(|(i, &x)| (2 * i + 1) as f32 * x) .sum(); (w / (n * sum)) - (n + 1.0) / n 
+pub fn top_k_idx(scores: &[f32], k: usize) -> Vec<(f32, usize)> { let mut v: Vec<(f32, usize)> = scores.iter().enumerate() .filter(|(_, &s)| s > 1e-9) .map(|(i, &s)| (s, i)) .collect(); v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap()); v.truncate(k); v }
+pub fn top_k<'a>(scores: &[f32], texts: &[&'a str], k: usize) -> Vec<(f32, &'a str)> { top_k_idx(scores, k).into_iter().map(|(s, i)| (s, texts[i])).collect() }
+pub fn shorten(s: &str, n: usize) -> String { s.chars().take(n).collect() }
+pub fn reach_count(scores: &[f32], threshold: f32) -> usize { scores.iter().filter(|&&s| s > threshold).count() }
+pub fn row_sum_stats(m: &[f32], n: usize) -> (f32, f32, usize) { let sums: Vec<f32> = (0..n).map(|i| m[i * n..(i + 1) * n].iter().sum()).collect(); let avg = sums.iter().sum::<f32>() / n as f32; let (max_idx, &max) = sums.iter().enumerate() .max_by(|a, b| a.1.partial_cmp(b.1).unwrap()) .unwrap(); (a
+pub fn long_query_score( qb: &DocBits,
+pub fn greedy_cover( query_bits: &DocBits,
+pub fn greedy_cover_idf( query_bits: &DocBits,
+pub fn to_docbits(&self, grams: &BTreeSet<String>) -> DocBits { let mut db = DocBits::new(self.nw); for g in grams { if let Some(&i) = self.idx.get(g) { db.set(i); } } db }
+pub fn to_bins(&self, grams: &BTreeSet<String>) -> Vec<Vec<u64>> { let mut bins: Vec<Vec<u64>> = vec![vec![0u64; self.nw]; self.n_bins.max(1)]; let bin_width = if self.n_bins > 0 { self.idf_sq.iter().cloned().fold(0.0f32, f32::max).sqrt() / self.n_bins as f32 } else { 1.0 }; for g in grams { if let 
+pub fn idf(&self, g: &str) -> f32 { self.df.get(g).map(|&d| { let n = self.df.len(); ((n as f32 + 1.0) / (d as f32 + 1.0)).ln() + 1.0 }).unwrap_or(0.0) }
+pub fn idf_planes(&self, b_bits: usize) -> IdfPlanes { IdfPlanes::build(&self.idf_sq, self.nw, b_bits) }
+pub fn sum_bits(&self, s_words: &[u64]) -> f32 { let mut total = 0u32; let scale_int: u32 = 1; for k in 0..self.b_bits { let cnt: u32 = s_words.iter().zip(&self.planes[k]) .map(|(sw, pk)| (sw & pk).count_ones()) .sum(); total += cnt * (scale_int << k); } total as f32 * self.scale }
+pub fn sum_inter(&self, q_words: &[u64], d_words: &[u64]) -> f32 { let mut total = 0u32; for k in 0..self.b_bits { let cnt: u32 = q_words.iter().zip(d_words).zip(&self.planes[k]) .map(|((qw, dw), pk)| (qw & dw & pk).count_ones()) .sum(); total += cnt * (1u32 << k); } total as f32 * self.scale }
+pub fn pair_jaccard(&self, q_words: &[u64], d_words: &[u64]) -> f32 { let sq = self.sum_bits(q_words); let sd = self.sum_bits(d_words); let si = self.sum_inter(q_words, d_words); let i2 = si * si; let denom = sq * sq + sd * sd - i2; if denom < 1e-12 { 0.0 } else { i2 / denom } }
+fn query_v0(q: &str, doc_bits: &[DocBits], vocab: &Vocab, idf_sq: &[f32]) -> Vec<f32> { let gq = gram_set(q); let qb = vocab.to_docbits(&gq); doc_bits.iter().map(|db| qb.jaccard_idf(db, idf_sq)).collect() }
+fn query_v0_shift( q: &str, doc_bits: &[DocBits], vocab: &Vocab,
+fn main() { let texts_owned = load_corpus(CORPUS_PATH); let texts: Vec<&str> = texts_owned.iter().map(|s| s.as_str()).collect(); let n = texts.len(); let gram_lists: Vec<_> = texts.iter().map(|t| gram_set(t)).collect(); let vocab = Vocab::build(&gram_lists, n, N_BINS); let doc_bits: Vec<DocBits> = g
+struct Bench { name: &'static str, us: u128, score: f32 } let mut benches = Vec::<Bench>::new();
+fn bar(v: f32, max: f32, width: usize) -> String { let n = ((v / max) * width as f32).round() as usize; format!("{}{}", "█".repeat(n.min(width)), " ".repeat(width - n.min(width))) }
+fn main() { let texts_owned = load_corpus(CORPUS_PATH); let texts: Vec<&str> = texts_owned.iter().map(|s| s.as_str()).collect(); let n = texts.len(); let gram_lists: Vec<_> = texts.iter().map(|t| gram_set(t)).collect(); let vocab = Vocab::build(&gram_lists, n, 0); let doc_bits: Vec<DocBits> = gram_l
+fn divider() { println!("{}", "━".repeat(62)); }
+fn divider() { println!("{}", "━".repeat(66)); }
+fn pair_jaccard(qb: &DocBits, db: &DocBits) -> f32 { let mut inter = 0u32; let mut nq = 0u32; let mut nd = 0u32; for i in 0..qb.nw { inter += (qb.words[i] & db.words[i]).count_ones(); nq += qb.words[i].count_ones(); nd += db.words[i].count_ones(); } let i2 = (inter * inter) as f32; let q2 = (nq * nq
+fn jaccard_bin(qb: &DocBits, db: &DocBits) -> f32 { let mut inter = 0u32; let mut union_ = 0u32; for i in 0..qb.nw { inter += (qb.words[i] & db.words[i]).count_ones(); union_ += (qb.words[i] | db.words[i]).count_ones(); } if union_ == 0 { 0.0 } else { inter as f32 / union_ as f32 } }
+fn pair_jaccard_idf(qb: &DocBits, db: &DocBits, idf: &[f32]) -> f32 { let mut sum_inter = 0.0f32; let mut sum_q = 0.0f32; let mut sum_d = 0.0f32; for w in 0..qb.nw { let base = w * 64;
+fn jaccard_idf(qb: &DocBits, db: &DocBits, idf: &[f32]) -> f32 { let mut sum_inter = 0.0f32; let mut sum_union = 0.0f32; for w in 0..qb.nw { let base = w * 64; let mut bits = qb.words[w] & db.words[w]; while bits != 0 { let p = bits.trailing_zeros() as usize; sum_inter += idf[base + p]; bits &= bits
+fn divider() { println!("{}", "━".repeat(68)); }
+fn pair_jaccard_idf_exact(qb: &DocBits, db: &DocBits, idf: &[f32]) -> f32 { let mut si = 0.0f32; let mut sq = 0.0f32; let mut sd = 0.0f32; for w in 0..qb.nw { let base = w * 64; let mut bits = qb.words[w] & db.words[w]; while bits != 0 { let p = bits.trailing_zeros() as usize; si += idf[base + p]; b
+fn make_nonce_bits(db: &DocBits, nonce_mask: &[u64]) -> DocBits { let mut nb = DocBits::new(db.nw); for i in 0..db.nw { nb.words[i] = db.words[i] & nonce_mask[i]; } nb }
+fn make_common_bits(db: &DocBits, nonce_mask: &[u64]) -> DocBits { let mut cb = DocBits::new(db.nw); for i in 0..db.nw { cb.words[i] = db.words[i] & !nonce_mask[i]; } cb }
+fn jaccard(a: &DocBits, b: &DocBits) -> f32 { let mut inter = 0u32; let mut union_ = 0u32; for i in 0..a.nw { inter += (a.words[i] & b.words[i]).count_ones(); union_ += (a.words[i] | b.words[i]).count_ones(); } if union_ == 0 { 0.0 } else { inter as f32 / union_ as f32 } }
+fn nonce_score(q_words: &[u64], n_words: &[u64]) -> u32 { q_words.iter().zip(n_words).map(|(q, n)| (q & n).count_ones()).sum() }
+struct RetrievedDoc<'a> { text: &'a str, score: f32, coverage: f32, tier: u8, nonce_hits: u32, new_coverage: f32, jaccard: f32, }
+struct RagContext { system: String, passages: Vec<String>, query: String, instruction: String, total_coverage: f32, n_docs: usize, }
+impl RagContext { fn render(&self) -> String { let mut s = String::new(); s.push_str(&self.system); s.push('\n'); s.push_str("[CONTEXT]\n"); for p in &self.passages { s.push_str(p); s.push('\n'); } s.push_str("[QUERY]\n"); s.push_str(&self.query); s.push('\n'); s.push_str("[INSTRUCTION]\n"); s.push_
+fn write_json_contexts( test_cases: &[(&str, &str, usize, f32)],
+fn escape_json(s: &str) -> String { s.replace('\\', "\\\\") .replace('"', "\\\"") .replace('\n', "\\n") .replace('\r', "\\r") .replace('\t', "\\t") }
+fn divider() { println!("{}", "━".repeat(70)); }
+fn jaccard(a: &DocBits, b: &DocBits) -> f32 { let mut inter = 0u32; let mut union_ = 0u32; for i in 0..a.words.len().min(b.words.len()) { inter += (a.words[i] & b.words[i]).count_ones(); union_ += (a.words[i] | b.words[i]).count_ones(); } if union_ == 0 { 0.0 } else { inter as f32 / union_ as f32 } 
+fn svd_power(m: &[f32], rows: usize, cols: usize, rank: usize, iters: usize) -> SvdResult { let r = rank.min(rows).min(cols); let mut u_vecs: Vec<Vec<f32>> = Vec::with_capacity(r); let mut sigmas: Vec<f32> = Vec::with_capacity(r); let mut v_vecs: Vec<Vec<f32>> = Vec::with_capacity(r);
+struct SvdResult { u: Vec<Vec<f32>>,
+fn norm(v: &[f32]) -> f32 { v.iter().map(|x| x * x).sum::<f32>().sqrt() }
+fn normalize(v: &mut [f32]) { let n = norm(v); if n > 1e-12 { for x in v.iter_mut() { *x /= n; } } }
+fn split_sentences(text: &str) -> Vec<&str> { let delimiters = ['。', '、', '！', '？', '…', '─']; let mut result = Vec::new(); let mut start = 0; for (i, c) in text.char_indices() { if delimiters.contains(&c) { let end = i + c.len_utf8(); let seg = text[start..end].trim(); if !seg.is_empty() && seg.cha
+fn build_nonce_mask(gram_lists: &[BTreeSet<String>], vocab: &Vocab) -> Vec<u64> { let mut df: HashMap<&str, u32> = HashMap::new(); for gl in gram_lists { for g in gl { *df.entry(g.as_str()).or_default() += 1; } } let mut mask = vec![0u64; vocab.nw]; for (i, term) in vocab.terms.iter().enumerate() { 
+fn jaccard_bits(a: &DocBits, b: &DocBits) -> f32 { let mut inter = 0u32; let mut union_ = 0u32; for i in 0..a.words.len().min(b.words.len()) { inter += (a.words[i] & b.words[i]).count_ones(); union_ += (a.words[i] | b.words[i]).count_ones(); } if union_ == 0 { 0.0 } else { inter as f32 / union_ as f
+fn norm(v: &[f32]) -> f32 { v.iter().map(|x| x * x).sum::<f32>().sqrt() } fn normalize(v: &mut [f32]) { let n = norm(v); if n > 1e-12 { for x in v.iter_mut() { *x /= n; } } }
+struct SvdResult { sigma: Vec<f32>, v: Vec<Vec<f32>> }
+fn svd_power(m: &[f32], rows: usize, cols: usize, rank: usize, iters: usize) -> SvdResult { let r = rank.min(rows).min(cols); let mut sigma = Vec::with_capacity(r); let mut v_vecs = Vec::with_capacity(r); let mut a = m.to_vec(); for k in 0..r { let mut v = (0..cols).map(|j| (((j * 7 + k * 13 + 17) %
+fn split_sentences(text: &str) -> Vec<&str> { let hard = ['。', '！', '？', '…'];
+fn build_dag( sentences: &[(&str, usize)],
+fn build_torus_fft( all_sentences: &[(&str, usize)],
+fn torus_eigenvalues(m: usize, alpha_sym: f32) -> Vec<f32> { use std::f32::consts::PI; let c: Vec<f32> = (0..m).map(|d| { if d == 0 { 1.0 } else { let d_circ = d.min(m - d) as f32; alpha_sym * (1.0 - d_circ / m as f32) } }).collect(); (0..m).map(|k| { c.iter().enumerate().map(|(d, &cd)| { cd * ((-2.
+fn escape_json(s: &str) -> String { s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n") .replace('\r', "\\r").replace('\t', "\\t") }
+fn divider() { println!("{}", "━".repeat(72)); }
+enum Mode { Plain, Branching, Continuity, Fiction, Torus }
+fn compress_sentences( all_sentences: &[(&str, usize)],
+fn count_contiguous_segments(selected: &[usize], all_sentences: &[(&str, usize)]) -> usize { if selected.is_empty() { return 0; } let mut segments = 1; for w in selected.windows(2) { let (_, di) = all_sentences[w[0]]; let (_, dj) = all_sentences[w[1]];
+struct CompStat { sum_ratio: f32, sum_info: f32, sum_frag: f32, n: usize } impl CompStat { fn push(&mut self, ratio: f32, info: f32, frag: f32) { self.sum_ratio += ratio; self.sum_info += info; self.sum_frag += frag; self.n += 1; } fn avg_ratio(&self) -> f32 { if self.n == 0 { 0.0 } else { self.sum_
+fn serde_json_mini(fields: &[(&str, &str)]) -> String { let inner = fields.iter() .map(|(k, v)| { if v.chars().next().map(|c| c.is_ascii_digit() || c == '-').unwrap_or(false) && v.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-') { format!("\"{}\":{}", k, v) } else { format!("\"{}\":\"{}\"
+struct DocBits { words: Vec<u64> }
+struct Vocab { terms: Vec<String>, index: HashMap<String, usize>, idf_sq: Vec<f32>, idf_lin: Vec<f32>, nw: usize, }
+fn gram_set(text: &str, pseudo: bool) -> BTreeSet<String> { let chars: Vec<char> = text.chars().collect(); let n = chars.len(); let mut s = BTreeSet::new();
+impl Vocab { fn build(texts: &[&str], pseudo: bool) -> Self { let n = texts.len(); let mut df: HashMap<String, u32> = HashMap::new(); let gram_lists: Vec<BTreeSet<String>> = texts.iter() .map(|t| gram_set(t, pseudo)).collect(); for gl in &gram_lists { for g in gl { *df.entry(g.clone()).or_default() 
+fn jaccard_bits(a: &DocBits, b: &DocBits) -> f32 { let (mut inter, mut union_) = (0u32, 0u32); for (x, y) in a.words.iter().zip(&b.words) { inter += (x & y).count_ones(); union_ += (x | y).count_ones(); } if union_ == 0 { 0.0 } else { inter as f32 / union_ as f32 } }
+fn idf_bits(a: &DocBits, b: &DocBits, idf_sq: &[f32]) -> f32 { let mut s = 0.0f32; for (wi, (x, y)) in a.words.iter().zip(&b.words).enumerate() { let mut bits = x & y; while bits != 0 { s += idf_sq[wi * 64 + bits.trailing_zeros() as usize]; bits &= bits - 1; } } s }
+fn long_query_score(qb: &DocBits, db: &DocBits, idf_sq: &[f32], q_size: usize) -> (f32, f32, f32) { let raw = idf_bits(qb, db, idf_sq); let norm = (q_size as f32).sqrt().max(1.0); let score = raw / norm; (score, raw, norm) }
+fn split_sentences(text: &str) -> Vec<&str> { const HARD: &[char] = &['。', '！', '？', '…', '\n']; const SOFT: &[char] = &['、', '，', '；', '：', '―', '─']; const MIN_CLAUSE_CHARS: usize = 6; let mut result: Vec<&str> = Vec::new(); let mut start = 0; let bytes: Vec<(usize, char)> = text.char_indices().co
+fn retrieve<'a>( query: &str, texts: &[&'a str], doc_bits: &[DocBits],
+fn svd_power(mat: &[f32], nrow: usize, ncol: usize, rank: usize, iters: usize) -> Vec<Vec<f32>> { if nrow == 0 || ncol == 0 || rank == 0 { return vec![]; } let mut vecs: Vec<Vec<f32>> = Vec::new(); let mut residual = mat.to_vec(); for _ in 0..rank { let mut v: Vec<f32> = (0..ncol).map(|j| residual[j
+fn build_dag( sentences: &[(&str, usize)], sent_bits: &[DocBits],
+fn build_torus_fft( all_sentences: &[(&str, usize)], alpha_sym: f32,
+fn compress_sentences( all_sentences: &[(&str, usize)], sent_bits: &[DocBits],
+fn run_pipeline( corpus_path: &str, query: &str,
+unsafe fn compress_impl( mode: Mode,
+struct Modes { _lib: Library,
+fn usage() { eprintln!("bitrag <subcommand> [options]"); eprintln!(); eprintln!(" compress --mode <b|c|d|e|f>"); eprintln!(" --lib <path/to/libbitrag_modes.so>"); eprintln!(" --corpus <corpus.txt>"); eprintln!(" --query <クエリ文字列>"); eprintln!(" [--max-docs 4] [--cov 0.9]"); eprintln!(); eprintln!(" c
+fn parse_args(args: &[String]) -> std::collections::HashMap<String, String> { let mut map = std::collections::HashMap::new(); let mut i = 0; while i < args.len() { if args[i].starts_with("--") { let key = args[i][2..].to_string(); let val = args.get(i + 1).cloned().unwrap_or_default(); map.insert(ke
+fn main() { let all_args: Vec<String> = std::env::args().collect(); if all_args.len() < 2 { usage(); return; } let subcmd = &all_args[1]; let args = parse_args(&all_args[2..]); let lib_path = args.get("lib").map(String::as_str) .unwrap_or("./libbitrag_modes.so");
+struct DocEntry { text: String, score: f64, rank: usize, }
+struct Output { query: String, plain_context: Vec<DocEntry>, fiction_context: Vec<DocEntry>, fiction_alpha: f64, plain_total_score: f64, fiction_total_score: f64, }
+fn main() { let args: Vec<String> = std::env::args().collect(); let query = if args.len() > 1 { args[1..].join(" ") } else { "芥川龍之介 作品".to_string() }; let corpus_path = std::env::var("CORPUS_PATH").unwrap_or_else(|_| { let manifest = env!("CARGO_MANIFEST_DIR"); format!("{}/../corpus.txt", manifest) 
