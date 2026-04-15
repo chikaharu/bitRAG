@@ -1,0 +1,90 @@
+{
+  "broken_file": "/home/runner/workspace/artifacts/bitrag/experiment-38/rust_ui_dataset/type-ascription.rs",
+  "fixed_file": "/home/runner/workspace/artifacts/bitrag/experiment-39/results/ensemble4/type-ascription.rs",
+  "before": {
+    "n_types": 3,
+    "vvt": {
+      "entropy": 2.197159723424149,
+      "frobenius": 4.358898943540674,
+      "trace": 7.0,
+      "max_eigenvalue": 3.0000000000000004,
+      "size": 3
+    },
+    "vvt_sq": {
+      "entropy": 2.2456798739466377,
+      "frobenius": 12.767145334803704,
+      "trace": 19.0,
+      "max_eigenvalue": 9.0,
+      "size": 3
+    },
+    "vtv": {
+      "entropy": 3.969815782426811,
+      "frobenius": 4.358898943540674,
+      "trace": 7.0,
+      "max_eigenvalue": 2.9999999999999996,
+      "size": 1024
+    },
+    "vtv_sq": {
+      "entropy": 4.077850586433222,
+      "frobenius": 12.767145334803704,
+      "trace": 19.0,
+      "max_eigenvalue": 9.0,
+      "size": 1024
+    }
+  },
+  "after": {
+    "n_types": 0,
+    "vvt": {
+      "entropy": 0.0,
+      "frobenius": -0.0,
+      "trace": -0.0,
+      "max_eigenvalue": 0.0,
+      "size": 0
+    },
+    "vvt_sq": {
+      "entropy": 0.0,
+      "frobenius": -0.0,
+      "trace": -0.0,
+      "max_eigenvalue": 0.0,
+      "size": 0
+    },
+    "vtv": {
+      "entropy": 0.0,
+      "frobenius": -0.0,
+      "trace": -0.0,
+      "max_eigenvalue": 0.0,
+      "size": 0
+    },
+    "vtv_sq": {
+      "entropy": 0.0,
+      "frobenius": -0.0,
+      "trace": -0.0,
+      "max_eigenvalue": 0.0,
+      "size": 0
+    }
+  },
+  "delta_vvt": {
+    "entropy": -2.197159723424149,
+    "frobenius": -4.358898943540674,
+    "trace": -7.0,
+    "max_eigenvalue": -3.0000000000000004
+  },
+  "delta_vvt_sq": {
+    "entropy": -2.2456798739466377,
+    "frobenius": -12.767145334803704,
+    "trace": -19.0,
+    "max_eigenvalue": -9.0
+  },
+  "delta_vtv": {
+    "entropy": -3.969815782426811,
+    "frobenius": -4.358898943540674,
+    "trace": -7.0,
+    "max_eigenvalue": -2.9999999999999996
+  },
+  "delta_vtv_sq": {
+    "entropy": -4.077850586433222,
+    "frobenius": -12.767145334803704,
+    "trace": -19.0,
+    "max_eigenvalue": -9.0
+  }
+}

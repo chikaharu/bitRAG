@@ -1,0 +1,90 @@
+{
+  "broken_file": "/home/runner/workspace/artifacts/bitrag/experiment-38/rust_ui_dataset/issue-91268.rs",
+  "fixed_file": "/home/runner/workspace/artifacts/bitrag/experiment-39/results/ensemble8/issue-91268.rs",
+  "before": {
+    "n_types": 0,
+    "vvt": {
+      "entropy": 0.0,
+      "frobenius": -0.0,
+      "trace": -0.0,
+      "max_eigenvalue": 0.0,
+      "size": 0
+    },
+    "vvt_sq": {
+      "entropy": 0.0,
+      "frobenius": -0.0,
+      "trace": -0.0,
+      "max_eigenvalue": 0.0,
+      "size": 0
+    },
+    "vtv": {
+      "entropy": 0.0,
+      "frobenius": -0.0,
+      "trace": -0.0,
+      "max_eigenvalue": 0.0,
+      "size": 0
+    },
+    "vtv_sq": {
+      "entropy": 0.0,
+      "frobenius": -0.0,
+      "trace": -0.0,
+      "max_eigenvalue": 0.0,
+      "size": 0
+    }
+  },
+  "after": {
+    "n_types": 0,
+    "vvt": {
+      "entropy": 0.0,
+      "frobenius": -0.0,
+      "trace": -0.0,
+      "max_eigenvalue": 0.0,
+      "size": 0
+    },
+    "vvt_sq": {
+      "entropy": 0.0,
+      "frobenius": -0.0,
+      "trace": -0.0,
+      "max_eigenvalue": 0.0,
+      "size": 0
+    },
+    "vtv": {
+      "entropy": 0.0,
+      "frobenius": -0.0,
+      "trace": -0.0,
+      "max_eigenvalue": 0.0,
+      "size": 0
+    },
+    "vtv_sq": {
+      "entropy": 0.0,
+      "frobenius": -0.0,
+      "trace": -0.0,
+      "max_eigenvalue": 0.0,
+      "size": 0
+    }
+  },
+  "delta_vvt": {
+    "entropy": 0.0,
+    "frobenius": 0.0,
+    "trace": 0.0,
+    "max_eigenvalue": 0.0
+  },
+  "delta_vvt_sq": {
+    "entropy": 0.0,
+    "frobenius": 0.0,
+    "trace": 0.0,
+    "max_eigenvalue": 0.0
+  },
+  "delta_vtv": {
+    "entropy": 0.0,
+    "frobenius": 0.0,
+    "trace": 0.0,
+    "max_eigenvalue": 0.0
+  },
+  "delta_vtv_sq": {
+    "entropy": 0.0,
+    "frobenius": 0.0,
+    "trace": 0.0,
+    "max_eigenvalue": 0.0
+  }
+}
