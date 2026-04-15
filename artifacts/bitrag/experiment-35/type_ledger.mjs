@@ -35,8 +35,8 @@ function typeNibGrams(str) {
 }
 
 // ── VAL 次元: nibble hex 文字列をそのまま nibble gram 化 ──
-// valHex = "7820" (2バイト = 4 nibble) → sub-sequences
-const VAL_N = [2, 3, 4];
+// valHex = "78206865" (4バイト = 8 nibble) → sub-sequences
+const VAL_N = [2, 4, 6, 8];
 function valNibGrams(valHex) {
   const nibs = [...valHex].map(c => parseInt(c, 16));
   const g = new Set();
@@ -74,31 +74,31 @@ function extractEntries(text) {
   // ① let NAME: TYPE = VALUE  (アノテーションあり)
   const letTyped = /\blet\s+(?:mut\s+)?\w+\s*:\s*([^=\n]+?)\s*=\s*([^;{\n]+)/g;
   while ((m = letTyped.exec(src)) !== null) {
-    const t = m[1].trim(), v = m[2].trim().slice(0, 10);
+    const t = m[1].trim(), v = m[2].trim().slice(0, 20);
     if (t.length && !t.includes('{'))
-      entries.push({ kind:'let', typeStr:t, typeHex:nibHex(t,6), valHex:nibHex(v,2), raw:`${t}=${v}` });
+      entries.push({ kind:'let', typeStr:t, typeHex:nibHex(t,6), valHex:nibHex(v,4), raw:`${t}=${v}` });
   }
   // ①' let NAME = VALUE  (型なし → rust)
   const letUntyped = /\blet\s+(?:mut\s+)?\w+\s*=\s*([^;{\n]+)/g;
   while ((m = letUntyped.exec(src)) !== null) {
     if (src.slice(Math.max(0, m.index - 2), m.index + 10).includes(':')) continue;
-    const v = m[1].trim().slice(0, 10);
-    entries.push({ kind:'rust', typeStr:'rust', typeHex:RUST_HEX, valHex:nibHex(v,2), raw:`rust=${v}` });
+    const v = m[1].trim().slice(0, 20);
+    entries.push({ kind:'rust', typeStr:'rust', typeHex:RUST_HEX, valHex:nibHex(v,4), raw:`rust=${v}` });
   }
   // ② fn params (口座開設のみ)
   const fnRe = /\bfn\s+\w+[^(]*\(([^)]*)\)\s*(?:->\s*([^\n{;]+))?/g;
   while ((m = fnRe.exec(src)) !== null) {
     for (const p of m[1].split(',')) {
       const pm = p.trim().match(/^(?:mut\s+)?\w+\s*:\s*(.+)$/);
-      if (pm) { const t = pm[1].trim(); entries.push({ kind:'param', typeStr:t, typeHex:nibHex(t,6), valHex:nibHex('_p',2), raw:`param:${t}` }); }
+      if (pm) { const t = pm[1].trim(); entries.push({ kind:'param', typeStr:t, typeHex:nibHex(t,6), valHex:nibHex('_p__',4), raw:`param:${t}` }); }
     }
     // ③ 戻り型 × 本体先頭
     const ret = (m[2] ?? '').trim();
     if (ret.length && !ret.includes('{')) {
       const bs = src.indexOf('{', m.index + m[0].length);
       if (bs !== -1) {
-        const ft = src.slice(bs+1, bs+80).trim().match(/^([^\n;{}]+)/)?.[1].trim().slice(0,10) ?? '';
-        if (ft.length) entries.push({ kind:'ret', typeStr:ret, typeHex:nibHex(ret,6), valHex:nibHex(ft,2), raw:`ret:${ret}←${ft}` });
+        const ft = src.slice(bs+1, bs+80).trim().match(/^([^\n;{}]+)/)?.[1].trim().slice(0,20) ?? '';
+        if (ft.length) entries.push({ kind:'ret', typeStr:ret, typeHex:nibHex(ret,6), valHex:nibHex(ft,4), raw:`ret:${ret}←${ft}` });
       }
     }
   }
@@ -107,7 +107,7 @@ function extractEntries(text) {
   while ((m = fldRe.exec(src)) !== null) {
     const name = m[1], t = m[2].trim();
     if (!['let','fn','use','pub','mod','impl'].includes(name) && t.length)
-      entries.push({ kind:'field', typeStr:t, typeHex:nibHex(t,6), valHex:nibHex('_f',2), raw:`field:${t}` });
+      entries.push({ kind:'field', typeStr:t, typeHex:nibHex(t,6), valHex:nibHex('_f__',4), raw:`field:${t}` });
   }
   return entries;
 }
@@ -272,11 +272,11 @@ evalCode('let i32 = str',  `fn bad() { let x: i32 = "hi"; }`, true);
 
 // ── VAL 類似度の例 ────────────────────────────────────────
 console.log('\n── VAL nibble gram 類似度 ───────────────────────────────');
-const sampleVals = ['"h', 's.', 'v.', 'x ', '42', 'tr', 'fo', 'So'];
+const sampleVals = ['"hello"', 's.is_e', 'v.iter', 'x + y', '42u32', 'true', 'format', 'Some(x'];
 for (const a of sampleVals) {
-  const ah = nibHex(a, 2);
+  const ah = nibHex(a, 4);
   const top = sampleVals.filter(b => b !== a).map(b => {
-    const bh = nibHex(b, 2);
+    const bh = nibHex(b, 4);
     return { b, sim: jaccard(valNibGrams(ah), valNibGrams(bh)) };
   }).sort((x,y)=>y.sim-x.sim).slice(0,3);
   console.log(`  "${a}" → ${top.map(t=>`"${t.b}"(${(t.sim*100).toFixed(0)}%)`).join('  ')}`);
