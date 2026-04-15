@@ -1,0 +1,27 @@
+{
+  "mode": "H>0 (top-K union)",
+  "corpus_files": 0,
+  "top_k": 5,
+  "broken_src_chars": 317,
+  "initial_sim": 0.88671875,
+  "final_sim": 1.0,
+  "steps": 1,
+  "converged": true,
+  "trace": [
+    {
+      "step": 0,
+      "sim": 0.88671875,
+      "xnor": 908,
+      "flips_applied": 0,
+      "delta_sum": 0
+    },
+    {
+      "step": 1,
+      "sim": 1.0,
+      "xnor": 1024,
+      "flips_applied": 116,
+      "delta_sum": 116
+    }
+  ],
+  "top_k_files": []
+}

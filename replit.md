@@ -124,7 +124,7 @@ H(fix|broken) = H_M(fix∪broken) − H_M(broken)   [条件付きエントロピ
 | ensemble9 | bitRAG top-k + ±2^k スイープ | 1/5 |
 | ensemble10 | popcount+shift GD, H(fix\|broken)損失 | 7/34 |
 
-### XNOR+popcount チェーンルール (experiment-40 設計)
+### XNOR+popcount チェーンルール (experiment-40 設計 → experiment-41 実装)
 ```
 forward:  sim(tok, tgt) = popcount(~(tok_bits XOR tgt_bits)) / 1024
 ∂sim/∂tok[b] = tgt[b] − tok[b]   (連続緩和・チェーンルール)
@@ -132,6 +132,15 @@ delta(edit) = xnorCount(edit, tgt) − xnorCount(orig, tgt)  ← 純整数演算
 condH_collapse: tgt = strBits(brokenSrc)  (元の型空間へ戻す)
 H>0:           tgt = corpus top-K union   (valid codeの方向)
 ```
+
+### Experiment 41: XNOR+popcount 勾配降下法 (Rust実装)
+- **ファイル**: `artifacts/bitrag/experiment-41/src/main.rs` (Rustバイナリ)
+- **実行**: `cd artifacts/bitrag/experiment-41 && cargo run`
+- **nibble gram**: 1024-bit bitset ([u32; 32])、セグメント(i%4)×256 bits
+- **Target B (H>0)**: corpus top-K=5 union → sim 0.855 → 1.000 (1ステップ収束)
+- **Target A (condH_collapse)**: mutated broken src → original → sim 0.982 → 1.000
+- **結果**: `experiment-41/results/gd_trace_h_gt0.json` / `gd_trace_condh_collapse.json`
+- **現在の実験番号 = 41**
 
 ### ALL_RESULTS 優先順位
 ```
