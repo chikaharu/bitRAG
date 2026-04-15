@@ -269,43 +269,69 @@ function buildResolver(knownSet, realKnownSet, typeVocab, typeList, typeStrById,
         }
       }
 
-      // ⑧ 条件エントロピー0強制逆算: ソフト投票で argmax → H=0 に崩壊させる
-      // 方向A: VAL_test~→vj の型ヒストグラム重み付き集計 → argmax Ti → sim(Ti,TYPE_test)
+      // ⑧ 論理softmax逆算: Σ_Ti softmax_w(Ti)×bits_Ti → ビット確率 → P≥0.5 で論理化
+      // → consensus bitset を Jaccard で TYPE_test/VAL_test と比較
+      const BETA = 5.0;
+      function softmaxWeights(score) {
+        let maxS = 0;
+        for (let i = 0; i < score.length; i++) if (score[i] > maxS) maxS = score[i];
+        let Z = 0;
+        const w = new Float64Array(score.length);
+        for (let i = 0; i < score.length; i++) { w[i] = Math.exp(BETA * (score[i] - maxS)); Z += w[i]; }
+        for (let i = 0; i < w.length; i++) w[i] /= Z;
+        return w;
+      }
+      function logicalSoftmaxBits(weights, bitsets) {
+        // P(bit_b = 1) = Σ_i w[i] × I[bit_b ∈ bitsets[i]]
+        // consensus[b] = 1 iff P(bit_b) ≥ 0.5
+        const prob = new Float64Array(1024);  // 32 words × 32 bits
+        for (let i = 0; i < weights.length; i++) {
+          const wt = weights[i];
+          if (wt < 1e-9) continue;
+          const bs = bitsets[i];
+          if (!bs) continue;
+          for (let word = 0; word < 32; word++) {
+            let v = bs[word];
+            if (!v) continue;
+            const base = word << 5;
+            for (let bit = 0; v; bit++, v >>>= 1) {
+              if (v & 1) prob[base | bit] += wt;
+            }
+          }
+        }
+        const consensus = new Uint32Array(32);
+        for (let i = 0; i < 1024; i++) {
+          if (prob[i] >= 0.5) consensus[i >> 5] |= 1 << (i & 31);
+        }
+        return consensus;
+      }
+
       const qbt2 = typeGramBits(e.typeStr);
       {
+        // 方向A: VAL_test ~→ vj の型スコア → 論理softmax consensus → Jaccard vs TYPE_test
         const typeScore = new Float64Array(typeList.length);
         for (const { id: vi, s: ws } of valTop.slice(0, 20)) {
           const tiSet = valToTypes.get(vi);
           if (!tiSet) continue;
           for (const ti of tiSet) typeScore[ti] += ws;
         }
-        let bestTi = -1, bestS = 0;
-        for (let ti = 0; ti < typeScore.length; ti++) {
-          if (typeScore[ti] > bestS) { bestS = typeScore[ti]; bestTi = ti; }
-        }
-        if (bestTi >= 0) {
-          const b = typeBitsets[bestTi];
-          if (b && jaccardBits(qbt2, b) >= 0.05) return 'ent0_val2type';
-        }
+        const w = softmaxWeights(typeScore);
+        const consensus = logicalSoftmaxBits(w, typeBitsets);
+        if (jaccardBits(qbt2, consensus) >= 0.05) return 'ent0_val2type';
       }
 
-      // 方向B: TYPE_test~→ti の値ヒストグラム重み付き集計 → argmax Vi → sim(Vi,VAL_test)
       const qbv2 = valGramBits(e.valHex);
       {
+        // 方向B: TYPE_test ~→ ti の値スコア → 論理softmax consensus → Jaccard vs VAL_test
         const valScore = new Float64Array(valList.length);
         for (const { id: ti, s: ws } of typeTop.slice(0, 20)) {
           const viSet = typeToVals.get(ti);
           if (!viSet) continue;
           for (const vi of viSet) valScore[vi] += ws;
         }
-        let bestVi = -1, bestS = 0;
-        for (let vi = 0; vi < valScore.length; vi++) {
-          if (valScore[vi] > bestS) { bestS = valScore[vi]; bestVi = vi; }
-        }
-        if (bestVi >= 0) {
-          const b = valBitsets[bestVi];
-          if (b && jaccardBits(qbv2, b) >= 0.05) return 'ent0_type2val';
-        }
+        const w = softmaxWeights(valScore);
+        const consensus = logicalSoftmaxBits(w, valBitsets);
+        if (jaccardBits(qbv2, consensus) >= 0.05) return 'ent0_type2val';
       }
     }
 
