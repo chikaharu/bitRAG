@@ -14,4 +14,7 @@ pub use matrix::{
     build_mdoc_shift, build_mdoc_shift_idf,
     row_normalize, ppr, hop,
 };
-pub use eval::{gini, top_k, shorten, reach_count, row_sum_stats};
+pub use eval::{
+    gini, top_k, top_k_idx, shorten, reach_count, row_sum_stats,
+    long_query_score, greedy_cover, greedy_cover_idf,
+};

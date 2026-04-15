@@ -1,0 +1,82 @@
+# Long-query × token (multi-n-gram) matrix scoring demo
+
+import numpy as np
+import re
+from collections import Counter
+
+def ngrams(text, n):
+    text = text.lower()
+    return [text[i:i+n] for i in range(len(text)-n+1)]
+
+def grams_by_n(text, ns=(1,2,3)):
+    G = set()
+    for n in ns:
+        G |= set(ngrams(text, n))
+    return G
+
+def build_grams_corpus(texts, ns=(1,2,3)):
+    return [grams_by_n(t, ns) for t in texts]
+
+def compute_idf(Gs):
+    # df over unique grams per doc
+    df = Counter()
+    N = len(Gs)
+    for G in Gs:
+        for g in G:
+            df[g] += 1
+    idf = {g: np.log((N + 1) / (df[g] + 1)) + 1.0 for g in df}  # smoothed idf
+    return idf
+
+def score_docs_long_query(q, texts, Gs, idf, top_k=5):
+    Gq = grams_by_n(q)
+    scores = []
+    total_q = len(Gq) if len(Gq) > 0 else 1
+
+    for i, Gi in enumerate(Gs):
+        # token matches
+        common = Gq & Gi
+        if not common:
+            scores.append((0.0, 0.0, 0.0, texts[i]))
+            continue
+
+        # weighted overlap
+        wsum = sum(idf.get(g, 1.0) for g in common)
+
+        # coverage
+        coverage = len(common) / total_q
+
+        # max match weight (strong signal)
+        max_w = max(idf.get(g, 1.0) for g in common)
+
+        # final score (simple blend)
+        score = wsum + 0.5 * coverage + 0.5 * max_w
+
+        scores.append((score, coverage, max_w, texts[i]))
+
+    scores = sorted(scores, key=lambda x: x[0], reverse=True)[:top_k]
+    return scores
+
+# load data
+path="/mnt/data/akutagawa_nested.json.txt"
+raw=open(path,encoding="utf-8").read()
+
+texts=re.split(r"[。！？\n]", raw)
+texts=[t.strip() for t in texts if len(t.strip())>20][:80]
+
+# build corpus grams and idf
+Gs = build_grams_corpus(texts, ns=(1,2,3))
+idf = compute_idf(Gs)
+
+# example long queries (from corpus heads)
+queries = [
+    texts[0][:80],
+    texts[1][:80],
+    texts[2][:80]
+]
+
+print("=== Long Query × Token Matrix Results ===")
+for q in queries:
+    print("\nQuery:", q[:80])
+    results = score_docs_long_query(q, texts, Gs, idf, top_k=5)
+    for sc, cov, mx, t in results:
+        print(f"{sc:.4f} (cov={cov:.3f}, max={mx:.3f}) :", t[:80])
