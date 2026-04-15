@@ -1,4 +1,54 @@
-# bitRAG 実験まとめ（実験11〜36）
+# bitRAG 実験まとめ（実験11〜36, E48）
+
+---
+
+## E48: コンパイル誘導型虚構トークン探索（XOR 反パターン埋め込み）
+
+**ディレクトリ:** `e48/`
+
+### 設計
+
+- Rust コード中の `___` プレースホルダーに候補トークンを虚構挿入
+- `rustc --edition 2021` でコンパイルチェック（tmpファイル経由）
+- 失敗した候補のビットセットを `XOR 0xFFFFFFFF`（全ビット反転 = NOT）で反パターン化
+- 反転後の XNOR 類似度 = 1 - 元スコア（方向が完全に反転）
+
+### ビット演算原理
+
+```
+コンテキストビット C = 32bit hash fingerprint(コード - プレースホルダー)
+候補ビット         T = 32bit hash fingerprint(トークン)
+XNOR スコア        = popcount(XNOR(C, T)) / 32
+
+失敗後: T' = NOT(T)
+XNOR スコア' = popcount(XNOR(C, NOT(T))) / 32
+             = (32 - popcount(XNOR(C, T))) / 32
+             = 1 - 元スコア  ← 方向の反転
+```
+
+### 実行方法
+
+```sh
+cd artifacts/bitrag/e48
+cargo build --release
+
+# stdin から
+echo 'fn main() { let x: ___ = 42; }' | ./target/release/bitrag_e48
+
+# CLI 引数
+./target/release/bitrag_e48 'fn add(x: i32) -> i32 { x ___ 1 }'
+```
+
+### 出力
+
+- 候補テーブル: トークン / 元 XNOR スコア / コンパイル結果 / 反転後スコア / 32bit ビット列
+- 探索空間縮小グラフ: イテレーションごとの有効候補数 (ASCII バーチャート)
+- XNOR スコア分析サマリー
+
+### 主要ファイル
+
+- `e48/src/main.rs` — スタンドアロン Rust バイナリ（外部依存なし）
+- `e48/Cargo.toml`
 
 ---
 
