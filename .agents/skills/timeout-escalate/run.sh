@@ -3,8 +3,6 @@
 # 使い方: bash .agents/skills/timeout-escalate/run.sh <コマンド> [引数...]
 #         source .agents/skills/timeout-escalate/run.sh && run_escalating <コマンド> [引数...]
 
-set -uo pipefail
-
 # ── 関数定義 ──────────────────────────────────────────────────────────────────
 run_escalating() {
   if [ $# -eq 0 ]; then
@@ -45,6 +43,7 @@ run_escalating() {
 
 # ── スクリプトとして直接実行された場合 ────────────────────────────────────────
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  set -euo pipefail
   if [ $# -eq 0 ]; then
     echo "使い方: $0 <コマンド> [引数...]" >&2
     exit 1
