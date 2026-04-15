@@ -149,13 +149,20 @@ ensemble → ensemble2 → sequential → ensemble4..8 → ensemble9
 ```
 
 ### 実験結果サマリ (compile-OK 基準)
+
+**フェーズ A: 純粋 GD (局所行列) のみ** — ensemble12–15 共通比較
 | 実験 | アルゴリズム | ✓/56 |
 |------|-------------|------|
 | experiment-41 ensemble12 | 離散型置換 GD (condH 基準) | 45 |
 | experiment-41 ensemble12 | 同上 (compile-OK 基準) | 50 |
 | experiment-41 ensemble13 | GF(2) Gauss 1-flip/0-flip | 50 |
 | experiment-41 ensemble14 | 理想トークン行列教師 (全体 gram) | 50 |
-| experiment-42 ensemble15 | 局所誤りブロック類似度行列 + lint 緩和 | **51** |
+| experiment-42 ensemble15 | 局所誤りブロック類似度行列 (GD のみ) | 50 |
+
+**フェーズ B: GD + lint 緩和補助ヒューリスティック** (LINT_FLIP=true)
+| 実験 | アルゴリズム | ✓/56 |
+|------|-------------|------|
+| experiment-42 ensemble15 | 局所 GD + `#![deny]→#![allow]` lint 緩和 | **51** |
 
 ### 残り 5 件の分析 (構造的修正不可)
 | ファイル | 原因 |

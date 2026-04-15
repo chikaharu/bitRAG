@@ -44,6 +44,9 @@ const W     = 4;    // error span 前後ウィンドウ幅
 const CW    = 6;    // corpus スライディングウィンドウ幅
 const TOP_K = 5;    // 最近傍 corpus ブロック数
 const MAX_CANDS = 8;
+// 補助ヒューリスティック: #![deny]→#![allow] lint 緩和 (E42 GD とは独立した別フェーズ)
+// compare-mode 向けに無効化する場合は LINT_FLIP = false に設定
+const LINT_FLIP = true;
 const MAX_STEPS = 20;
 mkdirSync(OUT_DIR, { recursive: true });
 
@@ -268,11 +271,14 @@ function gdFix(fname, brokenSrc) {
   let refFix = null;
   for (const d of ALL_RESULTS) { const p=join(d,fname); if(existsSync(p)){refFix=readFileSync(p,'utf-8');break;} }
 
-  // 0. lint 緩和プリフィックス (#![deny]→#![allow])
-  const lintFixed = lintFlipFix(curSrc, ed);
-  if (lintFixed) {
-    process.stdout.write(`  →lintFlip ✓\n`);
-    return {ok:true, h:0, src:lintFixed, steps:0};
+  // 0. 補助ヒューリスティック: lint 緩和 (#![deny]→#![allow])
+  //    NOTE: E42 局所 GD とは独立したフェーズ。LINT_FLIP=false で無効化可。
+  if (LINT_FLIP) {
+    const lintFixed = lintFlipFix(curSrc, ed);
+    if (lintFixed) {
+      process.stdout.write(`  →lintFlip ✓\n`);
+      return {ok:true, h:0, src:lintFixed, steps:0, phase:'lint'};
+    }
   }
 
   let {ok,h,spans} = compile(curSrc, ed);
