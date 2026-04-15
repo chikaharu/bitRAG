@@ -1,5 +1,5 @@
 struct Foo {
-    x: isize
+    x: isize,
 }
 
 impl Foo {

@@ -1,4 +1,5 @@
 fn main() {
-    let x: std::convert::Infallible = panic!();
-    x.clone();
+    // Explicitly specify the element type for the empty iterator
+    let mut iter = std::iter::empty::<i32>();
+    println!("{:?}", iter.next());
 }

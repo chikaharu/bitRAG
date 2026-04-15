@@ -1,4 +1,4 @@
-// experiment-39.4: LLM fallback (37.3 IDF×虚構挿入 RAG)
+// experiment-42: LLM fallback — errorTextのみ渡す (スパン行もsrcも渡さない)
 // RAG: buildRag37 (TYPE抽出 + IDF重み付きJaccard + fictivalInsertion θ=0.25)
 // LLM: gpt-oss-120b (Cerebras)
 
@@ -40,6 +40,7 @@ function detectEnv(src) {
   return { edition, crateType: hasBin ? 'bin' : 'lib' };
 }
 
+// rustc human フォーマットでエラーテキスト取得 (H>0 判定 + プロンプト用)
 function getRustcError(src, edition, crateType) {
   const cleaned = src
     .replace(/^\/\/\s*compile-flags:.*$/mg,'')
@@ -47,15 +48,15 @@ function getRustcError(src, edition, crateType) {
     .replace(/^\/\/[~@!\[].*/mg,'');
   const tmp = join(tmpdir(),`llm_${process.pid}_${Date.now()}.rs`);
   writeFileSync(tmp, cleaned,'utf-8');
-  let err='';
+  let stderr='';
   try {
     execSync(
       `rustc --edition ${edition} --crate-type ${crateType} --cap-lints allow --emit=metadata -o ${tmp}.meta ${tmp}`,
       {timeout:10000,encoding:'utf-8',stdio:['pipe','pipe','pipe']}
     );
-  } catch(e){ err=(e.stderr??'')+(e.stdout??''); }
+  } catch(e){ stderr=(e.stderr??'')+(e.stdout??''); }
   try{unlinkSync(tmp);unlinkSync(tmp+'.meta');}catch{}
-  return err.split('\n')
+  return stderr.split('\n')
     .filter(l=>l.match(/^error/)||l.match(/^\s+\|/)||l.match(/^\s+=\s/))
     .slice(0,40).join('\n');
 }
@@ -87,26 +88,25 @@ function verify(fixedSrc, edition, crateType) {
   return {ok,codes};
 }
 
-// ── LLM 修正 ────────────────────────────────────────────────
-async function fixWithLLM(src, errorMsg, ragHits, fname) {
+// ── LLM 修正 — errorText + RAG のみ (src・スパン行は渡さない) ──
+async function fixWithLLM(errorText, ragHits, fname) {
   const ragContext = ragHits.map((r,i) => {
     const label = r.fictive
       ? `// [例${i+1}・虚構] 主体:${r.sourceType} → 類似:${r.typeStr} (j=${r.j.toFixed(3)})`
       : `// [例${i+1}] ${r.typeStr} (j=${r.j.toFixed(3)})`;
-    return `${label}\n${r.snippet.slice(0,350)}`;
+    return `${label}\n${r.snippet.slice(0,300)}`;
   }).join('\n\n');
 
   const prompt =
-`以下の Rust コードにコンパイルエラーがあります。エラーを修正した完全な Rust コードのみを出力してください。説明不要。
+`Rust コードにコンパイルエラーがあります。エラーを全て修正した完全な Rust コードのみを出力してください。説明不要。
 
-## エラーメッセージ
-${errorMsg}
-
-## 修正対象コード (${fname})
-${src.slice(0,1200)}
+## rustc エラーメッセージ
+${errorText}
 
 ## 参考: 類似 TYPE の正常な Rust コード (RAG + 虚構挿入)
-${ragContext}`;
+${ragContext}
+
+## 修正後の完全なコード (${fname}) を出力:`;
 
   const response = await client.chat.completions.create({
     model: 'gpt-oss-120b',
@@ -127,7 +127,8 @@ const targets = allFiles.filter(f => {
   if (alreadyFixed.has(f)) return false;
   const src = readFileSync(join(DATASET,f),'utf-8');
   const {edition,crateType} = detectEnv(src);
-  return getRustcError(src,edition,crateType).includes('error');
+  const errTxt = getRustcError(src,edition,crateType);
+  return errTxt.includes('error'); // H>0 のみ
 });
 
 console.log(`LLM fallback 対象: ${targets.length} ファイル\n`);
@@ -136,17 +137,17 @@ let nFixed=0, nFailed=0;
 for (const f of targets) {
   const src = readFileSync(join(DATASET,f),'utf-8');
   const {edition,crateType} = detectEnv(src);
-  const errorMsg = getRustcError(src,edition,crateType);
+  const errorText = getRustcError(src,edition,crateType);
 
-  // クエリ TYPE: src + エラーメッセージから抽出 → RAG
-  const qTypes  = extractQueryTypes(src + '\n' + errorMsg);
+  // クエリ TYPE: エラーテキストから抽出 (srcは使わない) → RAG
+  const qTypes  = extractQueryTypes(errorText);
   const ragHits = rag.queryRag(qTypes, 3);
 
   process.stdout.write(`  LLM: ${f.slice(0,48).padEnd(48)} ... `);
 
   let fixed='', ok=false, codes=[];
   try {
-    fixed = await fixWithLLM(src, errorMsg, ragHits, f);
+    fixed = await fixWithLLM(errorText, ragHits, f);
     ({ok,codes} = verify(fixed, edition, crateType));
   } catch(e){
     console.log(`ERROR: ${e.message.slice(0,60)}`);

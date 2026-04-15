@@ -1,26 +1,32 @@
-#![allow(non_camel_case_types)]
-
-trait Qux {}
-struct A;
-struct B;
-impl Qux for A {}
-impl Qux for B {}
-
-struct Foo<T, U: Qux = A, V: Qux = B>(T, U, V);
-
-struct foo;
-struct bar;
-
-fn want<T>(t: T) {}
-
-fn have_usize(f: usize) {
-    let _ = f;
+#[derive(Debug)]
+struct Foo<T, B = ()> {
+    value: T,
+    extra: B,
 }
 
-fn have_foo(f: foo) {
-    let _ = f;
+#[derive(Debug)]
+struct Bar;
+
+fn use_foo(f: Foo<usize>) {
+    println!("{:?}", f);
 }
 
-fn have_foo_foo(f: Foo<foo>) {
-    let _ = f;
+fn use_foo_bar(f: Foo<usize, Bar>) {
+    println!("{:?}", f);
+}
+
+fn main() {
+    // Correctly construct Foo<usize>
+    let f1 = Foo {
+        value: 42usize,
+        extra: (),
+    };
+    use_foo(f1);
+
+    // Correctly construct Foo<usize, Bar>
+    let f2 = Foo {
+        value: 7usize,
+        extra: Bar,
+    };
+    use_foo_bar(f2);
 }
