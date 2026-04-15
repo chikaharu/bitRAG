@@ -22,28 +22,60 @@ function decNib(hex) {
   return s;
 }
 
+// ── Shift + popcount Jaccard ──────────────────────────────
+// nibble gram → 1024-bit bitset (32×Uint32)
+// TYPE_N/VAL_N = [2,4,6,8]: セグメント 0-3 各 256 bits
+// bit = (segIdx << 8) | (gramInt & 0xFF)
+function popcount32(v) {
+  v = v | 0;
+  v -= (v >>> 1) & 0x55555555;
+  v  = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+  v  = (v + (v >>> 4)) & 0x0F0F0F0F;
+  return Math.imul(v, 0x01010101) >>> 24;
+}
+function jaccardBits(a, b) {
+  let inter = 0, union = 0;
+  for (let i = 0; i < 32; i++) {
+    inter += popcount32(a[i] & b[i]);
+    union += popcount32(a[i] | b[i]);
+  }
+  return union === 0 ? 0 : inter / union;
+}
+
 // ── TYPE 次元: u4 nibble gram ─────────────────────────────
 const TYPE_N = [2, 4, 6, 8];
-function typeNibGrams(str) {
-  const bytes = Buffer.from(str, 'utf8'), nib = [], g = new Set();
+function typeGramBits(str) {
+  const bits = new Uint32Array(32);
+  const bytes = Buffer.from(str, 'utf8'), nib = [];
   for (const b of bytes) {
     nib.push((b >> 4) & 0xF, b & 0xF);
-    for (const n of TYPE_N)
-      if (nib.length >= n) g.add(nib.slice(nib.length - n).map(v => v.toString(16)).join(''));
+    for (let si = 0; si < TYPE_N.length; si++) {
+      const n = TYPE_N[si];
+      if (nib.length < n) continue;
+      let gv = 0;
+      for (let j = nib.length - n; j < nib.length; j++) gv = (gv << 4) | nib[j];
+      const bit = (si << 8) | (gv & 0xFF);
+      bits[bit >>> 5] |= 1 << (bit & 31);
+    }
   }
-  return g;
+  return bits;
 }
 
 // ── VAL 次元: nibble hex 文字列をそのまま nibble gram 化 ──
-// valHex = "78206865" (4バイト = 8 nibble) → sub-sequences
 const VAL_N = [2, 4, 6, 8];
-function valNibGrams(valHex) {
+function valGramBits(valHex) {
+  const bits = new Uint32Array(32);
   const nibs = [...valHex].map(c => parseInt(c, 16));
-  const g = new Set();
-  for (const n of VAL_N)
-    for (let i = 0; i <= nibs.length - n; i++)
-      g.add(nibs.slice(i, i + n).map(v => v.toString(16)).join(''));
-  return g;
+  for (let si = 0; si < VAL_N.length; si++) {
+    const n = VAL_N[si];
+    for (let i = 0; i <= nibs.length - n; i++) {
+      let gv = 0;
+      for (let j = i; j < i + n; j++) gv = (gv << 4) | nibs[j];
+      const bit = (si << 8) | (gv & 0xFF);
+      bits[bit >>> 5] |= 1 << (bit & 31);
+    }
+  }
+  return bits;
 }
 
 function jaccard(ga, gb) {
@@ -237,19 +269,18 @@ console.log(`infra grams: ${infraSize}  corpus: ${files.length} files`);
 console.log(`TYPE vocab: ${typeList.length}  VAL vocab: ${valList.length}  ledger grams: ${knownSet.size}  (infra+corpus)`);
 
 // ── 型推定インフラ² ───────────────────────────────────────
-// TYPE 次元: nibble gram セット (既知型全体)
-const typeGramSets = typeStrById.map(t => t ? typeNibGrams(t) : new Set());
-
-// VAL 次元: nibble gram セット (既知 VAL 全体)
-const valGramSets = valList.map(h => valNibGrams(h));
+// TYPE × VAL bitset (Shift+popcount Jaccard で高速化)
+const typeBitsets = typeStrById.map(t => t ? typeGramBits(t) : null);
+const valBitsets  = valList.map(h => valGramBits(h));
 
 // TYPE 最近傍
 function nearestType(typeStr, minSim = 0.05) {
-  const qg = typeNibGrams(typeStr);
+  const qb = typeGramBits(typeStr);
   let bestId = -1, bestSim = minSim;
   for (let id = 0; id < typeList.length; id++) {
-    if (!typeGramSets[id].size) continue;
-    const s = jaccard(qg, typeGramSets[id]);
+    const b = typeBitsets[id];
+    if (!b) continue;
+    const s = jaccardBits(qb, b);
     if (s > bestSim) { bestSim = s; bestId = id; }
   }
   return { id: bestId, sim: bestSim, str: bestId >= 0 ? typeStrById[bestId] : '' };
@@ -257,11 +288,12 @@ function nearestType(typeStr, minSim = 0.05) {
 
 // VAL 最近傍
 function nearestVal(valHex, minSim = 0.10) {
-  const qg = valNibGrams(valHex);
+  const qb = valGramBits(valHex);
   let bestId = -1, bestSim = minSim;
   for (let id = 0; id < valList.length; id++) {
-    if (!valGramSets[id].size) continue;
-    const s = jaccard(qg, valGramSets[id]);
+    const b = valBitsets[id];
+    if (!b) continue;
+    const s = jaccardBits(qb, b);
     if (s > bestSim) { bestSim = s; bestId = id; }
   }
   return { id: bestId, sim: bestSim, hex: bestId >= 0 ? valList[bestId] : '' };
@@ -270,8 +302,8 @@ function nearestVal(valHex, minSim = 0.10) {
 // ── 虚構挿入 ─────────────────────────────────────────────
 // sim(Ti, Tj) >= θ のとき Ti の VAL 分布を Tj にも転写して knownSet を拡張。
 // TYPE 構造的類似 (Option<X>→Option<Y>, Vec<X>→Vec<Y> など) を一般化する。
+// jaccardBits (Shift+popcount) で O(n²) を高速化。
 function fictivalInsertion(θ = 0.25) {
-  // type_id → Set<val_id> インデックス
   const valsByTid = new Map();
   for (const g of knownSet) {
     const t = g >>> 20, v = g & 0xFFFFF;
@@ -283,14 +315,13 @@ function fictivalInsertion(θ = 0.25) {
   for (let ti = 0; ti < n; ti++) {
     const vset = valsByTid.get(ti);
     if (!vset || !vset.size) continue;
-    const gi = typeGramSets[ti];
-    if (!gi || !gi.size) continue;
+    const bi = typeBitsets[ti];
+    if (!bi) continue;
     for (let tj = 0; tj < n; tj++) {
       if (tj === ti) continue;
-      const gj = typeGramSets[tj];
-      if (!gj || !gj.size) continue;
-      if (jaccard(gi, gj) < θ) continue;
-      // Ti の VAL を Tj にも挿入
+      const bj = typeBitsets[tj];
+      if (!bj) continue;
+      if (jaccardBits(bi, bj) < θ) continue;
       for (const vid of vset) {
         const ng = (tj << 20) | vid;
         if (!knownSet.has(ng)) { knownSet.add(ng); inserted++; }

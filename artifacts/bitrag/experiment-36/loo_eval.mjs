@@ -17,26 +17,54 @@ function nibHex(str, maxBytes) {
 const TYPE_N = [2, 4, 6, 8];
 const VAL_N  = [2, 4, 6, 8];
 
-function typeNibGrams(str) {
-  const bytes = Buffer.from(str, 'utf8'), nib = [], g = new Set();
+// ── Shift + popcount Jaccard ──────────────────────────────
+// nibble gram → 1024-bit bitset (32×Uint32)
+// TYPE_N/VAL_N = [2,4,6,8]: セグメント 0-3 各 256 bits
+// bit = (segIdx << 8) | (gramInt & 0xFF)
+function popcount32(v) {
+  v = v | 0;
+  v -= (v >>> 1) & 0x55555555;
+  v  = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+  v  = (v + (v >>> 4)) & 0x0F0F0F0F;
+  return Math.imul(v, 0x01010101) >>> 24;
+}
+function jaccardBits(a, b) {
+  let inter = 0, union = 0;
+  for (let i = 0; i < 32; i++) {
+    inter += popcount32(a[i] & b[i]);
+    union += popcount32(a[i] | b[i]);
+  }
+  return union === 0 ? 0 : inter / union;
+}
+function typeGramBits(str) {
+  const bits = new Uint32Array(32);
+  const bytes = Buffer.from(str, 'utf8'), nib = [];
   for (const b of bytes) {
     nib.push((b >> 4) & 0xF, b & 0xF);
-    for (const n of TYPE_N)
-      if (nib.length >= n) g.add(nib.slice(nib.length - n).map(v => v.toString(16)).join(''));
+    for (let si = 0; si < TYPE_N.length; si++) {
+      const n = TYPE_N[si];
+      if (nib.length < n) continue;
+      let gv = 0;
+      for (let j = nib.length - n; j < nib.length; j++) gv = (gv << 4) | nib[j];
+      const bit = (si << 8) | (gv & 0xFF);
+      bits[bit >>> 5] |= 1 << (bit & 31);
+    }
   }
-  return g;
+  return bits;
 }
-function valNibGrams(valHex) {
-  const nibs = [...valHex].map(c => parseInt(c, 16)), g = new Set();
-  for (const n of VAL_N)
-    for (let i = 0; i <= nibs.length - n; i++)
-      g.add(nibs.slice(i, i + n).map(v => v.toString(16)).join(''));
-  return g;
-}
-function jaccard(ga, gb) {
-  let inter = 0;
-  for (const g of ga) if (gb.has(g)) inter++;
-  return inter / (ga.size + gb.size - inter);
+function valGramBits(valHex) {
+  const bits = new Uint32Array(32);
+  const nibs = [...valHex].map(c => parseInt(c, 16));
+  for (let si = 0; si < VAL_N.length; si++) {
+    const n = VAL_N[si];
+    for (let i = 0; i <= nibs.length - n; i++) {
+      let gv = 0;
+      for (let j = i; j < i + n; j++) gv = (gv << 4) | nibs[j];
+      const bit = (si << 8) | (gv & 0xFF);
+      bits[bit >>> 5] |= 1 << (bit & 31);
+    }
+  }
+  return bits;
 }
 
 // ── インフラ行列 ──────────────────────────────────────────
@@ -150,30 +178,30 @@ const files = collectRs(DIR);
 const texts = files.map(f => readFileSync(f, 'utf-8'));
 
 // フォールバック解決
-function buildResolver(knownSet, typeVocab, typeList, typeStrById, valVocab, valList, RUST_HEX_VAL) {
-  const RUST_ID = typeVocab.get(RUST_HEX_VAL);
-  const typeGramSets = typeStrById.map(t => t ? typeNibGrams(t) : new Set());
-  const valGramSets  = valList.map(h => valNibGrams(h));
+function buildResolver(knownSet, typeVocab, typeList, typeStrById, valVocab, valList) {
+  const RUST_ID = typeVocab.get(nibHex('rust', 6));
+  const typeBitsets = typeStrById.map(t => t ? typeGramBits(t) : null);
+  const valBitsets  = valList.map(h => valGramBits(h));
 
   function nearestType(typeStr, minSim = 0.05) {
-    const qg = typeNibGrams(typeStr);
+    const qb = typeGramBits(typeStr);
     let bestId = -1, bestSim = minSim;
     for (let id = 0; id < typeList.length; id++) {
-      const gs = typeGramSets[id];
-      if (!gs || !gs.size) continue;
-      const s = jaccard(qg, gs);
+      const b = typeBitsets[id];
+      if (!b) continue;
+      const s = jaccardBits(qb, b);
       if (s > bestSim) { bestSim = s; bestId = id; }
     }
     return { id: bestId, sim: bestSim };
   }
   function nearestVal(valHex, minSim = 0.10) {
     if (!valHex) return { id: -1, sim: 0 };
-    const qg = valNibGrams(valHex);
+    const qb = valGramBits(valHex);
     let bestId = -1, bestSim = minSim;
     for (let id = 0; id < valList.length; id++) {
-      const gs = valGramSets[id];
-      if (!gs || !gs.size) continue;
-      const s = jaccard(qg, gs);
+      const b = valBitsets[id];
+      if (!b) continue;
+      const s = jaccardBits(qb, b);
       if (s > bestSim) { bestSim = s; bestId = id; }
     }
     return { id: bestId, sim: bestSim };
@@ -195,22 +223,22 @@ function buildResolver(knownSet, typeVocab, typeList, typeStrById, valVocab, val
 }
 
 // ── メイン評価ループ ──────────────────────────────────────
-const RUST_HEX = nibHex('rust', 6);
 
 // 虚構挿入: sim(Ti, Tj) >= θ の型ペアで VAL を転写して knownSet を拡張
-function fictivalInsertion(ks, typeGramSets, valsByTid, θ = 0.25) {
-  const n = typeGramSets.length;
+// typeGramBits の 1024-bit bitset + jaccardBits で O(n²) を高速化
+function fictivalInsertion(ks, typeBitsets, valsByTid, θ = 0.25) {
+  const n = typeBitsets.length;
   let inserted = 0;
   for (let ti = 0; ti < n; ti++) {
     const vset = valsByTid.get(ti);
     if (!vset || !vset.size) continue;
-    const gi = typeGramSets[ti];
-    if (!gi || !gi.size) continue;
+    const bi = typeBitsets[ti];
+    if (!bi) continue;
     for (let tj = 0; tj < n; tj++) {
       if (tj === ti) continue;
-      const gj = typeGramSets[tj];
-      if (!gj || !gj.size) continue;
-      if (jaccard(gi, gj) < θ) continue;
+      const bj = typeBitsets[tj];
+      if (!bj) continue;
+      if (jaccardBits(bi, bj) < θ) continue;
       for (const vid of vset) {
         const ng = (tj << 20) | vid;
         if (!ks.has(ng)) { ks.add(ng); inserted++; }
@@ -233,23 +261,24 @@ function buildKnownSet(excludeIdx) {
     }
   }
 
+  const rustHex = nibHex('rust', 6);
   const ks = new Set();
-  record(extractEntries(INFRA_CODE, tv, tl, vv, vl, RUST_HEX));
+  record(extractEntries(INFRA_CODE, tv, tl, vv, vl, rustHex));
   for (let i = 0; i < files.length; i++) {
     if (i === excludeIdx) continue;
-    record(extractEntries(texts[i], tv, tl, vv, vl, RUST_HEX));
+    record(extractEntries(texts[i], tv, tl, vv, vl, rustHex));
   }
   while (tsb.length < tl.length) tsb.push('');
 
-  // 虚構挿入: typeGramSets を tsb から構築して実行
-  const tgs = tsb.map(t => t ? typeNibGrams(t) : new Set());
+  // 虚構挿入: bitset で高速化
+  const tbs = tsb.map(t => t ? typeGramBits(t) : null);
   const vbt = new Map();
   for (const g of ks) {
     const t = g >>> 20, v = g & 0xFFFFF;
     if (!vbt.has(t)) vbt.set(t, new Set());
     vbt.get(t).add(v);
   }
-  fictivalInsertion(ks, tgs, vbt);
+  fictivalInsertion(ks, tbs, vbt);
 
   return { ks, tv, tl, vv, vl, tsb };
 }
@@ -260,11 +289,11 @@ const fileResults = [];
 
 for (let i = 0; i < files.length; i++) {
   const { ks, tv, tl, vv, vl, tsb } = buildKnownSet(i);
-  const resolve = buildResolver(ks, tv, tl, tsb, vv, vl, RUST_HEX);
+  const resolve = buildResolver(ks, tv, tl, tsb, vv, vl);
 
   // テスト: ファイル i の entries (ローカル語彙で再生成)
   const tv2 = new Map(tv), tl2 = [...tl], vv2 = new Map(vv), vl2 = [...vl];
-  const testEntries = extractEntries(texts[i], tv2, tl2, vv2, vl2, RUST_HEX);
+  const testEntries = extractEntries(texts[i], tv2, tl2, vv2, vl2, nibHex('rust', 6));
 
   let fAlien = 0, fTotal = 0;
   for (const e of testEntries) {

@@ -2,7 +2,7 @@
 
 ---
 
-## 実験36: 型推定インフラ² + 虚構挿入
+## 実験36: 型推定インフラ² + 虚構挿入 + Shift+popcount bitset Jaccard
 
 **ディレクトリ:** `experiment-36/`
 
@@ -12,23 +12,30 @@
 - **虚構挿入** (knownSet 事前拡張):
   - sim(Ti, Tj) ≥ θ=0.25 の型ペアで VAL を相互転写 → knownSet に事前挿入
   - TYPE 構造的類似 (Option<X>→Option<Y>、Vec<X>→Vec<Y> など) を一般化
-  - 挿入後は ① exact として解決 (query-time 追加コスト ゼロ)
+- **Shift+popcount bitset Jaccard**:
+  - nibble gram → 1024-bit bitset (32×Uint32、セグメント 0-3 各 256 bits)
+  - bit = (segIdx << 8) | (gramInt & 0xFF)
+  - `AND/OR + popcount32` で O(n²) 虚構挿入 + nearestType/Val を高速化
+  - gram 折り畳み効果で構造的類似型の スコアが適切に増加
+- **rust 動的参照**: `RUST_ID = typeVocab.get(nibHex('rust',6))` を各スコープで動的取得
 - 5段フォールバック: ①exact(+虚構) → ②rust口座 → ③nearest(TYPE) → ④nearest(VAL) → ⑤両次元
 
 ### leave-one-out 評価 (35ファイル)
 ```
-avg alien: 17.72%   total: 491 entries   alien: 87  (-6 vs ベースライン 93)
+avg alien: 11.61%   total: 491 entries   alien: 57  (-36 vs ベースライン 93)
 
-① exact       231  (47.0%)  ← 虚構挿入分を含む
-② rust_fb      41  (8.4%)
-③ type_sim      1  (0.2%)
-④ val_sim     126  (25.7%)
-⑤ both_sim      5  (1.0%)  ← 虚構挿入で ⑤ も活性化
-→ alien        87  (17.7%)
+① exact       238  (48.5%)
+② rust_fb      38  (7.7%)
+③ type_sim      9  (1.8%)  ← bitset で 8倍に
+④ val_sim     134  (27.3%)
+⑤ both_sim     15  (3.1%)  ← bitset で 3倍に
+→ alien        57  (11.6%)
+
+実行時間: 0.436s
 ```
 
 ### 主要ファイル
-- `type_ledger.mjs` — ledger 構築・虚構挿入・推定
+- `type_ledger.mjs` — ledger 構築・虚構挿入・bitset 推定
 - `loo_eval.mjs` — leave-one-out 評価
 - `github_corpus/` — bore/htmlq/git-absorb/xh/starship の 35 .rs ファイル
 
