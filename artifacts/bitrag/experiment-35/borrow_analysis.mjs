@@ -1,5 +1,5 @@
-// 借用・寿命の NOT 解析 — 識別子正規化版
-// 関数名 → FN, 変数名 → 型カテゴリ (INT / STR / VEC / BOOL / VAR)
+// 借用・寿命の NOT 解析 — トークンレベル n-gram 版
+// 文字 n-gram → トークン n-gram (n=2,3,4) に変更
 
 import { readFileSync } from 'fs';
 
@@ -24,57 +24,54 @@ const STD_MACROS = new Set([
   'unimplemented','unreachable','dbg','write','writeln',
 ]);
 
-// 変数名をその型カテゴリに対応したトークンへ置換
-// ヒューリスティック: 直後の型アノテーションや初期化式から推定
 function normalize(code) {
-  // まず fn 直後の識別子を FN へ
   let s = code.replace(/\bfn\s+([a-z_][a-zA-Z0-9_]*)/g, 'fn FN');
-
-  // トークン単位で置換
-  s = s.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, (match) => {
-    if (KEYWORDS.has(match))   return match;   // Rust キーワード: そのまま
-    if (PRIM_TYPES.has(match)) return match;   // プリミティブ型: そのまま
-    if (STD_TYPES.has(match))  return match;   // 標準ライブラリ型: そのまま
-    if (STD_MACROS.has(match)) return match;   // 標準マクロ: そのまま
-    if (match === 'FN')        return 'FN';    // 正規化済み関数名
-    if (/^[A-Z]/.test(match))  return 'TYPE';  // ユーザー定義型 → TYPE
-    // ユーザー変数・引数: 小文字スネークケース → INT (汎用スカラー)
+  s = s.replace(/"[^"]*"/g, 'STR');
+  s = s.replace(/\b\d+\b/g, 'INT');
+  s = s.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, (m) => {
+    if (KEYWORDS.has(m))   return m;
+    if (PRIM_TYPES.has(m)) return m;
+    if (STD_TYPES.has(m))  return m;
+    if (STD_MACROS.has(m)) return m;
+    if (m === 'FN' || m === 'STR' || m === 'INT') return m;
+    if (/^[A-Z]/.test(m))  return 'TYPE';
     return 'INT';
   });
-
-  // 数値リテラルも INT へ
-  s = s.replace(/\b\d+\b/g, 'INT');
-  // 文字列リテラルは STR へ
-  s = s.replace(/"[^"]*"/g, 'STR');
-  // 寿命 'a 'b 'static は保持
-  // lifetime 'identifier はそのまま (' はマッチしない)
-
   return s;
 }
 
-// ── gram 抽出 (pseudo=on) ─────────────────────────────────────────
-function gramSet(text, pseudo = true) {
-  const chars = [...text.toLowerCase()];
+// ── トークナイザ ──────────────────────────────────────────────────
+// 正規化済みコードをトークン列に分割
+// 演算子・区切り文字も 1 トークンとして扱う
+function tokenize(normCode) {
+  return normCode.match(
+    /'{1}[a-zA-Z]+|[a-zA-Z_][a-zA-Z0-9_]*|[&*:;,<>(){}\[\].!=+\-\/|^%@#~?]/g
+  ) || [];
+}
+
+// ── トークン n-gram + pseudo 遷移 ────────────────────────────────
+function gramSet(code, pseudo = true) {
+  const tokens = tokenize(normalize(code));
   const grams = new Set();
+
+  // トークン n-gram (n=2,3,4)
   for (const n of [2, 3, 4]) {
-    for (let i = 0; i <= chars.length - n; i++)
-      grams.add(chars.slice(i, i + n).join(''));
+    for (let i = 0; i <= tokens.length - n; i++) {
+      grams.add(tokens.slice(i, i + n).join(' '));
+    }
   }
-  if (!pseudo) return grams;
-  const slotCount = new Array(8).fill(0);
-  let prevCp = 0;
-  for (const ch of chars) {
-    const currCp = ch.codePointAt(0) & 0xff;
-    const slot = (prevCp ^ currCp) % 8;
-    grams.add(slotCount[slot] === 0 ? `§p${slot}` : `§c${slot}_${Math.min(slotCount[slot],255)}`);
-    slotCount[slot] = Math.min(slotCount[slot] + 1, 255);
-    if (prevCp !== 0) grams.add(`§${String.fromCodePoint(prevCp&0xff)}→${String.fromCodePoint(currCp&0xff)}`);
-    prevCp = currCp;
+
+  // pseudo: 隣接トークンペアの遷移 (§T1→T2)
+  if (pseudo) {
+    for (let i = 0; i < tokens.length - 1; i++) {
+      grams.add(`§${tokens[i]}→${tokens[i+1]}`);
+    }
   }
+
   return grams;
 }
 
-// ── 借用・寿命の正例コーパス (正規化後に登録) ────────────────────
+// ── 借用・寿命の正例コーパス ──────────────────────────────────────
 const BORROW_CORPUS_RAW = [
   `fn read_only(x: &str) -> usize { x.len() }`,
   `fn mutate(x: &mut Vec<i32>) { x.push(1); }`,
@@ -85,59 +82,59 @@ const BORROW_CORPUS_RAW = [
   `fn announce<'a, 'b>(x: &'a str, y: &'b str) -> &'a str { println!("{}", y); x }`,
   `fn get<'a>(map: &'a HashMap<String, String>, key: &str) -> Option<&'a String> { map.get(key) }`,
   `fn get_greeting() -> &'static str { "hello" }`,
-  `const MSG: &'static str = "constant";`,
   `fn increment(n: &mut i32) { *n += 1; }`,
   `fn swap(a: &mut i32, b: &mut i32) { let tmp = *a; *a = *b; *b = tmp; }`,
   `{ let r = &mut v; r.push(42); } v.push(99);`,
   `struct Ctx<'a> { query: &'a str, limit: usize }`,
   `impl<'a> Ctx<'a> { fn new(query: &'a str) -> Self { Ctx { query, limit: 10 } } }`,
   `pub fn retrieve<'a>(query: &str, texts: &[&'a str]) -> Vec<&'a str> { vec![] }`,
-  `fn top_k<'a>(scores: &[f32], texts: &[&'a str], k: usize) -> Vec<(f32, &'a str)> { vec![] }`,
-  `let s = String::from("hello"); let t = s.clone(); println!("{} {}", s, t);`,
+  `let s = String::from("hello"); let t = s.clone();`,
   `fn take(s: String) -> String { s }`,
   `let r = &v; println!("{}", r);`,
   `let r = &mut v; r.push(1);`,
+  // 正例: 非 mut の二回借用 (これは合法)
+  `let a = &v; let b = &v; println!("{} {}", a, b);`,
+  // 正例: ブロックで借用を切る
+  `{ let a = &mut v; a.push(1); } let b = &mut v; b.push(2);`,
 ];
 
-// プロジェクト corpus から借用・寿命関連フラグメント
 const projectRaw = readFileSync(
   new URL('./corpus.txt', import.meta.url).pathname, 'utf-8'
 ).trim().split('\n').filter(l =>
   /(&mut|&'[a-z]|'static|'_|<'[a-z]|fn.*->.*&)/.test(l)
 );
 
-// 全コーパスを正規化して登録
 const allRaw = [...BORROW_CORPUS_RAW, ...projectRaw];
 const known = new Set();
-for (const doc of allRaw) {
-  for (const g of gramSet(normalize(doc))) known.add(g);
-}
+for (const doc of allRaw) for (const g of gramSet(doc)) known.add(g);
 console.log(`corpus: ${allRaw.length} docs (正例${BORROW_CORPUS_RAW.length} + project${projectRaw.length})`);
-console.log(`known grams: ${known.size}\n`);
+console.log(`known token-grams: ${known.size}\n`);
 
 // ── NOT 解析 ─────────────────────────────────────────────────────
 function notAnalyze(label, code, note = '') {
   const norm = normalize(code);
-  const qGrams = gramSet(norm);
+  const tokens = tokenize(norm);
+  const qGrams = gramSet(code);
   const alien = new Set([...qGrams].filter(g => !known.has(g)));
   const errRate = alien.size / qGrams.size;
 
-  const alienTrans = [...alien].filter(g => g.includes('→'));
-  const alienNgram = [...alien].filter(g => !g.startsWith('§'));
-  const bar = '█'.repeat(Math.round(errRate * 20));
+  const alienTrans = [...alien].filter(g => g.startsWith('§'));
+  const alienGram  = [...alien].filter(g => !g.startsWith('§'));
+  const bar = '█'.repeat(Math.round(errRate * 30));
 
   console.log(`【${label}】  error_rate=${(errRate*100).toFixed(1)}%  ${bar}`);
   if (note) console.log(`  ※ ${note}`);
-  console.log(`  正規化後: ${norm.slice(0, 90)}`);
-  console.log(`  alien n-gram     : ${alienNgram.slice(0,6).join(' | ') || '(なし)'}`);
-  console.log(`  alien transition : ${alienTrans.slice(0,8).join(' | ') || '(なし)'}`);
+  console.log(`  tokens    : ${tokens.join(' ')}`);
+  console.log(`  alien gram: ${alienGram.slice(0,5).join(' | ') || '(なし)'}`);
+  console.log(`  alien →   : ${alienTrans.slice(0,8).join(' | ') || '(なし)'}`);
   console.log();
 }
 
 console.log('══ ✅ 正例 ══\n');
-notAnalyze('正常: 単純借用',     `fn read_only(x: &str) -> usize { x.len() }`);
-notAnalyze('正常: 可変借用',     `fn mutate(x: &mut Vec<i32>) { x.push(1); }`);
+notAnalyze('正常: 単純借用',       `fn read_only(x: &str) -> usize { x.len() }`);
+notAnalyze('正常: 可変借用',       `fn mutate(x: &mut Vec<i32>) { x.push(1); }`);
 notAnalyze('正常: 寿命アノテーション', `fn longest<'a>(x: &'a str, y: &'a str) -> &'a str { x }`);
+notAnalyze('正常: 連続不変借用',   `let a = &v; let b = &v; println!("{} {}", a, b);`);
 
 console.log('══ ❌ 借用違反 ══\n');
 notAnalyze('❌ 二重可変借用',
@@ -159,7 +156,7 @@ notAnalyze('⚠️ 寿命省略の曖昧さ',
   '戻り値の寿命が不明');
 notAnalyze('⚠️ 寿命パラメータ不一致',
   `fn mismatch<'a, 'b>(x: &'a str, y: &'b str) -> &'a str { y }`,
-  '戻り値は &\'a だが y は &\'b');
+  "戻り値は &'a だが y は &'b");
 notAnalyze('⚠️ 寿命より短い変数を借用',
   `fn short<'a>(x: &'a str) -> &'a str { let tmp = x.to_string(); &tmp }`,
   'tmp は関数終了で drop');
@@ -173,6 +170,7 @@ const cases = [
   ['✅ 正常: 単純借用',       `fn read_only(x: &str) -> usize { x.len() }`],
   ['✅ 正常: 可変借用',       `fn mutate(x: &mut Vec<i32>) { x.push(1); }`],
   ['✅ 正常: 寿命付き',       `fn longest<'a>(x: &'a str, y: &'a str) -> &'a str { x }`],
+  ['✅ 正常: 連続不変借用',   `let a = &v; let b = &v; println!("{} {}", a, b);`],
   ['❌ 二重可変借用',         `let a = &mut v; let b = &mut v; a.push(1);`],
   ['❌ 不変借用中に変更',     `let r = &v; v.push(1); println!("{}", r);`],
   ['❌ ムーブ後使用',         `let s = String::from("hi"); let t = s; println!("{}", s);`],
@@ -183,7 +181,7 @@ const cases = [
   ['⚠️ &mut と& の競合',     `fn conflict(v: &mut Vec<i32>) { let r = &v[0]; v.push(1); println!("{}", r); }`],
 ];
 for (const [label, code] of cases) {
-  const qg = gramSet(normalize(code));
+  const qg = gramSet(code);
   const al = [...qg].filter(g => !known.has(g)).length;
   const er = (al / qg.size * 100).toFixed(1);
   const bar = '▓'.repeat(Math.round(al/qg.size*30)).padEnd(30);
