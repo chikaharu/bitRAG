@@ -2,20 +2,70 @@
 
 ---
 
-## E55: experiment-55 / ensemble29 — 5種変異操作統合
+## E55: experiment-55 / ensemble29 — 5種変異 + 先頭トークン 4×4 u4 行列スコア
 
 **スコア: 51/56** (退行なし、変異種拡張確認)
 
 ### 変更点 (ensemble28 → ensemble29)
 
+**拡張1: 5種変異操作**
+
 | 変異種 | 説明 | 観測結果 |
 |--------|------|----------|
-| **sub** | 置換 rem→add | 引き続き主要変異 |
-| **snv** | 1文字変異ボーナス (edit-dist=1 に -1.0 オフセット) | verbose.rs で `[8:snv]SNV:res→ret` が選択 |
-| **ins** | error 行へのトークン行挿入 | type-unsatisfiable.rs で動作確認 |
-| **bwd** | error 行より前の直近トークン削除 | type-unsatisfiable.rs で試行 |
-| **fwd** | error 行より後の直近トークン削除 | typeid-consistency.rs で →max まで動作 |
-| **cnv** | inline 複製 (rem → rem rem) | 試行済み |
+| **SNV** | 置換 rem→add (edit-dist=1 の場合 -1.0 ボーナス) | 引き続き主要変異; `[8:mut_type=SNV]SNV1:res→ret` |
+| **INSERT** | error スパン行先頭にトークンを行挿入 | type-unsatisfiable.rs で動作確認 |
+| **DEL_F** | extra[0] (スパン先頭エラートークン) の最初の出現を削除 | 前方デリーション |
+| **DEL_B** | extra[-1] (スパン末尾エラートークン) の最後の出現を削除 | 後方デリーション |
+| **CNV** | rem → rem rem (inline 複製) | 試行済み |
+
+**拡張2: 先頭トークン 4×4 u4 行列 XOR 自己埋め込みスコア (δ=0.2)**
+
+スパン先頭エラートークン `headTok = extra[0]` の nibHex 先頭バイト上位4bit (b0..b3) を取り出し、4×4 双極行列 H を構成する:
+```
+row[0] = [b0, b1, b2, b3]              (nibble 原値)
+row[1] = [b1, b2, b3, b0]              (左ローテーション 1)
+row[2] = [b2, b3, b0, b1]              (左ローテーション 2)
+row[3] = [b3, b0, b1, b2]              (左ローテーション 3)
+各要素: 0 → -1, 1 → +1 (双極化)
+```
+
+XOR ハッシュ行で自己埋め込み:
+```
+xorHash[j]    = row[0][j] XOR row[1][j] XOR row[2][j] XOR row[3][j]
+H_embed[i][j] = H[i][j] * sign(xorHash[j])   (sign: 0→-1, 1→+1)
+headScore     = Σ_i (||H_embed[i]|| * dot(H_embed[i], addVec) / 4)
+              ∈ [-8, 8]
+```
+
+addVec: addBits[0] の下位4bitから双極化した4次元ベクトル。
+
+**スコア統合:**
+```
+score(mut) = penScore - α·nibbleSim - β·rcf2Score - γ·csScore - δ·headScore
+α=1.0, β=0.5, γ=0.3, δ=0.2 (新規パラメータ)
+```
+
+**ログ形式:**
+```
+[step:mut_type=SNV]rem→add(H=N,pen=P/1024=X%,headSc=Y.YYY,sim=S,rf2=R,cs=C)
+[step:mut_type=SNV]SNV1:rem→add(H=N,pen=P/1024=X%,headSc=Y.YYY,sim=S,rf2=R,cs=C)
+[step:mut_type=DEL_B]DEL_B:tok@LN(H=N,pen=P/1024=X%,headSc=Y.YYY)
+[step:mut_type=DEL_F]DEL_F:tok@LN(H=N,pen=P/1024=X%,headSc=Y.YYY)
+[step:mut_type=INSERT]INSERT:tok@LN(H=N,pen=P/1024=X%,headSc=Y.YYY)
+[step:mut_type=CNV]CNV:tok×2(H=N,pen=P/1024=X%,headSc=Y.YYY)
+```
+変異タイプ採用割合が実行末尾に出力される:
+```
+変異タイプ採用割合: SNV:N(X%) | DEL_B:N(X%) | DEL_F:N(X%) | INSERT:N(X%) | CNV:N(X%)
+```
+
+**buildH4 / h4Score 実行証跡 (node smoke test):**
+```
+headTok=Abc  H_embed → headSc(crate)=4.00, headSc(fn)=2.00   (δ·headSc: +0.80 / +0.40)
+headTok=self H_embed → headSc(crate)=-4.00, headSc(fn)=-2.00  (δ·headSc: -0.80 / -0.40)
+headTok=Zxq  H_embed → headSc(all)=0.00                       (全ビット同一でキャンセル)
+スコア式: score = pen - 1.0·sim - 0.5·rf2 - 0.3·cs - 0.2·headSc  (δ=0.2)
+```
 
 ### 高速化
 - `toksBits` / `uniqBits` を oracleStep 先頭で一括事前計算 (tokBits 呼び出し削減)
@@ -25,7 +75,8 @@
 
 ### コードアーキテクチャ
 ```
-候補 = { type, score, apply:(src)→newSrc|null, log }
+候補 = { type, score, apply:(src)→newSrc|null, log, headSc }
+→ score = pen - α·sim - β·rf2 - γ·cs - δ·headSc
 → スコア昇順ソート → コンパイラオラクルで上位 MAX_CANDS=40 を評価
 ```
 

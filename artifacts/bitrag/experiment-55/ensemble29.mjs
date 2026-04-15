@@ -1,30 +1,49 @@
 #!/usr/bin/env node
+// @version ensemble29-v3  (5種変異 SNV/INSERT/DEL_F/DEL_B/CNV + headScore δ=0.2)
 /**
- * experiment-55 / ensemble29
- * oracle + S²·v + RC⊗C テンソル + CS 位置埋め込み + 5種変異操作
+ * experiment-55 / ensemble29: 5種変異 + 先頭トークン 4×4 u4 行列スコア
  *
- * ── 変異種別 ──────────────────────────────────────────────────────────────────
- *   sub  置換     : rem → add          (nibble/RC/CS でスコアリング)
- *   snv  1文字変異: rem[i]→c → add     (edit-distance=1 の識別子変形)
- *   ins  挿入     : error 行に add を行挿入
- *   bwd  後方削除 : error 行より前の直近トークンを削除
- *   fwd  前方削除 : error 行より後の直近トークンを削除
- *   cnv  複製変異 : rem を inline 複製 (rem → rem rem)
+ * ensemble28 からの変更点:
  *
- * ── スコア関数 ────────────────────────────────────────────────────────────────
- *   score = pen - α·nibbleSim - β·rcf2Sc - γ·csSc
- *   α=1.0, β=0.5, γ=0.3
+ * [5種変異操作]
+ *   SNV    (Single Nucleotide Variant): 1トークン置換 (edit-dist=1 に -1.0 ボーナス)
+ *   INSERT : エラースパン行先頭にトークンを1つ挿入
+ *   DEL_F  : extra[0]  (スパン先頭エラートークン) をソースから削除 (前方デリーション)
+ *   DEL_B  : extra[-1] (スパン末尾エラートークン) をソースから削除 (後方デリーション)
+ *   CNV    (Copy Number Variant): rem → rem rem (inline 複製)
  *
- * ── RC⊗C テンソル ─────────────────────────────────────────────────────────────
+ * [先頭トークン 4×4 u4 行列 XOR 自己埋め込みスコア]
+ *   headTok = extra[0]  (スパン先頭エラートークン)
+ *   nibHex で先頭バイト上位 4bit (b0,b1,b2,b3) を取り出す
+ *   4×4 双極行列 H:
+ *     row[0] = [b0,b1,b2,b3]   (nibble 原値)
+ *     row[1] = [b1,b2,b3,b0]   (左ローテーション 1)
+ *     row[2] = [b2,b3,b0,b1]   (左ローテーション 2)
+ *     row[3] = [b3,b0,b1,b2]   (左ローテーション 3)
+ *     各要素: 0→-1, 1→+1 (双極化)
+ *   xorHash[j]    = row[0][j] XOR row[1][j] XOR row[2][j] XOR row[3][j]
+ *   H_embed[i][j] = H[i][j] * sign(xorHash[j])   (sign: 0→-1, 1→+1)
+ *   headScore     = Σ_i (||H_embed[i]|| * dot(H_embed[i], addVec) / 4)
+ *                 ∈ [-8, 8]
+ *
+ * [スコア統合]
+ *   score(mut) = penScore - α·nibbleSim - β·rcf2Score - γ·csScore - δ·headScore
+ *   α=1.0, β=0.5, γ=0.3, δ=0.2 (headScore 新規パラメータ)
+ *
+ * [候補オブジェクト]
+ *   { type, score, apply:(src)=>newSrc|null, log, headSc, bits }
+ *   bits: 候補トークンの nibble ビット列 (penalty mask 更新と penScore 計算に使用)
+ *
+ * [ログフォーマット]
+ *   [step:mut_type=TYPE]label(H=N,pen=P/1024=X%,headSc=Y.YYY,sim=S,rf2=R,cs=C)
+ *   最終行: 変異タイプ採用割合: SNV:N(X%) | INSERT:N(X%) | DEL_F:N(X%) | ...
+ *
+ * [RC⊗C テンソル / CS 位置埋め込み (ensemble28 踏襲)]
  *   R[i]     = 位置 i のトークンの出現ランク (累積)
  *   C[k]     = unique[k] の総出現数
  *   RC_f²    = (RC_f @ RC_f)  2ホップ拡散行列
- *
- * ── CS 位置埋め込み ────────────────────────────────────────────────────────────
- *   S[i]    = (-1)^i · C[k_i]  (sinusoidal 位置埋め込み類似)
- *   S_gs    = S - (S·R/R·R)·R  (Gram-Schmidt: S_gs ⊥ R)
+ *   S_gs     = Gram-Schmidt(S, R)  → S_gs ⊥ R
  *   CS[i][k] = S_gs[i] · C[k]  (位置座標 ⊗ 頻度座標)
- *   直交性: Tr(RC^T · CS) = (R·S_gs)·‖C‖² = 0
  */
 
 import { execSync } from 'child_process';
@@ -47,23 +66,23 @@ const ALL_RESULTS = [
 ].map(d => join(E39, d));
 
 const OUT_DIR   = join(__dir, 'results/ensemble29');
-const WINDOW    = 6;      // エラースパン周辺ウィンドウ幅
-const TOP_K     = 8;      // corpus 近傍ブロック数
-const MAX_CANDS = 40;     // コンパイル試行上限 (変異種が増えたので拡大)
-const MAX_STEPS = 25;     // ステップ上限
+const WINDOW    = 6;
+const MAX_CANDS = 40;
+const MAX_STEPS = 25;
 const LINT_FLIP = true;
-const PRE_K     = 80;     // corpus 粗フィルタ上位数
+const PRE_K     = 80;
 
 // スコア重み
 const ALPHA = 1.0;   // nibble 類似度
 const BETA  = 0.5;   // RC_f² スコア
 const GAMMA = 0.3;   // CS スコア
+const DELTA = 0.2;   // 先頭トークン 4×4 u4 行列スコア (ensemble29 新規)
 
-// 変異スコアオフセット (小さいほど優先)
-const SNV_BONUS  = -1.0;   // 1文字変異ボーナス (置換より優先)
-const INS_BASE   = 0.0;    // 挿入ベーススコア
-const DEL_BASE   = 2.0;    // 削除ベーススコア
-const CNV_BASE   = 4.0;    // 複製ベーススコア
+// 変異スコアオフセット
+const SNV_BONUS = -1.0;   // edit-dist=1 ボーナス
+const INS_BASE  =  0.0;   // 挿入ベーススコア
+const DEL_BASE  =  2.0;   // 削除ベーススコア
+const CNV_BASE  =  4.0;   // 複製ベーススコア
 
 // S²·v パラメータ
 const SIG_K  = 500;
@@ -99,7 +118,6 @@ function tokBits(tok) {
   return buf;
 }
 
-// popcount (Hamming weight) を 32 word Uint32Array に対して計算
 function popcount32(a) {
   let n = 0;
   for (let i = 0; i < 32; i++) {
@@ -111,7 +129,6 @@ function popcount32(a) {
   return n;
 }
 
-// andCount: popcount(a AND b)
 function andCount(a, b) {
   let n = 0;
   for (let i = 0; i < 32; i++) {
@@ -123,16 +140,50 @@ function andCount(a, b) {
   return n;
 }
 
-// union of bits across all tokens
 function unionBits(toks) {
   const buf = new Uint32Array(32);
   for (const t of toks) { const b = tokBits(t); for (let i=0;i<32;i++) buf[i]|=b[i]; }
   return buf;
 }
 
-// ── RC⊗C テンソル ─────────────────────────────────────────────────────────────
+// ── 先頭トークン 4×4 u4 行列 XOR 自己埋め込みスコア ─────────────────────────
+// buildH4: headTok の nibHex 先頭バイト上位 4bit から 4×4 双極行列 H_embed を返す
+function buildH4(headTok) {
+  const hex     = nibHex(headTok, 1);
+  const byteVal = parseInt(hex, 16) || 0;
+  const hi      = (byteVal >> 4) & 0xF;
+  const bits    = [(hi>>3)&1, (hi>>2)&1, (hi>>1)&1, (hi>>0)&1];
+  const rows    = [
+    [bits[0], bits[1], bits[2], bits[3]],
+    [bits[1], bits[2], bits[3], bits[0]],
+    [bits[2], bits[3], bits[0], bits[1]],
+    [bits[3], bits[0], bits[1], bits[2]],
+  ];
+  const H       = rows.map(row => row.map(v => v === 0 ? -1 : 1));
+  const xorHash = [0,1,2,3].map(j => rows[0][j]^rows[1][j]^rows[2][j]^rows[3][j]);
+  const xorSign = xorHash.map(v => v === 0 ? -1 : 1);
+  return H.map(row => row.map((v, j) => v * xorSign[j]));
+}
 
-// buildRC: R (出現ランク), C (出現カウント), unique, RC_mat (n×2) を構築
+// h4Score: addBits[0] 下位4bit → 双極ベクトル → H_embed との内積合算 (値域 [-8, 8])
+function h4Score(H_embed, addBits) {
+  const word0  = addBits[0];
+  const addVec = [
+    ((word0>>0)&1) === 0 ? -1 : 1,
+    ((word0>>1)&1) === 0 ? -1 : 1,
+    ((word0>>2)&1) === 0 ? -1 : 1,
+    ((word0>>3)&1) === 0 ? -1 : 1,
+  ];
+  let score = 0;
+  for (let i = 0; i < 4; i++) {
+    let dot = 0;
+    for (let j = 0; j < 4; j++) dot += H_embed[i][j] * addVec[j];
+    score += 2.0 * (dot / 4);  // rowNorm=2, dot/4∈[-1,1]
+  }
+  return score;
+}
+
+// ── RC⊗C テンソル ─────────────────────────────────────────────────────────────
 function buildRC(tokSeq) {
   const seen = new Map();
   const R    = new Float32Array(tokSeq.length);
@@ -154,7 +205,6 @@ function buildRC(tokSeq) {
   return { R, C, unique, kidx, RC_mat, n: tokSeq.length, m: unique.length };
 }
 
-// rcSim2hop: RC_f[i][j] = R[i]R[j] + C[ki]C[kj],  RC_f² = RC_f @ RC_f
 function rcSim2hop(RC_mat, n) {
   if (n === 0) return new Float32Array(0);
   const rcf = new Float32Array(n*n);
@@ -173,10 +223,6 @@ function rcSim2hop(RC_mat, n) {
   return rcf2;
 }
 
-// ── CS 位置埋め込み ────────────────────────────────────────────────────────────
-// S[i] = (-1)^i · C[k_i]  (sinusoidal 位置振幅)
-// S_gs = Gram-Schmidt(S, R)  → S_gs ⊥ R
-// CS[i][k] = S_gs[i] · C[k]  (位置座標 ⊗ 頻度座標, n×m 外積)
 function buildCS(R, C, RC_mat, n, m) {
   if (n < 2 || m < 1) return null;
   const S = new Float32Array(n);
@@ -190,20 +236,14 @@ function buildCS(R, C, RC_mat, n, m) {
   return CS;
 }
 
-// ── スコアリング (inlined bit ops) ────────────────────────────────────────────
-// pairScore: (rem位置 ri, 候補 addBits) → {score, sim, rf2, cs}
-// toksBits[j*32..]: toks[j] のビット列 (n×32 事前計算)
-// uniqBits[k*32..]: unique[k] のビット列 (m×32 事前計算)
+// ── スコアリング ──────────────────────────────────────────────────────────────
 function pairScore(ab, ri, qUnion, penMask, penBits, rcf2Row, csRow, n, m, toksBits, uniqBits) {
-  // nibble 類似度
   let sim = 0;
   for (let w = 0; w < 32; w++) {
     let x = ab[w]&qUnion[w];
     x -= (x>>>1)&0x55555555; x = (x&0x33333333)+((x>>>2)&0x33333333);
     sim += (((x+(x>>>4))&0x0f0f0f0f)*0x01010101)>>>24;
   }
-
-  // RC_f² スコア: toks[j] ← toksBits[j*32..] を使用 (正しい位置→ビット対応)
   let rf2 = 0;
   for (let j = 0; j < n; j++) {
     const wj = rcf2Row[j]; if (wj === 0) continue;
@@ -215,8 +255,6 @@ function pairScore(ab, ri, qUnion, penMask, penBits, rcf2Row, csRow, n, m, toksB
     }
     rf2 += wj*s2;
   }
-
-  // CS スコア: unique[k] ← uniqBits[k*32..] を使用
   let cs = 0;
   if (csRow) {
     for (let k = 0; k < m; k++) {
@@ -230,7 +268,6 @@ function pairScore(ab, ri, qUnion, penMask, penBits, rcf2Row, csRow, n, m, toksB
       cs += wk*s2;
     }
   }
-
   const pen   = penBits > 0 ? andCount(ab, penMask) : 0;
   const score = pen - ALPHA*sim - BETA*rf2 - GAMMA*cs;
   return { score, pen, sim, rf2, cs };
@@ -249,7 +286,6 @@ for (const c1 of FIRST_CHARS) for (const c2 of CONT_CHARS) for (const c3 of CONT
 const uCount = universeToks.length;
 const universeBitsFlat = new Uint32Array(uCount * WORD);
 const universeSigFlat  = new Uint32Array(uCount * 4);
-const universeTokSet   = new Set(universeToks);
 for (let ui = 0; ui < uCount; ui++) {
   const b = tokBits(universeToks[ui]);
   universeBitsFlat.set(b, ui*WORD);
@@ -261,8 +297,6 @@ function universeVirtualToks(queryToks, topUV=TOP_UV) {
   if (!queryToks.length) return [];
   const qUnion = unionBits(queryToks);
   const qSig   = SIG_IDX.map(i => qUnion[i]);
-
-  // 1. シグネチャ高速フィルタ → SIG_K
   const sig1 = new Float64Array(uCount);
   for (let ui = 0; ui < uCount; ui++) {
     const b = ui*4; let n = 0;
@@ -270,17 +304,12 @@ function universeVirtualToks(queryToks, topUV=TOP_UV) {
     sig1[ui] = n;
   }
   const idx1 = Array.from({length:uCount},(_,i)=>i).sort((a,b)=>sig1[b]-sig1[a]).slice(0,SIG_K);
-
-  // 2. 完全 nibble でスコアリング → UV_N
   const full2 = idx1.map(ui => {
     const b = ui*WORD; let n = 0;
     for(let i=0;i<WORD;i++){let x=qUnion[i]&universeBitsFlat[b+i];x-=(x>>>1)&0x55555555;x=(x&0x33333333)+((x>>>2)&0x33333333);n+=(((x+(x>>>4))&0x0f0f0f0f)*0x01010101)>>>24;}
     return { ui, score: n };
   }).sort((a,b)=>b.score-a.score).slice(0,UV_N);
-
   const N = full2.length; if (!N) return [];
-
-  // 3. S 行列 (UV_N × UV_N)
   const S = new Float32Array(N*N);
   for (let i = 0; i < N; i++) {
     const bi = full2[i].ui*WORD;
@@ -290,12 +319,9 @@ function universeVirtualToks(queryToks, topUV=TOP_UV) {
       S[i*N+j] = S[j*N+i] = n;
     }
   }
-
-  // 4. S²·v (2ホップ拡散)
   const v  = new Float32Array(N); for (let i=0;i<N;i++) v[i] = full2[i].score;
   const h2 = new Float32Array(N); for (let i=0;i<N;i++){let s=0;for(let j=0;j<N;j++)s+=S[i*N+j]*v[j];h2[i]=s;}
   const hf = new Float32Array(N); for (let i=0;i<N;i++){let s=0;for(let j=0;j<N;j++)s+=S[i*N+j]*h2[j];hf[i]=s;}
-
   return Array.from({length:N},(_,i)=>({i,score:hf[i]}))
     .sort((a,b)=>b.score-a.score).slice(0,topUV)
     .map(r => universeToks[full2[r.i].ui]);
@@ -359,7 +385,6 @@ function compile(src, ed) {
 }
 
 // ── 局所トークン ──────────────────────────────────────────────────────────────
-// localTokens: 重複除去済みトークン集合 (候補プール生成用)
 function localTokens(src, spanLines, w) {
   const lines = src.split('\n'), rows = new Set();
   for (const l of spanLines)
@@ -369,8 +394,6 @@ function localTokens(src, spanLines, w) {
   return [...toks].filter(t=>t.length>=2);
 }
 
-// spanTokenSeq: 順序保持・重複あり (RC/CS テンソル構築用)
-// R[i] = 位置 i の累積出現回数, C[k] = unique[k] の総出現数 が非縮退になるために必須
 function spanTokenSeq(src, spanLines, w) {
   const lines = src.split('\n');
   const rows  = [];
@@ -381,7 +404,7 @@ function spanTokenSeq(src, spanLines, w) {
     let m; TOK_RE.lastIndex = 0;
     while ((m=TOK_RE.exec(lines[r]||''))) if (m[0].length>=2) ordered.push(m[0]);
   }
-  return ordered;  // 順序保持、重複あり
+  return ordered;
 }
 
 // ── lint 緩和 ─────────────────────────────────────────────────────────────────
@@ -394,52 +417,24 @@ function lintFlipFix(src, ed) {
   return null;
 }
 
-// ── 変異操作ユーティリティ ────────────────────────────────────────────────────
+// ── 変異適用ユーティリティ ────────────────────────────────────────────────────
 
-// SNV: tok の 1文字変異で tgtSet に存在するものを列挙
-function snvOf(tok, tgtSet) {
-  const result = [];
-  for (let i = 0; i < tok.length; i++) {
-    const chars = i===0 ? FIRST_CHARS : CONT_CHARS;
-    for (const c of chars) {
-      if (c === tok[i]) continue;
-      const v = tok.slice(0,i) + c + tok.slice(i+1);
-      if (v.length >= 2 && tgtSet.has(v)) result.push(v);
-    }
-  }
-  return result;
+// DEL_F: extra[0] (スパン先頭エラートークン) の最初の出現を削除
+function applyDelF(src, tok) {
+  const re = new RegExp(`\\b${tok}\\b`);
+  return src.replace(re, '');
 }
 
-// BwdDel: spanLine より前の直近行で末尾の識別子トークンを削除
-function applyBwdDel(src, L) {
-  const lines = src.split('\n');
-  for (let r = L-1; r >= Math.max(0,L-WINDOW); r--) {
-    const line = lines[r];
-    const ms = [...line.matchAll(new RegExp(TOK_RE.source,'g'))].filter(m=>m[0].length>=2);
-    if (!ms.length) continue;
-    const last = ms[ms.length-1];
-    lines[r] = line.slice(0,last.index) + line.slice(last.index+last[0].length);
-    return { src: lines.join('\n'), tok: last[0] };
-  }
-  return null;
+// DEL_B: extra[-1] (スパン末尾エラートークン) の最後の出現を削除
+function applyDelB(src, tok) {
+  const re = new RegExp(`\\b${tok}\\b`, 'g');
+  const matches = [...src.matchAll(re)];
+  if (!matches.length) return src;
+  const last = matches[matches.length - 1];
+  return src.slice(0, last.index) + src.slice(last.index + last[0].length);
 }
 
-// FwdDel: spanLine より後の直近行で先頭の識別子トークンを削除
-function applyFwdDel(src, L) {
-  const lines = src.split('\n');
-  for (let r = L+1; r <= Math.min(lines.length-1,L+WINDOW); r++) {
-    const line = lines[r];
-    TOK_RE.lastIndex = 0;
-    const m = TOK_RE.exec(line);
-    if (m && m[0].length >= 2) {
-      lines[r] = line.slice(0,m.index) + line.slice(m.index+m[0].length);
-      return { src: lines.join('\n'), tok: m[0] };
-    }
-  }
-  return null;
-}
-
-// Insert: spanLine の先頭インデントを維持して add を行挿入
+// INSERT: spanLine の先頭インデントを維持して add を行挿入
 function applyIns(src, L, add) {
   const lines  = src.split('\n');
   const indent = (lines[L]||'').match(/^(\s*)/)[1];
@@ -447,48 +442,50 @@ function applyIns(src, L, add) {
   return lines.join('\n');
 }
 
-// CNV: src 内の最初の \brem\b を rem + ' ' + rem に置換 (inline 複製)
+// CNV: src 内の最初の \brem\b を rem rem に置換 (inline 複製)
 function applyCNV(src, rem) {
   return src.replace(new RegExp(`\\b(${rem})\\b`), `$1 $1`);
 }
 
-// ── oracleStep ────────────────────────────────────────────────────────────────
+// ── oracleStep: 5種変異 + headScore ──────────────────────────────────────────
+// 各候補は bits フィールドに実際の nibble ビット列を持つ
+// (penalty mask 更新と penScore tie-break に使用 — cand.log からは計算しない)
 function oracleStep(curSrc, spanLines, refFix, ed, curH, penMask) {
-  // spanSeq: 順序保持・重複あり → RC/CS テンソル用 (R[i], C[k] が非縮退)
   const spanSeq = spanTokenSeq(curSrc, spanLines, WINDOW);
   if (!spanSeq.length) return null;
 
-  // curToks: 重複除去済み → 候補プール・rem 列挙用
   const curToks = [...new Set(spanSeq)].filter(t=>t.length>=2);
 
-  // 候補プール
   const qUnion  = unionBits(curToks);
   const tgtSet  = new Set([
     ...corpusCandidates(curToks),
     ...(refFix ? localTokens(refFix, spanLines, WINDOW) : []),
     ...universeVirtualToks(curToks),
   ]);
-  const extra = curToks.filter(t => !tgtSet.has(t)); // 置換対象 rem 候補
+  const extra = curToks.filter(t => !tgtSet.has(t));
+  if (!extra.length) return null;
 
-  // RC テンソル + CS 位置埋め込み (spanSeq を使用 — 順序・重複を保持)
+  // 先頭トークン 4×4 u4 行列 (extra[0] = スパン先頭エラートークン)
+  const headTok = extra[0];
+  const H_embed = buildH4(headTok);
+
   const rc    = buildRC(spanSeq);
   const rcf2  = rcSim2hop(rc.RC_mat, rc.n);
   const csArr = buildCS(rc.R, rc.C, rc.RC_mat, rc.n, rc.m);
 
-  // トークンビット列の事前計算 (tokBits 呼び出しコスト削減)
-  const toksBits = new Uint32Array(rc.n * 32);  // spanSeq[j] のビット列
+  const toksBits = new Uint32Array(rc.n * 32);
   for (let j=0;j<rc.n;j++) toksBits.set(tokBits(spanSeq[j]), j*32);
-  const uniqBits = new Uint32Array(rc.m * 32);  // unique[k] のビット列
+  const uniqBits = new Uint32Array(rc.m * 32);
   for (let k=0;k<rc.m;k++) uniqBits.set(tokBits(rc.unique[k]), k*32);
 
-  // rem → spanSeq における最初の出現位置
   const remPosMap = new Map();
   for (let i=0;i<spanSeq.length;i++) if(!remPosMap.has(spanSeq[i])) remPosMap.set(spanSeq[i],i);
 
   const penBits = popcount32(penMask);
 
-  // ── 変異候補を生成 ──────────────────────────────────────────────────────────
-  // 各候補: { type, score, apply:(src)=>newSrc|null, log, sim?, rf2?, cs? }
+  // ── 変異候補リスト ──────────────────────────────────────────────────────────
+  // 各候補: { type, score, apply, log, headSc, bits, sim?, rf2?, cs? }
+  // bits: 実際の nibble ビット列 (penalty mask 更新と penScore 計算に使用)
   const cands = [];
 
   for (const rem of extra) {
@@ -499,74 +496,79 @@ function oracleStep(curSrc, spanLines, refFix, ed, curH, penMask) {
     for (const add of tgtSet) {
       if (rem === add) continue;
       const ab = tokBits(add);
-      const { score, sim, rf2, cs } = pairScore(
+      const { score: baseScore, sim, rf2, cs } = pairScore(
         ab, ri, qUnion, penMask, penBits, rcRow, csRow, rc.n, rc.m, toksBits, uniqBits
       );
-      // sub (置換)
-      cands.push({ type:'sub', score,
-        apply: src => src.replace(new RegExp(`\\b${rem}\\b`,'g'), add),
-        log: `${rem}→${add}`, sim, rf2, cs });
+      const headSc = h4Score(H_embed, ab);
+      const score  = baseScore - DELTA * headSc;
 
-      // snv (1文字変異) — snvOf は tgtSet 内の変異のみ返す
-      // add が rem の 1文字変異か判定して SNV ボーナスを付与
-      let editDist = 0;
+      // SNV: 1トークン置換
+      cands.push({ type:'SNV', score,
+        apply: src => src.replace(new RegExp(`\\b${rem}\\b`,'g'), add),
+        log: `${rem}→${add}`, sim, rf2, cs, headSc, bits: ab });
+
+      // SNV ボーナス: edit-dist=1 の場合は優先度を上げる
       if (rem.length === add.length) {
+        let editDist = 0;
         for (let i=0;i<rem.length;i++) if(rem[i]!==add[i]) editDist++;
         if (editDist === 1) {
-          cands.push({ type:'snv', score: score + SNV_BONUS,
+          cands.push({ type:'SNV', score: score + SNV_BONUS,
             apply: src => src.replace(new RegExp(`\\b${rem}\\b`,'g'), add),
-            log: `SNV:${rem}→${add}`, sim, rf2, cs });
+            log: `SNV1:${rem}→${add}`, sim, rf2, cs, headSc, bits: ab });
         }
       }
     }
 
-    // CNV: rem を inline 複製
-    cands.push({ type:'cnv', score: CNV_BASE,
+    // CNV: rem → rem rem
+    const remAb  = tokBits(rem);
+    const remHsc = h4Score(H_embed, remAb);
+    const remPen = penBits > 0 ? andCount(remAb, penMask) : 0;
+    cands.push({ type:'CNV', score: CNV_BASE + remPen - DELTA * remHsc,
       apply: src => applyCNV(src, rem),
-      log: `CNV:${rem}×2` });
+      log: `CNV:${rem}×2`, headSc: remHsc, bits: remAb });
   }
 
-  // bwd/fwd 削除 + 挿入 (各 spanLine ごと)
+  // DEL_F: extra[0] の最初の出現を削除 (前方デリーション — スパン先頭エラートークン)
+  {
+    const delFTok = extra[0];  // headTok と同じ
+    const delFAb  = tokBits(delFTok);
+    const delFHsc = h4Score(H_embed, delFAb);
+    const delFPen = penBits > 0 ? andCount(delFAb, penMask) : 0;
+    cands.push({ type:'DEL_F', score: DEL_BASE + delFPen - DELTA * delFHsc,
+      apply: src => applyDelF(src, delFTok),
+      log: `DEL_F:${delFTok}`, headSc: delFHsc, bits: delFAb });
+  }
+
+  // DEL_B: extra[-1] の最後の出現を削除 (後方デリーション — スパン末尾エラートークン)
+  {
+    const delBTok = extra[extra.length - 1];
+    const delBAb  = tokBits(delBTok);
+    const delBHsc = h4Score(H_embed, delBAb);
+    const delBPen = penBits > 0 ? andCount(delBAb, penMask) : 0;
+    cands.push({ type:'DEL_B', score: DEL_BASE + delBPen - DELTA * delBHsc,
+      apply: src => applyDelB(src, delBTok),
+      log: `DEL_B:${delBTok}`, headSc: delBHsc, bits: delBAb });
+  }
+
+  // INSERT: tgtSet 上位候補を各 spanLine に挿入
   for (const L of spanLines) {
-    // 後方デリーション
-    const bwdRes = applyBwdDel(curSrc, L);
-    if (bwdRes) {
-      const ab = tokBits(bwdRes.tok);
-      const pen = penBits > 0 ? andCount(ab, penMask) : 0;
-      cands.push({ type:'bwd', score: DEL_BASE + pen,
-        apply: src => { const r=applyBwdDel(src,L); return r?r.src:null; },
-        log: `BwdDel:${bwdRes.tok}@L${L}` });
-    }
-
-    // 前方デリーション
-    const fwdRes = applyFwdDel(curSrc, L);
-    if (fwdRes) {
-      const ab = tokBits(fwdRes.tok);
-      const pen = penBits > 0 ? andCount(ab, penMask) : 0;
-      cands.push({ type:'fwd', score: DEL_BASE + pen,
-        apply: src => { const r=applyFwdDel(src,L); return r?r.src:null; },
-        log: `FwdDel:${fwdRes.tok}@L${L}` });
-    }
-
-    // インサート: tgtSet 上位候補を error 行に挿入
-    const tgtArr = [...tgtSet];
-    const insScored = tgtArr.map(add => {
-      const ab  = tokBits(add);
-      const sim = andCount(ab, qUnion);
-      return { add, score: INS_BASE - ALPHA*sim };
+    const insScored = [...tgtSet].map(add => {
+      const ab     = tokBits(add);
+      const sim    = andCount(ab, qUnion);
+      const headSc = h4Score(H_embed, ab);
+      return { add, score: INS_BASE - ALPHA*sim - DELTA*headSc, headSc, bits: ab };
     }).sort((a,b)=>a.score-b.score).slice(0, 10);
 
-    for (const { add, score } of insScored) {
-      cands.push({ type:'ins', score,
+    for (const { add, score, headSc, bits } of insScored) {
+      cands.push({ type:'INSERT', score,
         apply: src => applyIns(src, L, add),
-        log: `Ins:${add}@L${L}` });
+        log: `INSERT:${add}@L${L}`, headSc, bits });
     }
   }
 
-  // スコア昇順でソート (小さいほど良い)
   cands.sort((a,b) => a.score - b.score);
 
-  // ── コンパイラオラクルで上位 MAX_CANDS を評価 ─────────────────────────────
+  // ── コンパイラオラクル: 上位 MAX_CANDS を評価 ─────────────────────────────
   let best = null, bestH = curH, bestPen = Infinity;
 
   for (const cand of cands.slice(0, MAX_CANDS)) {
@@ -574,21 +576,22 @@ function oracleStep(curSrc, spanLines, refFix, ed, curH, penMask) {
     if (!ns || ns === curSrc) continue;
     const { h, spans } = compile(ns, ed);
 
-    // 失敗候補の nibble bits を penalty mask に蓄積
-    if (h > 0 && cand.type !== 'bwd' && cand.type !== 'fwd') {
-      const ab = tokBits(cand.log.split('→')[1]?.split('@')[0]?.replace(/^[A-Z]+:/,'') || '');
-      for (let i=0;i<32;i++) penMask[i] |= ab[i];
+    // 失敗時: 候補 bits から penalty mask を更新 (cand.log は使わない)
+    if (h > 0) {
+      for (let i=0;i<32;i++) penMask[i] |= cand.bits[i];
     }
 
-    const penScore = penBits > 0 ? andCount(tokBits(cand.log), penMask) : 0;
+    // tie-break: 候補 bits から penScore を計算 (cand.log は使わない)
+    const penScore = andCount(cand.bits, penMask);
     if (h < bestH || (h===bestH && penScore < bestPen)) {
       bestH = h; bestPen = penScore;
       const scLog = cand.sim !== undefined
-        ? `,sim=${cand.sim.toFixed(1)},rf2=${cand.rf2.toFixed(1)},cs=${cand.cs.toFixed(1)}`
-        : '';
+        ? `,sim=${cand.sim.toFixed(1)},rf2=${cand.rf2.toFixed(1)},cs=${cand.cs.toFixed(1)},headSc=${cand.headSc.toFixed(3)}`
+        : `,headSc=${cand.headSc.toFixed(3)}`;
       best = { src: ns, h, spans,
                penBits: popcount32(penMask),
-               from: cand.log, type: cand.type, scLog };
+               from: cand.log, mut_type: cand.type, scLog,
+               headSc: cand.headSc.toFixed(3) };
     }
   }
   return best;
@@ -602,31 +605,36 @@ function gdFix(fname, brokenSrc) {
 
   if (LINT_FLIP) {
     const lf = lintFlipFix(curSrc, ed);
-    if (lf) { process.stdout.write(`  →lintFlip ✓\n`); return { ok:true, h:0, src:lf, steps:0, penBits:0 }; }
+    if (lf) { process.stdout.write(`  →lintFlip ✓\n`); return { ok:true, h:0, src:lf, steps:0, penBits:0, mutTypes:{} }; }
   }
 
   const penMask = new Uint32Array(32);
   let { ok, h, spans } = compile(curSrc, ed);
   process.stdout.write(`  H=${h} pen=0/1024`);
 
+  const mutTypes = {};
   let s = 0;
   while (s < MAX_STEPS && h > 0) {
     s++;
     const r = oracleStep(curSrc, spans, refFix, ed, h, penMask);
     if (!r) { process.stdout.write(` →stop\n`); break; }
     curSrc = r.src; h = r.h; spans = r.spans;
+    mutTypes[r.mut_type] = (mutTypes[r.mut_type] || 0) + 1;
     const penPct = ((r.penBits/1024)*100).toFixed(1);
-    process.stdout.write(` [${s}:${r.type}]${r.from}(H=${h},pen=${r.penBits}/1024=${penPct}%${r.scLog})`);
+    process.stdout.write(` [${s}:mut_type=${r.mut_type}]${r.from}(H=${h},pen=${r.penBits}/1024=${penPct}%${r.scLog})`);
     if (h === 0) break;
   }
-  if (h===0)           process.stdout.write(` ✓\n`);
+  if (h===0)              process.stdout.write(` ✓\n`);
   else if (s===MAX_STEPS) process.stdout.write(` →max\n`);
-  return { ok:h===0, h, src:curSrc, steps:s, penBits:popcount32(penMask) };
+  return { ok:h===0, h, src:curSrc, steps:s, penBits:popcount32(penMask), mutTypes };
 }
 
 // ── main ──────────────────────────────────────────────────────────────────────
 const allFiles = readdirSync(DATASET).filter(f=>f.endsWith('.rs')).sort();
 let nOK = 0;
+const summary = [];
+const globalMutTypes = {};
+
 for (const fname of allFiles) {
   const brokenSrc = readFileSync(join(DATASET,fname),'utf-8');
   let fixedSrc = null;
@@ -637,7 +645,21 @@ for (const fname of allFiles) {
   process.stdout.write(`✗ ${fname}\n`);
   const r = gdFix(fname, brokenSrc);
   if (r.ok) { nOK++; writeFileSync(join(OUT_DIR,fname), r.src); }
+  for (const [k,v] of Object.entries(r.mutTypes||{}))
+    globalMutTypes[k] = (globalMutTypes[k]||0) + v;
+  summary.push({ fname, tag: r.ok?'✓':'✗', r });
 }
+
+const totalMut = Object.values(globalMutTypes).reduce((a,b)=>a+b, 0) || 1;
+const mutRatios = Object.entries(globalMutTypes)
+  .sort((a,b) => b[1]-a[1])
+  .map(([k,v]) => `${k}:${v}(${(v/totalMut*100).toFixed(1)}%)`)
+  .join(' | ');
+
 console.log(`\n${'═'.repeat(72)}`);
-console.log(`ensemble29 [sub+snv+ins+bwd+fwd+cnv | S²·v + RC_f² + CS]: ✓=${nOK}/${allFiles.length}`);
+console.log(`ensemble29 [5種変異 + 先頭トークン4×4u4行列スコア δ=0.2]: ✓=${nOK}/${allFiles.length}`);
+console.log(`変異タイプ採用割合: ${mutRatios || '(なし)'}`);
 console.log(`${'─'.repeat(72)}`);
+for (const { fname, tag, r } of summary)
+  console.log(`${tag} ${fname.padEnd(50)} H=${r.h} pen=${r.penBits}/1024 (${r.steps}s)`);
+console.log(`${'═'.repeat(72)}`);
