@@ -137,6 +137,8 @@ const results = await Promise.all(targets.map(async f => {
 
   try {
     const fixed = await fixWithLLM(src, errorMsg, ragHits, f);
+    // 空ファイルは lib として通るが意味のある修正ではない
+    if (fixed.trim().length < 20) return {f, ok:false, codes:['EMPTY'], err:'empty output'};
     const {ok, codes} = verify(fixed, edition);
     return {f, ok, codes, fixed, qTypes, fictiveUsed: ragHits.filter(r=>r.fictive).length};
   } catch(e) {
