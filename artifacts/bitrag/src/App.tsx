@@ -4,11 +4,13 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import BitRagPage from "@/pages/BitRagPage";
 import HypothesisGraphPage from "@/pages/HypothesisGraphPage";
-import { GitBranch, Cpu, Moon, Sun } from "lucide-react";
+import ExperimentMapPage from "@/pages/ExperimentMapPage";
+import RustCodePage from "@/pages/RustCodePage";
+import { GitBranch, Cpu, Moon, Sun, Map, Code2 } from "lucide-react";
 
 const queryClient = new QueryClient();
 
-type Page = "bitrag" | "hypothesis";
+type Page = "bitrag" | "hypothesis" | "experiments" | "rust";
 
 function AppShell() {
   const [page, setPage] = useState<Page>("bitrag");
@@ -65,6 +67,30 @@ function AppShell() {
                 <GitBranch size={12} />
                 仮説グラフ
               </button>
+              <button
+                onClick={() => setPage("experiments")}
+                data-testid="tab-experiments"
+                className={`flex items-center gap-1.5 px-3 py-1.5 transition-colors ${
+                  page === "experiments"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Map size={12} />
+                実験マップ
+              </button>
+              <button
+                onClick={() => setPage("rust")}
+                data-testid="tab-rust"
+                className={`flex items-center gap-1.5 px-3 py-1.5 transition-colors ${
+                  page === "rust"
+                    ? "bg-orange-500 text-white"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Code2 size={12} />
+                Rust
+              </button>
             </div>
 
             <button
@@ -78,7 +104,10 @@ function AppShell() {
         </div>
       </header>
 
-      {page === "bitrag" ? <BitRagPage hideHeader /> : <HypothesisGraphPage />}
+      {page === "bitrag" && <BitRagPage hideHeader />}
+      {page === "hypothesis" && <HypothesisGraphPage />}
+      {page === "experiments" && <ExperimentMapPage />}
+      {page === "rust" && <RustCodePage />}
     </div>
   );
 }
