@@ -1,5 +1,9 @@
+//! Test that inherent impl blocks cannot be defined for primitive types
+//! (fixed by using extension traits instead)
+
 struct MyType;
 
+/// Extension trait for `u8`.
 trait U8Ext {
     const B: u8;
 }
@@ -7,15 +11,17 @@ impl U8Ext for u8 {
     const B: u8 = 0;
 }
 
+/// Extension trait for `str`.
 trait StrExt {
     fn foo();
     fn bar(&self);
 }
-impl StrExt for &str {
+impl StrExt for str {
     fn foo() {}
     fn bar(&self) {}
 }
 
+/// Extension trait for `char`.
 trait CharExt {
     const B: u8;
     const C: u8;
@@ -29,10 +35,11 @@ impl CharExt for char {
     fn bar(self) {}
 }
 
-trait MyTypeRefExt {
+/// Extension trait for a reference to `MyType`.
+trait RefExt {
     fn for_ref(self);
 }
-impl MyTypeRefExt for &MyType {
+impl RefExt for &MyType {
     fn for_ref(self) {}
 }
 

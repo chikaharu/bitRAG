@@ -38,6 +38,7 @@ const ALL_RESULTS = [
   './results/ensemble5',
   './results/ensemble6',
   './results/ensemble7',
+  './results/ensemble8',
 ];
 const OUT_DIR = './results/ensemble8';
 mkdirSync(OUT_DIR, { recursive: true });
