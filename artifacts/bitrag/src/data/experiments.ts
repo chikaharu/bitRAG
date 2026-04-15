@@ -4,7 +4,7 @@ export interface Experiment {
   id: string;
   layer: number;
   title: string;
-  finding: string;
+  finding?: string;
   metric?: string;
   deps: string[];
   status: ExpStatus;
@@ -154,23 +154,10 @@ export const EXPERIMENTS: Experiment[] = [
     deps: ["E21"], status: "adopted",
   },
   {
-    id: "E32", layer: 4, title: "疎化・理論上界",
-    deps: ["E24", "E25", "E28"], status: "in_progress",
-  },
-  {
     id: "E33", layer: 4, title: "α*普遍性検証",
     finding: "全体棄却(30.6%<50%)。修正仮説: J>0.02でα*∈[0.60,0.80]",
     metric: "mean=0.59±0.23",
     deps: ["E25"], status: "adopted",
-  },
-  {
-    id: "E34", layer: 4, title: "ソフト化追加検証",
-    finding: "H22/H27/H28のソフト化条件を全て満たす",
-    deps: ["E24", "E21"], status: "adopted",
-  },
-  {
-    id: "E35", layer: 4, title: "スケール検証",
-    deps: ["E34", "E22"], status: "adopted",
   },
   {
     id: "E37", layer: 5, title: "n-bitハッシュgram",
