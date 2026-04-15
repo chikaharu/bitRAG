@@ -8,7 +8,7 @@ pub mod eval;
 pub use corpus::load_corpus;
 pub use ngram::{ngrams, gram_set};
 pub use bitset::DocBits;
-pub use idf::Vocab;
+pub use idf::{Vocab, IdfPlanes};
 pub use matrix::{
     build_mdoc_binary, build_mdoc_idf, build_mdoc_idf_masked,
     build_mdoc_shift, build_mdoc_shift_idf,
