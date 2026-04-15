@@ -102,7 +102,7 @@ ${SECTION_END}`;
 function updateReplitMd(replitMdPath, sectionContent) {
   let existing = existsSync(replitMdPath) ? readFileSync(replitMdPath, 'utf-8') : '';
   const startIdx = existing.indexOf(SECTION_START);
-  const endIdx   = existing.indexOf(SECTION_END);
+  const endIdx   = startIdx !== -1 ? existing.indexOf(SECTION_END, startIdx) : -1;
 
   if (startIdx !== -1 && endIdx !== -1) {
     // 既存セクションを置換
@@ -120,7 +120,9 @@ function updateReplitMd(replitMdPath, sectionContent) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
 
-  const ratio     = Math.max(0.01, Math.min(1.0, args.ratio));
+  const ratio = isFinite(args.ratio) && args.ratio > 0 && args.ratio <= 1.0
+    ? args.ratio
+    : (() => { console.error('[compress] エラー: --ratio は 0.01〜1.0 の数値で指定してください'); process.exit(1); })();
   const replitMd  = args.replitMd || join(WORKSPACE_ROOT, 'replit.md');
 
   // 入力テキスト取得
@@ -153,6 +155,7 @@ async function main() {
   const outputTok = Math.ceil(result.output_chars / 3.5);
   const pct       = (result.actual_ratio * 100).toFixed(1);
   console.log(`[compress] 完了 (${elapsed}ms)`);
+  console.log(`  タイムスタンプ: ${timestamp}`);
   console.log(`  入力  : ${result.input_chars.toLocaleString()} 文字 (≈${inputTok.toLocaleString()} tok)`);
   console.log(`  出力  : ${result.output_chars.toLocaleString()} 文字 (≈${outputTok.toLocaleString()} tok)`);
   console.log(`  圧縮率: ${pct}%`);
