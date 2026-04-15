@@ -244,3 +244,45 @@ Klein 4群: M^k = ((2^k-2)/4)·J + M, 固有値λ=[2,1,1,0]
 3. SIMD 256bit xcorr 高速化
 4. 位置シフト vs 語彙シフト比較
 5. 最適 decay の語彙統計導出
+
+---
+
+## bitRAG ジョブスケジューラ (Rust デーモン)
+
+`artifacts/bitrag/scheduler/` に実装された軽量グリッドエンジン。
+
+### 構成
+| ファイル | 役割 |
+|---|---|
+| `src/bin/daemon.rs` | `bitrag-sched` デーモン本体 |
+| `src/bin/qsub.rs` | ジョブ投入クライアント |
+| `src/bin/qstat.rs` | キュー状態確認 |
+| `src/bin/qlog.rs` | ジョブログ表示 |
+
+### Workflow
+`bitrag-sched: Job Scheduler` として常時起動中。  
+ソケット: `artifacts/bitrag/scheduler/scheduler.sock`  
+ログ: `artifacts/bitrag/scheduler/logs/job-NNNN.log`
+
+### 使い方
+```bash
+BIN=artifacts/bitrag/scheduler/target/release
+
+# ジョブ投入 (ensemble23.mjs の例)
+$BIN/qsub "node artifacts/bitrag/experiment-49/ensemble23.mjs"
+
+# 状態確認
+$BIN/qstat
+
+# ログ確認
+$BIN/qlog 1
+```
+
+### プロトコル (Unix domain socket, テキスト行)
+```
+SUBMIT <cmd>  → OK <id>
+STATUS        → <id> <state> <cmd> ... .
+LOG <id>      → <log> ... .
+KILL <id>     → OK | ERR
+QUIT          → OK (デーモン停止)
+```

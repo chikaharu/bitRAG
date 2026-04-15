@@ -1,0 +1,42 @@
+// qsub: ジョブ投入クライアント
+//
+// 使い方:
+//   qsub "node artifacts/bitrag/experiment-49/ensemble23.mjs"
+//   qsub bash -c "cd /some/dir && node foo.mjs"
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+
+const SOCKET_PATH: &str = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        eprintln!("使い方: qsub <コマンド> [引数...]");
+        eprintln!("  例:   qsub node artifacts/bitrag/experiment-49/ensemble23.mjs");
+        std::process::exit(1);
+    }
+    let cmd = args.join(" ");
+
+    let mut stream = UnixStream::connect(SOCKET_PATH).unwrap_or_else(|_| {
+        eprintln!("エラー: デーモンに接続できません (socket={SOCKET_PATH})");
+        eprintln!("先に  ./start.sh  でデーモンを起動してください");
+        std::process::exit(1);
+    });
+
+    writeln!(stream, "SUBMIT {cmd}").unwrap();
+
+    let mut reader = BufReader::new(stream);
+    let mut line   = String::new();
+    reader.read_line(&mut line).unwrap();
+    let resp = line.trim();
+
+    if let Some(id) = resp.strip_prefix("OK ") {
+        println!("ジョブ投入完了: JOB {id}");
+        println!("  状態確認: qstat");
+        println!("  ログ確認: qlog {id}");
+    } else {
+        eprintln!("デーモン応答: {resp}");
+        std::process::exit(1);
+    }
+}

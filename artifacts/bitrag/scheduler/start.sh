@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# bitrag-sched デーモン起動スクリプト
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
+
+SOCKET_PATH="/tmp/bitrag-scheduler.sock"
+LOG_PATH="/tmp/bitrag-sched.log"
+
+if [ -S "$SOCKET_PATH" ]; then
+  echo "[start.sh] デーモンはすでに起動しています (socket=$SOCKET_PATH)"
+  exit 0
+fi
+
+echo "[start.sh] ビルド中..."
+cargo build --release -q 2>&1
+
+echo "[start.sh] デーモン起動..."
+setsid nohup ./target/release/bitrag-sched >> "$LOG_PATH" 2>&1 &
+DAEMON_PID=$!
+echo "[start.sh] PID=$DAEMON_PID  log=$LOG_PATH"
+
+# 起動確認 (最大 3 秒待機)
+for i in 1 2 3 4 5 6; do
+  sleep 0.5
+  if [ -S "$SOCKET_PATH" ]; then
+    echo "[start.sh] 起動完了 ✓"
+    echo ""
+    echo "  ジョブ投入:  ./target/release/qsub <コマンド>"
+    echo "  状態確認:    ./target/release/qstat"
+    echo "  ログ確認:    ./target/release/qlog <id>"
+    echo "  停止:        ./stop.sh"
+    exit 0
+  fi
+done
+
+echo "[start.sh] 起動に失敗しました。ログを確認してください: $LOG_PATH"
+exit 1

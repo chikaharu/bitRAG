@@ -1,0 +1,20 @@
+[package]
+name = "bitrag-scheduler"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "bitrag-sched"
+path = "src/bin/daemon.rs"
+
+[[bin]]
+name = "qsub"
+path = "src/bin/qsub.rs"
+
+[[bin]]
+name = "qstat"
+path = "src/bin/qstat.rs"
+
+[[bin]]
+name = "qlog"
+path = "src/bin/qlog.rs"
