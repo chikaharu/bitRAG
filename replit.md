@@ -140,7 +140,7 @@ H>0:           tgt = corpus top-K union   (valid codeの方向)
 - **Target B (H>0)**: corpus top-K=5 union → sim 0.855 → 1.000 (1ステップ収束)
 - **Target A (condH_collapse)**: mutated broken src → original → sim 0.982 → 1.000
 - **結果**: `experiment-41/results/gd_trace_h_gt0.json` / `gd_trace_condh_collapse.json`
-- **現在の実験番号 = 41**
+- **現在の実験番号 = 44**
 
 ### ALL_RESULTS 優先順位
 ```
@@ -165,6 +165,7 @@ ensemble → ensemble2 → sequential → ensemble4..8 → ensemble9
 | experiment-42 ensemble15 | 局所 GD + lint 緩和 | **51** |
 | experiment-42 ensemble16 | マルチフレーム top-k (W=2/4/8/12) + lint 緩和 | **51** |
 | experiment-43 ensemble17 | 隣接 Laplacian 最近傍 (Δ<0 ピーク選択) + lint 緩和 | **51** |
+| experiment-44 ensemble18 | Q×C交差行列冪乗 (k=1/2/4/√) + 虚構ノード挿入 (λ=0.5) + git hash フィルタ + lint 緩和 | **51** |
 
 ### 残り 5 件の分析 (構造的修正不可)
 | ファイル | 原因 |
@@ -184,6 +185,18 @@ ensemble → ensemble2 → sequential → ensemble4..8 → ensemble9
 - dist 値が約 50% 減少 (type-ascription: 147K→68K, typeid: 170K→100K)
 - `typeid-consistency.rs`: H=3→2 (ensemble16 では H=3 で停止)
 - corpus ノイズ (git ハッシュトークン) が候補に出現 → 要フィルタ (次実験候補)
+
+### Q×C交差行列冪乗 + 虚構ノード挿入の効果 (ensemble18)
+- **手法**: クエリトークン配列 × corpus ブロックトークン配列の m×n 交差行列 M を構築
+  - s1 = Σ M[i][j] (k=1 線形和, w=1.0)
+  - s2 = Σ M[i][j]² (k=2 Frobenius², w=0.5)
+  - s4 = Σ_i (Σ_j M[i][j]²)² (k=4 M·Mᵀ対角二乗和, w=0.1)
+  - ss = Σ √M[i][j] (√スケール, w=0.3)
+- **虚構ノード**: virtual_ubits = ubits[prevIdx] OR ubits[nextIdx], score += 0.5 × andCount(Q_ubits, virtual_ubits)
+- **プリフィルタ**: union-level andCount で上位100候補を高速選択後に精密計算
+- **git hash フィルタ**: `/^[0-9a-f]{7,}$/` 正規表現でロード時にノイズ除去
+- **結果**: ✓=51/56 (ensemble17 と同等、dist 値は qc=274K〜866K と多スケール化)
+- 残り5件は引き続き構造的修正不可 (nightly機能・外部クレート・revision ディレクティブ)
 
 ---
 
