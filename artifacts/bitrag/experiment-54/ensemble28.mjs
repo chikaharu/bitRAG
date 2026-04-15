@@ -352,12 +352,25 @@ function compile(src, ed) {
 }
 
 // ── 局所トークン ──────────────────────────────────────────────────────────────
+// localTokens: 重複除去済みトークン集合 (候補プール生成用)
 function localTokens(src, spanLines, w) {
   const lines = src.split('\n'), rows = new Set();
   for (const l of spanLines) for (let r=Math.max(0,l-w); r<=Math.min(lines.length-1,l+w); r++) rows.add(r);
   const toks = new Set();
   for (const r of rows) { let m; TOK_RE.lastIndex=0; while((m=TOK_RE.exec(lines[r]||''))) toks.add(m[0]); }
   return [...toks].filter(t=>t.length>=2);
+}
+
+// spanTokenSeq: 順序保持・重複あり (RC/CS テンソル構築用)
+// R[i] = 位置 i の累積出現回数, C[k] = unique[k] の総出現数 が正しく機能するために必須
+function spanTokenSeq(src, spanLines, w) {
+  const lines = src.split('\n');
+  const rows = [];
+  for (const l of spanLines) for (let r=Math.max(0,l-w); r<=Math.min(lines.length-1,l+w); r++) rows.push(r);
+  const seen = new Set(), ordered = [];
+  for (const r of rows) { if (seen.has(r)) continue; seen.add(r); let m; TOK_RE.lastIndex=0;
+    while ((m=TOK_RE.exec(lines[r]||''))) if (m[0].length>=2) ordered.push(m[0]); }
+  return ordered;  // 順序保持、重複あり
 }
 
 // ── lint 緩和 ─────────────────────────────────────────────────────────────────
@@ -372,70 +385,78 @@ function lintFlipFix(src, ed) {
 
 // ── 1ステップ: コンパイラオラクル ────────────────────────────────────────────
 function oracleStep(curSrc, spanLines, refFix, ed, curH, penaltyMask) {
-  const curToks = localTokens(curSrc, spanLines, WINDOW);
-  if (!curToks.length) return null;
+  // spanSeq: 順序保持・重複あり → R[i]/C[k] が正しく機能する RC/CS テンソル用
+  const spanSeq = spanTokenSeq(curSrc, spanLines, WINDOW);
+  if (!spanSeq.length) return null;
+
+  // curToks: 重複除去済み → 候補プール・置換対象 rem の列挙用
+  const curToks = [...new Set(spanSeq)].filter(t=>t.length>=2);
 
   // 候補収集: corpus + 参照修正 + 宇宙トークン
-  const qUnion = unionBits(curToks);
-  const corpTgt = corpusCandidates(curToks);
-  const refToks = refFix ? localTokens(refFix, spanLines, WINDOW) : [];
-  const uvToks  = universeVirtualToks(curToks);
-  const tgtSet  = new Set([...corpTgt, ...refToks, ...uvToks]);
-  const curSet  = new Set(curToks);
+  const qUnion  = unionBits(curToks);
+  const tgtSet  = new Set([
+    ...corpusCandidates(curToks),
+    ...(refFix ? localTokens(refFix, spanLines, WINDOW) : []),
+    ...universeVirtualToks(curToks),
+  ]);
 
   // 置換対象: 現在のトークン中でターゲットにないもの
-  const extra = curToks.filter(t => curSet.has(t) && !tgtSet.has(t));
+  const extra = curToks.filter(t => !tgtSet.has(t));
   if (!extra.length) return null;
 
-  // RC テンソル構造を構築 (スパン全体)
-  const rc = buildRC(curToks);
-  const rcf2 = rcSim2hop(rc.RC_mat, rc.n);
+  // RC テンソル + CS 位置埋め込み (spanSeq を使用 — 順序・重複を保持)
+  const rc    = buildRC(spanSeq);
+  const rcf2  = rcSim2hop(rc.RC_mat, rc.n);
   const csInfo = buildCS(rc.R, rc.C, rc.unique, rc.RC_mat, rc.n, rc.m);
 
-  // rem の位置インデックス (最初の出現)
+  // トークンビット列の事前計算 (tokBits 呼び出しコスト削減)
+  const toksBits = new Uint32Array(rc.n * 32);  // spanSeq[j] のビット列
+  for (let j=0;j<rc.n;j++) toksBits.set(tokBits(spanSeq[j]), j*32);
+  const uniqBits = new Uint32Array(rc.m * 32);  // unique[k] のビット列
+  for (let k=0;k<rc.m;k++) uniqBits.set(tokBits(rc.unique[k]), k*32);
+
+  // rem → spanSeq における最初の出現位置
   const remIdxMap = new Map();
-  for (let i = 0; i < curToks.length; i++) {
-    if (!remIdxMap.has(curToks[i])) remIdxMap.set(curToks[i], i);
-  }
+  for (let i=0;i<spanSeq.length;i++) if (!remIdxMap.has(spanSeq[i])) remIdxMap.set(spanSeq[i], i);
 
   // (rem, add) ペアをスコアリング (penalty + nibble + RC_f² + CS)
   const pairs = [];
   const penBits = popcount32(penaltyMask);
   for (const rem of extra) {
-    const remBits = tokBits(rem);
-    const remIdx  = remIdxMap.get(rem) ?? 0;
+    const ri    = remIdxMap.get(rem) ?? 0;
+    const rcRow = rcf2.subarray(ri*rc.n, (ri+1)*rc.n);
+    const csRow = csInfo ? csInfo.CS.subarray(ri*rc.m, (ri+1)*rc.m) : null;
     for (const add of tgtSet) {
       if (rem === add) continue;
-      const addBits = tokBits(add);
-      const pen  = penBits > 0 ? andCount(addBits, penaltyMask) : 0;
-      const sim  = andCount(addBits, qUnion);
-      const rf2  = rcf2Score(rcf2, remIdx, curToks, addBits, rc.n);
-      const cs   = csScore(csInfo, remIdx, rc.unique, addBits);
-      const score = pen - ALPHA*sim - BETA*rf2 - GAMMA*cs;
-      pairs.push({ rem, add, addBits, score, pen, sim, rf2, cs });
+      const ab = tokBits(add);
+      // nibble 類似度
+      let sim = 0;
+      for(let w=0;w<32;w++){let x=ab[w]&qUnion[w];x-=(x>>>1)&0x55555555;x=(x&0x33333333)+((x>>>2)&0x33333333);sim+=(((x+(x>>>4))&0x0f0f0f0f)*0x01010101)>>>24;}
+      // RC_f² スコア (spanSeq[j] のビット列を使用)
+      let rf2 = 0;
+      for(let j=0;j<rc.n;j++){const wj=rcRow[j];if(!wj)continue;let s=0,o=j*32;for(let w=0;w<32;w++){let x=ab[w]&toksBits[o+w];x-=(x>>>1)&0x55555555;x=(x&0x33333333)+((x>>>2)&0x33333333);s+=(((x+(x>>>4))&0x0f0f0f0f)*0x01010101)>>>24;}rf2+=wj*s;}
+      // CS スコア (unique[k] のビット列を使用)
+      let cs = 0;
+      if(csRow){for(let k=0;k<rc.m;k++){const wk=Math.abs(csRow[k]);if(!wk)continue;let s=0,o=k*32;for(let w=0;w<32;w++){let x=ab[w]&uniqBits[o+w];x-=(x>>>1)&0x55555555;x=(x&0x33333333)+((x>>>2)&0x33333333);s+=(((x+(x>>>4))&0x0f0f0f0f)*0x01010101)>>>24;}cs+=wk*s;}}
+      const pen = penBits>0 ? andCount(ab,penaltyMask) : 0;
+      pairs.push({ rem, add, ab, score: pen-ALPHA*sim-BETA*rf2-GAMMA*cs, sim, rf2, cs });
     }
   }
   pairs.sort((a,b) => a.score - b.score);
 
   // コンパイラオラクルで上位 MAX_CANDS を評価
   let best = null, bestH = curH, bestPen = Infinity;
-  for (const { rem, add, addBits, pen: p0, sim: s0, rf2: r0, cs: c0 } of pairs.slice(0, MAX_CANDS)) {
+  for (const { rem, add, ab, sim, rf2, cs } of pairs.slice(0, MAX_CANDS)) {
     const ns = curSrc.replace(new RegExp(`\\b${rem}\\b`, 'g'), add);
     if (ns === curSrc) continue;
     const { h, spans } = compile(ns, ed);
-
-    // 失敗候補を penalty_mask に蓄積
-    if (h > 0) {
-      for (let i=0; i<32; i++) penaltyMask[i] |= addBits[i];
-    }
-
-    const penScore = andCount(addBits, penaltyMask);
-    if (h < bestH || (h === bestH && penScore < bestPen)) {
+    if (h > 0) for (let i=0;i<32;i++) penaltyMask[i] |= ab[i];
+    const penScore = andCount(ab, penaltyMask);
+    if (h < bestH || (h===bestH && penScore < bestPen)) {
       bestH = h; bestPen = penScore;
-      // スコア成分をログ用に保持 (pen/sim/rcf2/cs)
       best = { src: ns, h, spans, from: rem, to: add,
                penBits: popcount32(penaltyMask),
-               _sim: s0.toFixed(1), _rf2: r0.toFixed(2), _cs: c0.toFixed(2) };
+               _sim: sim.toFixed(1), _rf2: rf2.toFixed(2), _cs: cs.toFixed(2) };
     }
   }
   return best;
