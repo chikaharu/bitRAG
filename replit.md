@@ -1,5 +1,9 @@
 # Workspace
 
+## エージェントルール
+
+- **Planning Agent**: タスク提案文は最大 500 文字以内で簡潔に記述すること。
+
 ## Overview
 
 pnpm workspace monorepo using TypeScript. Each package manages its own dependencies.
