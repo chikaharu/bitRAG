@@ -32,13 +32,56 @@ struct Vocab {
 
 // ─── n-gram 生成 ───────────────────────────────────────────────────
 
-fn gram_set(text: &str) -> BTreeSet<String> {
+/// n-gram セット生成
+///
+/// `pseudo = true` のとき2種の疑似gramを追加する:
+///
+/// 案A — 32bit周期位置エンコーディング
+///   slot = i % 32 (文字位置 i を 32 スロットに写像)
+///
+///   ① 初回 (slot_count[slot] == 0):
+///       §p{slot}  … presence bit (32スロット分の1bit)
+///
+///   ② 衝突 (slot 既占):
+///       §c{slot}_{n}  … 直交8bitカウンタ (n = 1〜255)
+///       presence層と counter層は語彙上の別ビット → 完全直交
+///
+///   効果: 同じgramでも出現周期(位置パターン)が違えば Jaccard が下がる
+///         長文・短文の「密度差」もカウンタ層に現れる
+///
+/// 案B — gram 遷移トークン `§{bg1}→{bg2}`
+///   連続bigram間のエッジを語彙化 → 順序敏感化
+fn gram_set(text: &str, pseudo: bool) -> BTreeSet<String> {
     let chars: Vec<char> = text.chars().collect();
     let n = chars.len();
     let mut s = BTreeSet::new();
+
+    // 案A 用: スロットごとの衝突カウンタ (8bit → 0〜255で飽和)
+    let mut slot_count = [0u8; 32];
+
     for i in 0..n {
+        // 通常 n-gram (1〜3文字)
         for len in 1..=3usize {
             if i + len <= n { s.insert(chars[i..i+len].iter().collect()); }
+        }
+
+        if pseudo {
+            let slot = i % 32;
+            if slot_count[slot] == 0 {
+                // ① presence bit (初回)
+                s.insert(format!("§p{slot}"));
+            } else {
+                // ② 直交 8bit カウンタ (衝突時)
+                s.insert(format!("§c{slot}_{}", slot_count[slot]));
+            }
+            slot_count[slot] = slot_count[slot].saturating_add(1);
+
+            // 案B: 連続 bigram 遷移トークン
+            if i + 3 <= n {
+                let g1: String = chars[i..i+2].iter().collect();
+                let g2: String = chars[i+1..i+3].iter().collect();
+                s.insert(format!("§{g1}→{g2}"));
+            }
         }
     }
     s
@@ -47,11 +90,11 @@ fn gram_set(text: &str) -> BTreeSet<String> {
 // ─── ビット演算 ────────────────────────────────────────────────────
 
 impl Vocab {
-    fn build(texts: &[&str]) -> Self {
+    fn build(texts: &[&str], pseudo: bool) -> Self {
         let n = texts.len();
         let mut df: HashMap<String, u32> = HashMap::new();
         let gram_lists: Vec<BTreeSet<String>> = texts.iter()
-            .map(|t| gram_set(t)).collect();
+            .map(|t| gram_set(t, pseudo)).collect();
         for gl in &gram_lists { for g in gl { *df.entry(g.clone()).or_default() += 1; } }
         let mut terms: Vec<String> = df.keys().cloned().collect();
         terms.sort();
@@ -155,9 +198,9 @@ fn build_nonce_mask(gram_lists: &[BTreeSet<String>], vocab: &Vocab) -> Vec<u64> 
 fn retrieve<'a>(
     query: &str, texts: &[&'a str], doc_bits: &[DocBits],
     vocab: &Vocab, nonce_mask: &[u64], idf_lin: &[f32],
-    max_docs: usize, cov_threshold: f32,
+    max_docs: usize, cov_threshold: f32, pseudo: bool,
 ) -> Vec<(usize, &'a str)> {
-    let gq = gram_set(query);
+    let gq = gram_set(query, pseudo);
     let q_size = gq.len();
     let qb = vocab.to_docbits(&gq);
     let is_long = q_size >= 20;
@@ -533,22 +576,25 @@ fn compress_sentences(
 
 // ─── コア: corpus 読み込み + 全パイプライン実行 ────────────────────
 
-fn run_pipeline(corpus_path: &str, query: &str, max_docs: usize, cov_thr: f32, mode: Mode)
-    -> Result<serde_json::Value, String>
+fn run_pipeline(
+    corpus_path: &str, query: &str,
+    max_docs: usize, cov_thr: f32, mode: Mode,
+    pseudo: bool,   // true: 疑似gram (案A位置トークン + 案B遷移トークン) を有効化
+) -> Result<serde_json::Value, String>
 {
     let raw = std::fs::read_to_string(corpus_path)
         .map_err(|e| format!("corpus read error: {e}"))?;
     let texts: Vec<&str> = raw.lines().filter(|l| !l.trim().is_empty()).collect();
     if texts.is_empty() { return Err("empty corpus".into()); }
 
-    let gram_lists: Vec<BTreeSet<String>> = texts.iter().map(|t| gram_set(t)).collect();
-    let vocab = Vocab::build(&texts);
+    let gram_lists: Vec<BTreeSet<String>> = texts.iter().map(|t| gram_set(t, pseudo)).collect();
+    let vocab = Vocab::build(&texts, pseudo);
     let doc_bits: Vec<DocBits> = gram_lists.iter().map(|g| vocab.to_docbits(g)).collect();
     let nonce_mask = build_nonce_mask(&gram_lists, &vocab);
     let idf_lin = vocab.idf_lin.clone();
 
     let retrieved = retrieve(
-        query, &texts, &doc_bits, &vocab, &nonce_mask, &idf_lin, max_docs, cov_thr,
+        query, &texts, &doc_bits, &vocab, &nonce_mask, &idf_lin, max_docs, cov_thr, pseudo,
     );
     if retrieved.is_empty() {
         return Ok(serde_json::json!({
@@ -562,8 +608,8 @@ fn run_pipeline(corpus_path: &str, query: &str, max_docs: usize, cov_thr: f32, m
     }
 
     let sent_bits: Vec<DocBits> = all_sentences.iter()
-        .map(|(s, _)| vocab.to_docbits(&gram_set(s))).collect();
-    let qb = vocab.to_docbits(&gram_set(query));
+        .map(|(s, _)| vocab.to_docbits(&gram_set(s, pseudo))).collect();
+    let qb = vocab.to_docbits(&gram_set(query, pseudo));
 
     let (sel, info, fic_cov, n_fic) = compress_sentences(
         &all_sentences, &sent_bits, &qb, &vocab, &idf_lin, cov_thr, mode,
@@ -616,7 +662,8 @@ unsafe fn compress_impl(
         };
         let max_docs = v["max_docs"].as_u64().unwrap_or(4) as usize;
         let cov_thr  = v["cov_thr"].as_f64().unwrap_or(0.9) as f32;
-        match run_pipeline(corpus, query, max_docs, cov_thr, mode) {
+        let pseudo   = v["pseudo"].as_bool().unwrap_or(false);
+        match run_pipeline(corpus, query, max_docs, cov_thr, mode, pseudo) {
             Ok(val)  => val.to_string(),
             Err(msg) => format!(r#"{{"error":"{msg}"}}"#),
         }

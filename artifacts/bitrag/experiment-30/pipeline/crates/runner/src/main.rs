@@ -155,12 +155,14 @@ fn main() {
             let query   = args.get("query").cloned().unwrap_or_default();
             let max_docs = args.get("max-docs").and_then(|v| v.parse().ok()).unwrap_or(4usize);
             let cov_thr  = args.get("cov").and_then(|v| v.parse().ok()).unwrap_or(0.9f64);
+            let pseudo   = args.contains_key("pseudo");
 
             let input = serde_json::json!({
                 "corpus_path": corpus,
                 "query":       query,
                 "max_docs":    max_docs,
                 "cov_thr":     cov_thr,
+                "pseudo":      pseudo,
             }).to_string();
 
             match modes.call(mode, &input) {
@@ -175,12 +177,14 @@ fn main() {
             let query   = args.get("query").cloned().unwrap_or_default();
             let max_docs = args.get("max-docs").and_then(|v| v.parse().ok()).unwrap_or(4usize);
             let cov_thr  = args.get("cov").and_then(|v| v.parse().ok()).unwrap_or(0.9f64);
+            let pseudo   = args.contains_key("pseudo");
 
             let input = serde_json::json!({
                 "corpus_path": corpus,
                 "query":       query,
                 "max_docs":    max_docs,
                 "cov_thr":     cov_thr,
+                "pseudo":      pseudo,
             }).to_string();
 
             let labels = [
