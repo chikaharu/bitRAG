@@ -41,10 +41,11 @@ const CORPUS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../corpus.txt");
 struct RetrievedDoc<'a> {
     text: &'a str,
     score: f32,
-    coverage: f32,     // クエリ gram カバー率
-    tier: u8,          // 1=nonce確定, 2=common近似
-    nonce_hits: u32,   // ナンス gram 一致数
-    new_coverage: f32, // greedy cover での新規追加カバー率
+    coverage: f32,
+    tier: u8,
+    nonce_hits: u32,
+    new_coverage: f32,
+    jaccard: f32,
 }
 
 // ── コンテキスト生成結果 ──────────────────────────────────────────
@@ -155,11 +156,16 @@ fn retrieve_and_generate<'a>(
     // ── ステップ2: tier 分類 & ランキング ────────────────────────
     // tier-1: nonce_hits > 0  → H(D|g)=0 で確定
     // tier-2: nonce_hits = 0  → common gram で近似
+    let jaccards: Vec<f32> = doc_bits.iter().map(|db| jaccard(&qb, db)).collect();
+
+    let best_jaccard = jaccards.iter().cloned().fold(0.0f32, f32::max);
+    let adaptive_min = (best_jaccard * 0.15).max(if is_long { 0.005 } else { 0.02 });
+
     let mut candidates: Vec<(usize, f32, f32, u8)> = (0..n)
         .filter(|&i| scores[i] > 1e-9 || nonce_hits[i] > 0)
+        .filter(|&i| jaccards[i] >= adaptive_min)
         .map(|i| {
-            let tier: u8 = if nonce_hits[i] > 0 { 1 } else { 2 };
-            // tier-1 にボーナス: nonce_hits を優先
+            let tier: u8 = if nonce_hits[i] > 0 && jaccards[i] >= adaptive_min { 1 } else { 2 };
             let adj_score = if tier == 1 {
                 nonce_hits[i] as f32 * 10.0 + scores[i]
             } else {
@@ -230,6 +236,7 @@ fn retrieve_and_generate<'a>(
                 tier,
                 nonce_hits: nonce_hits[orig_idx],
                 new_coverage: new_cov,
+                jaccard: jaccards[orig_idx],
             });
 
             if new_cov >= cov_threshold { break; }
@@ -314,7 +321,13 @@ fn write_json_contexts(
         let ctx = build_context(query, &docs, total_cov, domain);
 
         let system_msg = format!(
-            "あなたは{}に詳しいアシスタントです。\n以下の参照文書を根拠として回答してください。文書にない情報は「文書に記載なし」と明記してください。\n検索カバレッジ: {:.0}%",
+            "あなたは{}に詳しいアシスタントです。\n\
+            ルール:\n\
+            1. 回答は参照文書の記述のみに基づくこと。文書の表現をできるだけそのまま引用すること。\n\
+            2. 独自の解釈・推測・修辞的表現を加えないこと。\n\
+            3. クエリの語句が参照文書に見つからない場合、「○○は文書に記載なし」と明記すること。\n\
+            4. 回答は簡潔に。\n\
+            検索カバレッジ: {:.0}%",
             domain, total_cov * 100.0,
         );
 
@@ -418,15 +431,16 @@ fn main() {
 
         // 検索ステップ表示
         println!("  ─ 検索ステップ ─────────────────────────────────────────");
-        println!("  {:>4}  {:>5}  {:>4}  {:>4}  {:>7}  文書",
-            "step", "score", "tier", "nce", "new_cov");
-        println!("  ────────────────────────────────────────────────────────────");
+        println!("  {:>4}  {:>5}  {:>4}  {:>4}  {:>7}  {:>7}  文書",
+            "step", "score", "tier", "nce", "jaccard", "new_cov");
+        println!("  ──────────────────────────────────────────────────────────────────");
         for (si, doc) in docs.iter().enumerate() {
-            println!("  {:>4}  {:>5.1}  {:>4}  {:>4}  {:>6.1}%  {}",
+            println!("  {:>4}  {:>5.1}  {:>4}  {:>4}  {:>6.4}  {:>6.1}%  {}",
                 si + 1,
                 doc.score,
                 doc.tier,
                 doc.nonce_hits,
+                doc.jaccard,
                 doc.new_coverage * 100.0,
                 shorten(doc.text, 34));
         }
