@@ -1,3 +1,37 @@
+# bitRAG 実験まとめ（実験11〜36）
+
+---
+
+## 実験36: 型推定インフラ² + leave-one-out 評価
+
+**ディレクトリ:** `experiment-36/`
+
+### 設計
+- TYPE × VAL 複式簿記 ledger gram (nibble u4, TYPE=6byte / VAL=4byte)
+- インフラ行列 65 gram を rust 口座に事前投入 (corpus なし対応)
+- 5段フォールバック: ①exact → ②rust口座 → ③nearest(TYPE) → ④nearest(VAL) → ⑤両次元
+
+### leave-one-out 評価 (35ファイル)
+```
+avg alien: 18.94%   total: 491 entries   alien: 93
+
+① exact       46.0%
+② rust_fb      9.0%  (infra行列)
+③ type_sim     0.4%
+④ val_sim     25.7%  ← VAL nibble gram が有効
+⑤ both_sim     0.0%
+→ alien       18.9%  (false positive、全て valid な Rust コード)
+```
+
+高 alien: xh (HTTP型) / git-absorb (git2型) — corpus の偏りが原因
+
+### 主要ファイル
+- `type_ledger.mjs` — ledger 構築・推定
+- `loo_eval.mjs` — leave-one-out 評価
+- `github_corpus/` — bore/htmlq/git-absorb/xh/starship の 35 .rs ファイル
+
+---
+
 # bitRAG 実験まとめ（実験11〜24）
 
 コーパス: 芥川龍之介 210文  |  n-gram (n=2,3,4)  |  語彙: 18,499 gram  |  bitset: 290 u64/文書
