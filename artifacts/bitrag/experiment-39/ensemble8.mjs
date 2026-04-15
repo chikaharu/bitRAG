@@ -45,7 +45,9 @@ mkdirSync(OUT_DIR, { recursive: true });
 const client   = new OpenAI({ baseURL:'https://api.cerebras.ai/v1', apiKey: process.env.CEREBRAS_API_KEY });
 const MODEL    = 'gpt-oss-120b';
 const MAX_ROUNDS = 8;
-const EPSILON    = 0;
+const EPS   = 1;    // ε: 絶対改善閾値 (エラー数)
+const DELTA = 0.10; // δ: 相対改善率閾値
+const WIN   = 3;    // プラトー検出ウィンドウ幅 (連続停滞ラウンド数)
 const THETA_I    = 0.5;   // H(I) 低下許容閾値
 const THETA_O    = 0.5;   // H(O) 低下許容閾値
 const THETA_M    = 0.5;   // ΔH_M 許容閾値 (H(I)/H(O) と同次元・同スケール)
@@ -510,6 +512,7 @@ async function iterativeFix(f,origSrc,edition){
   }
 
   const history=[curH];
+  let stagnantCount=0; // ε-δ 停滞カウンタ (連続 WIN ラウンドでプラトー判定)
   console.log(`  ${f}  H_0=${curH}  HI=${origSem.hi.toFixed(3)}  HO=${origSem.ho.toFixed(3)}  HM=${origSem.hm.toFixed(3)}`);
 
   for(let round=1;round<=MAX_ROUNDS;round++){
@@ -536,10 +539,15 @@ async function iterativeFix(f,origSrc,edition){
     const deltaH=curH-res.h;
     history.push(res.h);
 
+    // ε-δ 改善判定
+    const epsStop   = deltaH < EPS;                     // 絶対改善 < ε
+    const deltaStop = curH > 0 && deltaH/curH < DELTA;  // 相対改善率 < δ
+
     const collapseTag=anyCollapse
       ?`  ⚠ [${hiCollapse?'HI ':''  }${hoCollapse?'HO ':''  }${mCollapse?'HM ':''  }]collapse`
       :'';
-    console.log(`    round ${round}: H=${res.h}  ΔH=${deltaH>=0?'+'+deltaH:deltaH}  ${fmtSem(sem)}${collapseTag}`);
+    const convTag=epsStop?`  ε(ΔH=${deltaH}<${EPS})`+(deltaStop?`∧δ(${(deltaH/curH).toFixed(2)}<${DELTA})`:''):'';
+    console.log(`    round ${round}: H=${res.h}  ΔH=${deltaH>=0?'+'+deltaH:deltaH}  ${fmtSem(sem)}${collapseTag}${convTag}`);
 
     if(anyCollapse){
       const reasons=[];
@@ -560,21 +568,43 @@ async function iterativeFix(f,origSrc,edition){
           const mc2=sem2.dhi>THETA_I||sem2.dho>THETA_O||sem2.dhm>THETA_M;
           const res2=measureH(fixed2,edition);
           history.push(res2.h);
+          const dh2=curH-res2.h;
           console.log(`    → H_M再試行: H=${res2.h}  ${fmtSem(sem2)}${mc2?'  ⚠ 棄却':'  ✓ 採用'}`);
           if(!mc2){
             if(res2.ok){curSrc=fixed2;curH=0;ok=true;codes=[];break;}
-            if(curH-res2.h>EPSILON){curSrc=fixed2;curH=res2.h;codes=res2.codes;}
+            if(dh2>=EPS){                              // 再試行も ε 判定
+              curSrc=fixed2;curH=res2.h;codes=res2.codes;
+              stagnantCount=0;
+              continue;
+            }
           }
         }
       }
 
-      if(deltaH<=EPSILON){console.log(`    → 収束 (ΔH≤ε かつ collapse)`);break;}
+      // 崩壊 = 採用なし → 停滞カウント
+      stagnantCount++;
+      if(epsStop&&deltaStop){console.log(`    → ε∧δ収束 (collapse)`);break;}
+      if(stagnantCount>=WIN){console.log(`    → W${WIN}プラトー (collapse連続)`);break;}
       continue;
     }
 
     if(res.ok){curSrc=fixed;curH=0;ok=true;codes=[];break;}
-    if(deltaH<=EPSILON){console.log(`    → 収束 (ΔH=${deltaH}≤ε=${EPSILON})`);break;}
+
+    // ε-δ 収束判定
+    if(epsStop&&deltaStop){
+      console.log(`    → ε∧δ収束 (ΔH=${deltaH}<ε=${EPS}, ΔH/H=${(deltaH/(curH||1)).toFixed(3)}<δ=${DELTA})`);
+      break;
+    }
+    if(epsStop){
+      // 絶対改善不足だが δ はまだ余裕あり → 停滞カウント増、採用はしない
+      stagnantCount++;
+      if(stagnantCount>=WIN){console.log(`    → W${WIN}プラトー (ε連続停滞)`);break;}
+      console.log(`    → 微小改善・継続 stagnant=${stagnantCount}/${WIN}`);
+      continue; // curSrc 更新せず再試行
+    }
+    // 十分な改善 (deltaH >= EPS) → 採用
     curSrc=fixed;curH=res.h;codes=res.codes;
+    stagnantCount=0;
   }
 
   const finalSem=evaluateSemantic(origSrc,curSrc);
