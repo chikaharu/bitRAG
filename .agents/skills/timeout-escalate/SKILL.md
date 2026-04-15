@@ -1,11 +1,11 @@
 ---
 name: timeout-escalate
-description: タイムアウト付きでコマンドを実行し、タイムアウトするたびに5秒ずつ延長して最大60秒まで自動リトライするスキル。初回5秒、2回目10秒…と段階的に伸ばす。コマンドがタイムアウト以外で失敗した場合はリトライしない。Use when you need to run a command with escalating timeouts starting at 5s up to 60s.
+description: タイムアウト付きでコマンドを実行し、タイムアウトするたびに2倍ずつ延長して最大160秒まで自動リトライするスキル。5→10→20→40→80→160秒と倍増する。コマンドがタイムアウト以外で失敗した場合はリトライしない。Use when you need to run a command with escalating timeouts starting at 5s up to 160s.
 ---
 
 # timeout-escalate
 
-タイムアウトを 5 秒から始め、タイムアウトするたびに 5 秒ずつ加算しながら最大 60 秒まで繰り返しコマンドを実行するスキル。
+タイムアウトを 5 秒から始め、タイムアウトするたびに **2 倍** に増やしながら最大 160 秒まで繰り返しコマンドを実行するスキル。
 
 ## 挙動
 
@@ -13,19 +13,29 @@ description: タイムアウト付きでコマンドを実行し、タイムア�
 |------|------------|
 | 1    | 5 秒       |
 | 2    | 10 秒      |
-| 3    | 15 秒      |
-| …   | …          |
-| 12   | 60 秒      |
+| 3    | 20 秒      |
+| 4    | 40 秒      |
+| 5    | 80 秒      |
+| 6    | 160 秒     |
 
 - コマンドが **正常終了** → そこで終了（成功）
-- **タイムアウト** → タイムアウト値を +5 秒して再試行
+- **タイムアウト** → タイムアウト値を 2 倍にして再試行
 - **タイムアウト以外の失敗**（終了コード ≠ 124）→ 即座に中断してそのコードで終了
-- 60 秒でもタイムアウトした場合 → exit 124 で終了
+- 160 秒でもタイムアウトした場合 → exit 124 で終了
 
 ## 使い方
 
+### 方法1: スクリプトとして直接実行
+
 ```bash
 bash .agents/skills/timeout-escalate/run.sh <コマンド> [引数...]
+```
+
+### 方法2: source して関数として呼び出す
+
+```bash
+source .agents/skills/timeout-escalate/run.sh
+run_escalating <コマンド> [引数...]
 ```
 
 ### 例
@@ -34,11 +44,15 @@ bash .agents/skills/timeout-escalate/run.sh <コマンド> [引数...]
 # sleep コマンドで動作確認（7秒かかるコマンドを5秒→10秒で成功）
 bash .agents/skills/timeout-escalate/run.sh sleep 7
 
-# curl でリモートリソースを取得
-bash .agents/skills/timeout-escalate/run.sh curl -s https://example.com
+# node スクリプトの実行
+bash .agents/skills/timeout-escalate/run.sh node ensemble22.mjs
 
-# シェルコマンドを渡す場合は bash -c で括る
-bash .agents/skills/timeout-escalate/run.sh bash -c "echo hello && sleep 8"
+# source して関数として使う
+source .agents/skills/timeout-escalate/run.sh
+run_escalating node artifacts/bitrag/experiment-48/ensemble22.mjs
+
+# 複合コマンドは bash -c でラップ
+bash .agents/skills/timeout-escalate/run.sh bash -c "cd artifacts/bitrag/experiment-48 && node ensemble22.mjs"
 ```
 
 ## スクリプトの場所

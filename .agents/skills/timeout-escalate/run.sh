@@ -1,36 +1,53 @@
 #!/usr/bin/env bash
-# timeout-escalate: タイムアウトを5秒から始め、5秒ずつ増やしながら最大60秒まで繰り返す
+# timeout-escalate: 5→10→20→40→80→160 秒と 2 倍ずつ増やしながら実行する
 # 使い方: bash .agents/skills/timeout-escalate/run.sh <コマンド> [引数...]
+#         source .agents/skills/timeout-escalate/run.sh && run_escalating <コマンド> [引数...]
 
-set -euo pipefail
+set -uo pipefail
 
-if [ $# -eq 0 ]; then
-  echo "Usage: $0 <command> [args...]" >&2
-  exit 1
+# ── 関数定義 ──────────────────────────────────────────────────────────────────
+run_escalating() {
+  if [ $# -eq 0 ]; then
+    echo "[timeout-escalate] 使い方: run_escalating <コマンド> [引数...]" >&2
+    return 1
+  fi
+
+  local t=5
+  local max=160
+  local attempt=1
+
+  while true; do
+    echo "[timeout-escalate] 試行 ${attempt}: タイムアウト=${t}s → $*"
+    timeout "${t}" "$@"
+    local code=$?
+
+    if [ "${code}" -eq 0 ]; then
+      echo "[timeout-escalate] 成功 (試行=${attempt}, タイムアウト=${t}s)"
+      return 0
+    fi
+
+    if [ "${code}" -ne 124 ]; then
+      echo "[timeout-escalate] コマンド失敗 (終了コード=${code}、タイムアウト以外のため中断)" >&2
+      return "${code}"
+    fi
+
+    echo "[timeout-escalate] タイムアウト (${t}s 経過)"
+
+    if [ "${t}" -ge "${max}" ]; then
+      echo "[timeout-escalate] 最大タイムアウト ${max}s でも完了せず。中断。" >&2
+      return 124
+    fi
+
+    t=$(( t * 2 ))
+    attempt=$(( attempt + 1 ))
+  done
+}
+
+# ── スクリプトとして直接実行された場合 ────────────────────────────────────────
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  if [ $# -eq 0 ]; then
+    echo "使い方: $0 <コマンド> [引数...]" >&2
+    exit 1
+  fi
+  run_escalating "$@"
 fi
-
-TIMEOUT=5
-MAX_TIMEOUT=60
-STEP=5
-attempt=1
-
-while true; do
-  echo "[timeout-escalate] attempt ${attempt}: timeout=${TIMEOUT}s → $*"
-  if timeout "${TIMEOUT}" "$@"; then
-    echo "[timeout-escalate] succeeded (attempt=${attempt}, timeout=${TIMEOUT}s)"
-    exit 0
-  fi
-  exit_code=$?
-  # timeout(1) exits 124 on timeout; other codes = command failed (not retried)
-  if [ "${exit_code}" -ne 124 ]; then
-    echo "[timeout-escalate] command failed with exit code ${exit_code} (not a timeout). Aborting." >&2
-    exit "${exit_code}"
-  fi
-  echo "[timeout-escalate] timed out after ${TIMEOUT}s"
-  if [ "${TIMEOUT}" -ge "${MAX_TIMEOUT}" ]; then
-    echo "[timeout-escalate] reached max timeout (${MAX_TIMEOUT}s). Giving up." >&2
-    exit 124
-  fi
-  TIMEOUT=$(( TIMEOUT + STEP ))
-  attempt=$(( attempt + 1 ))
-done
