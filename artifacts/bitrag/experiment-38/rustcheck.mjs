@@ -10,8 +10,10 @@ import { writeFileSync, unlinkSync, existsSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 
-const UNRESOLVED_RE = /cannot find (type|module|value|trait|crate) [`']/;
-const PARSE_ERR_RE  = /^error(\[E\d+\])?: (?!cannot find)/m;
+// E0412: cannot find type `X`
+// E0433: failed to resolve: use of unresolved module or unlinked crate `X`
+// E0405: cannot find trait `X`   など → 全て「構文OK・外部参照」
+const UNRESOLVED_RE = /cannot find (type|module|value|trait|crate) [`']|failed to resolve: use of unresolved (module|crate)/;
 
 let _counter = 0;
 
@@ -20,8 +22,11 @@ export function rustTypeCheck(typeStr) {
   const file = join(tmpdir(), `${id}.rs`);
   const meta = join(tmpdir(), `${id}.d`);
 
-  // 単純ラッパー: 構文だけ見たいので fn のみ
-  const src = `#![allow(unused)]\nfn _chk() { let _: ${typeStr}; }\n`;
+  // ライフタイム名を型文字列から抽出して fn の generic パラメータに追加
+  const lifetimes = [...new Set((typeStr.match(/'[a-z_][a-z0-9_]*/g) ?? [])
+    .filter(l => l !== "'static"))];
+  const ltParams = lifetimes.length ? `<${lifetimes.join(',')}>` : '';
+  const src = `#![allow(unused)]\nfn _chk${ltParams}() { let _: ${typeStr}; }\n`;
   writeFileSync(file, src, 'utf-8');
 
   let stdout = '', stderr = '', exitCode = 0;
