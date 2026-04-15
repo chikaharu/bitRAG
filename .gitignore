@@ -50,3 +50,5 @@ Thumbs.db
 
 # Experiment artifacts (binaries/generated files)
 artifacts/bitrag/experiment-*/
+# E48 binary output (source lives in e48/ not experiment-48/)
+artifacts/bitrag/e48/target/
