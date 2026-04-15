@@ -6,3 +6,9 @@ id = "-B1TWKY95VXJthtjWrUQ9"
 uri = "file://artifacts/bitrag/auc_plot.svg"
 type = "image"
 title = "AUC軌跡グラフ — ensemble29 残件5件 (H(t)/H₀ & Penalty)"
+
+[[outputs]]
+id = "aXZVKpxMpdizYutHH9Y7m"
+uri = "file://artifacts/bitrag/REPORT_ensemble29.md"
+type = "text"
+title = "LLM-less 勾配降下法実験レポート — ensemble29-v3 (51/56)"
