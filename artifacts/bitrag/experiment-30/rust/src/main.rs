@@ -331,36 +331,31 @@ fn compress_sentences(
     let max_imp = pca_imp.iter().cloned().fold(0.0f32, f32::max);
     if max_imp > 0.0 { for v in pca_imp.iter_mut() { *v /= max_imp; } }
 
-    // ── greedy 選択 with optional adjacency continuity bonus ────
+    // ── greedy 選択 with branching-only adjacency bonus ────
     //
     // Mode B (plain):
     //   composite = idf_gain × (0.5 + 0.5 × pca_imp)
     //   → IDF gain = 0 の文は選択されない (構造が切れる)
     //
-    // Mode C (adjacency):
+    // Mode C (branching-only adjacency):
     //   composite = idf_gain × (0.5 + 0.5 × pca_imp)
     //             + γ × continuity × norm_idf
-    //   → 隣接ボーナス加算: 既選択文の隣接文は IDF=0 でも引き込まれる
-    //   norm_idf = Σ idf(g) for g in sent (文の総情報量)
-    //   continuity = Σⱼ∈selected A[si, j]
-    let gamma = if mode == Mode::Adjacency { 0.15f32 } else { 0.0f32 };
-
-    // 各文の総 IDF (正規化用)
-    let sent_total_idf: Vec<f32> = sent_bits.iter().map(|sb| {
-        (0..vocab.nw).map(|w| {
-            let base = w * 64; let mut s = 0.0f32; let mut bits = sb.words[w];
-            while bits != 0 { s += idf_lin[base + bits.trailing_zeros() as usize]; bits &= bits - 1; } s
-        }).sum()
-    }).collect();
+    //   → 分岐ボーナス: 既選択文と直線的につながる節ではなく、分岐点のみを強調
+    //   branching = 1.0 - maxⱼ∈selected A[si, j]
+    //   分岐が大きいほどスコア増加
+    let gamma = if mode == Mode::Adjacency { 0.18f32 } else { 0.0f32 };
 
     let mut remaining_q = qb.words.clone();
     let mut selected: Vec<usize> = Vec::new();
     let mut cum_q_idf = 0.0f32;
 
     loop {
-        // continuity bonus for each candidate
-        let continuity: Vec<f32> = (0..n_sents).map(|si| {
-            selected.iter().map(|&sj| adjacency[si][sj]).sum::<f32>()
+        // branching bonus for each candidate
+        let branching: Vec<f32> = (0..n_sents).map(|si| {
+            let best_adj = selected.iter()
+                .map(|&sj| adjacency[si][sj])
+                .fold(0.0f32, f32::max);
+            1.0 - best_adj
         }).collect();
 
         // 未選択かつ gain > 0 の候補をスコアで並べる
@@ -373,9 +368,9 @@ fn compress_sentences(
                     while bits != 0 { s += idf_lin[base + bits.trailing_zeros() as usize]; bits &= bits - 1; } s
                 }).sum();
                 // Mode B: 乗法 (IDF=0 の文は選択不可)
-                // Mode C: 加法隣接ボーナス (IDF=0 でも隣接なら文脈として引き込む)
+                // Mode C: 加法分岐ボーナス (直線継続より分岐を優先)
                 let composite = idf_gain * (0.5 + 0.5 * pca_imp[si])
-                    + gamma * continuity[si] * sent_total_idf[si];
+                    + gamma * branching[si] * (1.0 + pca_imp[si]);
                 (si, composite)
             })
             .collect();
