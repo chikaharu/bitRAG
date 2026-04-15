@@ -46,7 +46,12 @@ function hasRealMain(src) {
   }
   return false;
 }
-function verify(src, edition) {
+// H(fix|src) = ∞ iff src is empty/trivial (no information preserved)
+function hMax(src, refSrc) {
+  return src.trim().length < Math.max(20, (refSrc?.length ?? 0) * 0.1);
+}
+function verify(src, edition, refSrc) {
+  if (hMax(src, refSrc)) return {ok:false, codes:['H_MAX'], h:Infinity};
   const ct = hasRealMain(src) ? 'bin' : 'lib';
   const tmp = join(tmpdir(),`e4_${process.pid}_${Date.now()}.rs`);
   writeFileSync(tmp, src, 'utf-8');
@@ -60,7 +65,7 @@ function verify(src, edition) {
     codes=[...new Set([...s.matchAll(/error\[E(\d+)\]/g)].map(m=>`E${m[1]}`))];
   }
   try{unlinkSync(tmp);unlinkSync(tmp+'.meta');}catch{}
-  return {ok,codes};
+  return {ok, codes, h: ok ? 0 : Infinity};
 }
 function getRustcError(src, edition) {
   const ct = hasRealMain(src) ? 'bin' : 'lib';
@@ -137,9 +142,7 @@ const results = await Promise.all(targets.map(async f => {
 
   try {
     const fixed = await fixWithLLM(src, errorMsg, ragHits, f);
-    // 空ファイルは lib として通るが意味のある修正ではない
-    if (fixed.trim().length < 20) return {f, ok:false, codes:['EMPTY'], err:'empty output'};
-    const {ok, codes} = verify(fixed, edition);
+    const {ok, codes, h} = verify(fixed, edition, src); // h=0 or Infinity
     return {f, ok, codes, fixed, qTypes, fictiveUsed: ragHits.filter(r=>r.fictive).length};
   } catch(e) {
     return {f, ok:false, codes:['API_ERR'], err:e.message};
