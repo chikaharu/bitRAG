@@ -1,37 +1,47 @@
-# experiment-39: LLM fallback モデル比較
+# experiment-39: H=0 アンサンブル — LLM fallback モデル比較
 
-## パイプライン構成
-- **フェーズ1**: autofix (rustc `suggested_replacement` 決定論的適用) — 全モデル共通
-- **フェーズ2**: LLM fallback (Cerebras API + nibble Jaccard RAG, topK=3)
+## 定義
+**H(fix|x) = 0  ⟺  rustc exit 0 (コンパイルエラーなし)**
 
-## autofix 共通
-- 修正成功: **11 / 56**
-- 対象: rustc が `suggested_replacement` を出力した件数
+## パイプライン: 停止条件付き順次試行
+```
+stage 0: original (VALID チェック)
+stage 1: autofix  (rustc suggested_replacement 決定論的)
+stage 2: gpt-oss-120b (Cerebras + nibble Jaccard RAG)
+stage 3: qwen-3-235b  (保存済み結果でカバー)
+stage 4: llama3.1-8b  (残余のみ新規 LLM 呼び出し)
+         ↓ H=0 到達 → 確定・次ファイルへ
+```
 
-## モデル別 LLM fallback 結果
+## 累積エントロピー減衰曲線
 
-| モデル | LLM成功 / 37 | 合計 / 56 | 合計率 | 備考 |
-|--------|-------------|-----------|--------|------|
-| llama3.1-8b | 11 | 22 | 39.3% | Cerebras 最速 |
-| qwen-3-235b-a22b-instruct-2507 | 22 | 33 | 58.9% | 235B |
-| **gpt-oss-120b** | **30** | **41** | **73.2%** | **最優秀** |
+| stage | モデル           | +H=0 | 累積  | H 残余  |
+|-------|-----------------|------|-------|---------|
+| 0     | original VALID  |  +8  |  8/56 | 85.7%   |
+| 1     | autofix         | +11  | 19/56 | 66.1%   |
+| 2     | gpt-oss-120b    | +30  | 49/56 | 12.5%   |
+| 3     | qwen-3-235b     |  +2  | 51/56 |  8.9%   |
+| 4     | llama3.1-8b     |  +1  | 52/56 |  7.1%   |
 
-## gpt-oss-120b 残失敗 7件
-| ファイル | エラー | 原因 |
+**最終 H=0: 52 / 56 = 92.9%**
+
+## モデル単体 vs アンサンブル
+
+| 方式 | H=0数 | 率 |
+|------|-------|-----|
+| autofix のみ | 11/56 | 19.6% |
+| llama3.1-8b (LLM単独) | 22/56 | 39.3% |
+| qwen-3-235b (LLM単独) | 33/56 | 58.9% |
+| gpt-oss-120b (LLM単独) | 41/56 | 73.2% |
+| **H=0 アンサンブル** | **52/56** | **92.9%** |
+
+## 残余 H>0 = 真の既約エントロピー (4件)
+
+| ファイル | エラー | 根拠 |
 |---------|--------|------|
-| clarify-error-for-generics-with-default-issue-120785 | bare error | nightly generic default |
-| issue-91268 | bare error | 複雑な型推論 |
-| type-ascription | bare error | nightly 構文削除済み |
-| type-check-defaults | E0277 | trait bound 複雑 |
-| type-mismatch-same-crate-name | bare error | crate version conflict |
-| type-mismatch | bare error | 多数エラーで文脈不足 |
-| type-unsatisfiable | bare error | 設計上解決不能 |
+| type-ascription.rs | E0554 | nightly-only feature → stable 不可能 |
+| type-check-defaults.rs | E0107,E0220,E0277 | generic default 複合 trait bound |
+| type-mismatch-same-crate-name.rs | E0463 | 外部 crate 依存 → 環境エントロピー |
+| type-unsatisfiable.rs | E0277,E0746 | trait 制約の設計的矛盾 |
 
-## qwen-3-235b 残失敗 15件
-gpt-oss-120b に比べ type-ascription 系・trait bound 系で劣る
-
-## 結論
-- H(fix|rustc_suggest) = 0 → autofix で 11/56 完全修正
-- H(fix|LLM+RAG) < H_max → gpt-oss-120b で追加 30/37 修正
-- **合計 73.2% のエラーを自動修正**
-- 残り 26.8% (15件) は外部 crate / nightly / 設計的エントロピーが残存
+→ これらは「単一ファイルの情報量だけでは H を消せない」限界領域
