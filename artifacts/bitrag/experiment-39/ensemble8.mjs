@@ -44,7 +44,7 @@ mkdirSync(OUT_DIR, { recursive: true });
 
 const client   = new OpenAI({ baseURL:'https://api.cerebras.ai/v1', apiKey: process.env.CEREBRAS_API_KEY });
 const MODEL    = 'gpt-oss-120b';
-const MAX_ROUNDS = 8;
+const MAX_ROUNDS = 20;
 const EPS   = 1;    // ε: 絶対改善閾値 (エラー数)
 const DELTA = 0.10; // δ: 相対改善率閾値
 const WIN   = 3;    // プラトー検出ウィンドウ幅 (連続停滞ラウンド数)
