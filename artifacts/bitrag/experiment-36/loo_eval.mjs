@@ -178,7 +178,7 @@ const files = collectRs(DIR);
 const texts = files.map(f => readFileSync(f, 'utf-8'));
 
 // フォールバック解決
-function buildResolver(knownSet, typeVocab, typeList, typeStrById, valVocab, valList) {
+function buildResolver(knownSet, realKnownSet, typeVocab, typeList, typeStrById, valVocab, valList) {
   const RUST_ID = typeVocab.get(nibHex('rust', 6));
   const typeBitsets = typeStrById.map(t => t ? typeGramBits(t) : null);
   const valBitsets  = valList.map(h => valGramBits(h));
@@ -209,15 +209,20 @@ function buildResolver(knownSet, typeVocab, typeList, typeStrById, valVocab, val
   return function resolve(e) {
     if (e.kind === 'param' || e.kind === 'field') return 'skip';
     const tid = e.tid, vid = e.vid;
-    const try_ = (t, v) => t !== undefined && v !== undefined && knownSet.has((t << 20) | v);
+    const inReal = (t, v) => t !== undefined && v !== undefined && realKnownSet.has((t << 20) | v);
+    const inFull = (t, v) => t !== undefined && v !== undefined && knownSet.has((t << 20) | v);
 
-    if (try_(tid, vid)) return 'exact';
-    if (try_(RUST_ID, vid)) return 'rust_fb';
+    // ① real corpus hit
+    if (inReal(tid, vid)) return 'exact';
+    // ①' 虚構挿入ヒット (knownSet にあるが realKs にない)
+    if (inFull(tid, vid)) return 'fictive';
+
+    if (inReal(RUST_ID, vid) || inFull(RUST_ID, vid)) return 'rust_fb';
     const nt = nearestType(e.typeStr);
-    if (nt.id >= 0 && try_(nt.id, vid)) return 'type_sim';
+    if (nt.id >= 0 && inFull(nt.id, vid)) return 'type_sim';
     const nv = nearestVal(e.valHex);
-    if (tid !== undefined && nv.id >= 0 && try_(tid, nv.id)) return 'val_sim';
-    if (nt.id >= 0 && nv.id >= 0 && nt.sim >= 0.25 && nv.sim >= 0.25 && try_(nt.id, nv.id)) return 'both_sim';
+    if (tid !== undefined && nv.id >= 0 && inFull(tid, nv.id)) return 'val_sim';
+    if (nt.id >= 0 && nv.id >= 0 && nt.sim >= 0.25 && nv.sim >= 0.25 && inFull(nt.id, nv.id)) return 'both_sim';
     return 'alien';
   };
 }
@@ -278,18 +283,19 @@ function buildKnownSet(excludeIdx) {
     if (!vbt.has(t)) vbt.set(t, new Set());
     vbt.get(t).add(v);
   }
+  const realKs = new Set(ks);   // 虚構挿入前のスナップショット
   fictivalInsertion(ks, tbs, vbt);
 
-  return { ks, tv, tl, vv, vl, tsb };
+  return { ks, realKs, tv, tl, vv, vl, tsb };
 }
 
 let totalEntries = 0, totalAlien = 0;
-const byStatus = { exact:0, rust_fb:0, type_sim:0, val_sim:0, both_sim:0, alien:0 };
+const byStatus = { exact:0, fictive:0, rust_fb:0, type_sim:0, val_sim:0, both_sim:0, alien:0 };
 const fileResults = [];
 
 for (let i = 0; i < files.length; i++) {
-  const { ks, tv, tl, vv, vl, tsb } = buildKnownSet(i);
-  const resolve = buildResolver(ks, tv, tl, tsb, vv, vl);
+  const { ks, realKs, tv, tl, vv, vl, tsb } = buildKnownSet(i);
+  const resolve = buildResolver(ks, realKs, tv, tl, tsb, vv, vl);
 
   // テスト: ファイル i の entries (ローカル語彙で再生成)
   const tv2 = new Map(tv), tl2 = [...tl], vv2 = new Map(vv), vl2 = [...vl];
