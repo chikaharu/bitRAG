@@ -377,3 +377,43 @@ for (const [k, v] of Object.entries(byStatus)) {
               : k;
   console.log(`  [${tag}] ${label.padEnd(14)} ${v.toString().padStart(4)}  (${pct(v)}%)`);
 }
+
+// ── ペアワイズ類似度行列 M と冪乗 ─────────────────────────
+// カテゴリ: 00=0, 01=1, 10=2, 11=3 (2-bit)
+// M[i][j] = 1 - popcount(i XOR j) / 2  (ハミング類似度)
+{
+  const CATS = ['00','01','10','11'];
+  const N = 4;
+
+  function popcount2(v) { return (v & 1) + ((v >> 1) & 1); }
+  function buildM() {
+    return Array.from({length:N}, (_,i) =>
+      Array.from({length:N}, (_,j) => 1 - popcount2(i ^ j) / 2));
+  }
+  function matMul(A, B) {
+    return Array.from({length:N}, (_,i) =>
+      Array.from({length:N}, (_,j) =>
+        A[i].reduce((s, _, k) => s + A[i][k] * B[k][j], 0)));
+  }
+  function printMat(M, name) {
+    const f = v => v.toFixed(4).padStart(8);
+    console.log(`\n  ${name}  (行=i, 列=j)        ${CATS.map(c => c.padStart(8)).join('')}`);
+    for (let i = 0; i < N; i++)
+      console.log(`  ${CATS[i]}  ${M[i].map(f).join('')}`);
+  }
+
+  const M1 = buildM();
+  const M2 = matMul(M1, M1);
+  const M3 = matMul(M2, M1);
+  const M4 = matMul(M2, M2);
+
+  printMat(M1, 'M¹');
+  printMat(M2, 'M²');
+  printMat(M3, 'M³');
+  printMat(M4, 'M⁴');
+
+  // 固有値: λ=2 (×1), λ=1 (×2), λ=0 (×1)
+  // M^k = (2^k/4)*J + (1/2)*I + (-1)^k*(1/4)*K  ← 解析解
+  console.log('\n  固有値: λ=[2, 1, 1, 0]');
+  console.log('  M^k 収束: k→∞ で (1/4)*J (全要素0.25の行列)');
+}
