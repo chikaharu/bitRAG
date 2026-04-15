@@ -211,16 +211,42 @@ function oneEdits(tok){
   return [...edits];
 }
 
+function popcount32(x){
+  x-=(x>>>1)&0x55555555;
+  x=(x&0x33333333)+((x>>>2)&0x33333333);
+  return (((x+(x>>>4))&0x0f0f0f0f)*0x01010101)>>>24;
+}
+
+function tokenBits(tok){
+  return makeGramBits(nibHex(tok,6));
+}
+
+function batchTokenUpdates(tok, targetBits){
+  const origBits=tokenBits(tok);
+  const scored=[];
+  for(const edited of oneEdits(tok)){
+    if(edited.length>tok.length+4||edited.length<1) continue;
+    const editBits=tokenBits(edited);
+    let delta=0;
+    for(let i=0;i<32;i++){
+      delta+=popcount32(editBits[i]&targetBits[i])-popcount32(origBits[i]&targetBits[i]);
+    }
+    if(delta>0) scored.push({edited, delta});
+  }
+  scored.sort((a,b)=>b.delta-a.delta);
+  return scored;
+}
+
 // ── 1ステップ勾配降下 (popcount+shift 最適化) ─────────────
 /**
  * 1) target の preShift を計算 (各シフト済みビット列をキャッシュ)
- * 2) エラー行トークン × 1文字編集 → shiftDelta で高速ランク
- *    delta = Σ_s w_s·[ac(edit,shift_s) − ac(orig,shift_s)]  (整数演算のみ)
+ * 2) エラー行トークンをまとめて走査し、bit更新量を popcount で一括評価
  * 3) 上位 TOP_COMPILE のみコンパイル + L 評価
  */
 function gradStep(src, errSpans, brokenSrc, edition, target){
   const lines=src.split('\n');
-  const shiftedTgt=preShift(target);  // ← 一度だけ計算; 全候補で再利用
+  const shiftedTgt=preShift(target);
+  const targetBits=shiftedTgt[0];
 
   const lineSet=errSpans.length
     ? [...new Set(errSpans.map(sp=>sp.line).filter(l=>l>=0&&l<lines.length))]
@@ -232,13 +258,8 @@ function gradStep(src, errSpans, brokenSrc, edition, target){
     let m;
     while((m=tokRe.exec(lines[li]))){
       const tok=m[0];
-      const origBits=makeGramBits(nibHex(tok,6));
-      for(const edited of oneEdits(tok)){
-        if(edited.length>tok.length+4||edited.length<1) continue;
-        const editBits=makeGramBits(nibHex(edited,6));
-        // ── 高速 delta: popcount+shift, 浮動小数なし ──
-        const delta=shiftDelta(editBits, origBits, shiftedTgt);
-        if(delta>0) preCandidates.push({li, col:m.index, tok, edited, editBits, origBits, delta});
+      for(const {edited, delta} of batchTokenUpdates(tok, targetBits)){
+        preCandidates.push({li, col:m.index, tok, edited, delta});
       }
     }
   }
