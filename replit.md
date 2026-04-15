@@ -162,7 +162,8 @@ ensemble → ensemble2 → sequential → ensemble4..8 → ensemble9
 **フェーズ B: GD + lint 緩和補助ヒューリスティック** (LINT_FLIP=true)
 | 実験 | アルゴリズム | ✓/56 |
 |------|-------------|------|
-| experiment-42 ensemble15 | 局所 GD + `#![deny]→#![allow]` lint 緩和 | **51** |
+| experiment-42 ensemble15 | 局所 GD + lint 緩和 | **51** |
+| experiment-42 ensemble16 | マルチフレーム top-k (W=2/4/8/12) + lint 緩和 | **51** |
 
 ### 残り 5 件の分析 (構造的修正不可)
 | ファイル | 原因 |
