@@ -15,8 +15,8 @@ const OUT_DIR  = './fixed_llm';
 mkdirSync(OUT_DIR, { recursive: true });
 
 const client = new OpenAI({
-  baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-  apiKey:  process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+  baseURL: 'https://api.cerebras.ai/v1',
+  apiKey:  process.env.CEREBRAS_API_KEY,
 });
 
 // ── nibble ユーティリティ (experiment-36 と同一) ────────────
@@ -138,13 +138,17 @@ ${src.slice(0,1200)}
 ## 参考: 類似する正常な Rust コード (RAG)
 ${ragContext}`;
 
-  const response = await client.responses.create({
-    model: 'gpt-5.2-codex',
-    input: prompt,
-    max_output_tokens: 1200,
+  const response = await client.chat.completions.create({
+    model: 'llama3.1-8b',
+    messages: [{ role: 'user', content: prompt }],
+    max_tokens: 1200,
+    temperature: 0,
   });
 
-  return response.output_text ?? '';
+  const raw = response.choices[0]?.message?.content ?? '';
+  // Markdown コードブロック (```rust ... ``` or ``` ... ```) を抽出
+  const codeMatch = raw.match(/```(?:rust)?\n?([\s\S]*?)```/);
+  return codeMatch ? codeMatch[1].trim() : raw.trim();
 }
 
 // ── 検証 ────────────────────────────────────────────────────
