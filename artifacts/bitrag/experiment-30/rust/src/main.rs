@@ -127,21 +127,35 @@ fn split_sentences(text: &str) -> Vec<&str> {
     result
 }
 
-// ── 隣接行列構築 ─────────────────────────────────────────────────
-// 隣接行列: 対角に対して平行 (ブロック対角)
-// A[i,j] ≠ 0 ⟺ 同文書内 (|i-j| 問わず、文書内全ペアを結合)
-// → 各文書ブロックが完全グラフ、異文書間=0
-// 距離スケール: w = α × (1 - dist_norm) + (1-α) × jaccard
-//   dist_norm = |i-j| / max_doc_len  ← 近いほど重いが遠くてもゼロにはならない
-fn build_adjacency(
-    sentences: &[(&str, usize)], // (text, doc_idx)
+// ── グラフラプラシアン構築 ─────────────────────────────────────────
+//
+//  Step 1: 重み付き隣接行列 A (ブロック対角、同文書内線形減衰)
+//    A[i,j] = α(1 - |i-j|/doc_len) + (1-α)·jaccard   if 同文書
+//             0                                         otherwise
+//
+//  Step 2: 次数行列  D[i] = Σⱼ A[i,j]
+//
+//  Step 3: 非正規化ラプラシアン  L = D - A
+//    L[i,i]  =  D[i]          (対角 = 次数)
+//    L[i,j]  = -A[i,j]        (非対角 ≤ 0)
+//
+//  Step 4: 対称正規化ラプラシアン  L_sym = D^{-1/2} L D^{-1/2}
+//    L_sym[i,i]  = 1.0
+//    L_sym[i,j]  = -A[i,j] / sqrt(D[i]·D[j])   (≤ 0)
+//
+//  呼び出し側は connectivity[i,j] = -L_sym[i,j] ≥ 0 を使う
+//  (隣接度の次数正規化版; 自己ループ = 1.0, 弱連結 ≈ 0)
+//
+//  戻り値: (L_sym の Vec<Vec<f32>>,  次数ベクトル D)
+fn build_laplacian(
+    sentences: &[(&str, usize)],
     sent_bits: &[DocBits],
-    alpha: f32, // seq 重みの割合
-) -> Vec<Vec<f32>> {
+    alpha: f32,
+) -> (Vec<Vec<f32>>, Vec<f32>) {
     let n = sentences.len();
-    let mut a = vec![vec![0.0f32; n]; n];
 
-    // 文書ごとの最大長を計算
+    // ── Step 1: 隣接行列 A ──────────────────────────────────────
+    let mut a = vec![vec![0.0f32; n]; n];
     let mut doc_lens: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     for &(_, di) in sentences { *doc_lens.entry(di).or_default() += 1; }
 
@@ -149,24 +163,36 @@ fn build_adjacency(
         for j in (i + 1)..n {
             let (_, di) = sentences[i];
             let (_, dj) = sentences[j];
-
-            // 同一文書内のみ
             if di != dj { continue; }
-
             let doc_len = *doc_lens.get(&di).unwrap_or(&1) as f32;
             let dist = (i as isize - j as isize).unsigned_abs() as f32;
-            let dist_norm = (dist / doc_len).min(1.0);
-
-            // 距離が近いほど重いが、同文書内は全てゼロにならない
-            let seq_w = 1.0 - dist_norm;
+            let seq_w = 1.0 - (dist / doc_len).min(1.0);
             let jac_w = jaccard_bits(&sent_bits[i], &sent_bits[j]);
-
             let w = alpha * seq_w + (1.0 - alpha) * jac_w;
             a[i][j] = w;
             a[j][i] = w;
         }
     }
-    a
+
+    // ── Step 2: 次数ベクトル D ──────────────────────────────────
+    let degree: Vec<f32> = (0..n).map(|i| a[i].iter().sum::<f32>()).collect();
+
+    // ── Step 3+4: 正規化ラプラシアン L_sym ──────────────────────
+    let mut l_sym = vec![vec![0.0f32; n]; n];
+    for i in 0..n {
+        l_sym[i][i] = 1.0;  // 対角は常に 1
+        let di = degree[i];
+        if di < 1e-9 { continue; }
+        for j in 0..n {
+            if i == j { continue; }
+            let dj = degree[j];
+            if dj < 1e-9 { continue; }
+            // L_sym[i,j] = -A[i,j] / sqrt(D[i]·D[j])  ≤ 0
+            l_sym[i][j] = -a[i][j] / (di * dj).sqrt();
+        }
+    }
+
+    (l_sym, degree)
 }
 
 // ── nonce mask ──────────────────────────────────────────────────
@@ -305,17 +331,19 @@ fn compress_sentences(
     let n_active = active_grams.len();
     if n_active == 0 { return (vec![], 0.0); }
 
-    // ── 隣接行列 & 度数 (Branching / Continuity) ────────────────
-    let adjacency = if mode != Mode::Plain {
-        build_adjacency(all_sentences, sent_bits, 0.7)
+    // ── グラフラプラシアン & 次数 (Branching / Continuity) ───────
+    // l_sym[i,j] = -A[i,j]/√(D[i]·D[j]) ≤ 0  (非対角)
+    // l_sym[i,i] = 1.0  (対角)
+    // connectivity[i,j] = -l_sym[i,j] ≥ 0  ← 使用時は符号反転
+    let (l_sym, degree) = if mode != Mode::Plain {
+        build_laplacian(all_sentences, sent_bits, 0.7)
     } else {
-        vec![vec![0.0f32; n_sents]; n_sents]
+        (vec![vec![0.0f32; n_sents]; n_sents], vec![0.0f32; n_sents])
     };
 
-    let degree: Vec<f32> = (0..n_sents).map(|i| adjacency[i].iter().sum()).collect();
-
     // ── IDF 重み付き gram×文 行列 ────────────────────────────────
-    // Continuity: 度数で列をスケール M_adj[g,s] = M[g,s] × √(1 + degree[s])
+    // Continuity: ラプラシアン次数で列をスケール M[g,s] × √(1 + D[s])
+    // D[s] = Σⱼ A[s,j] — 文書内でよく連結された節ほど大きな重み
     let mut mat = vec![0.0f32; n_active * n_sents];
     for (ri, &gi) in active_grams.iter().enumerate() {
         let w = gi / 64; let b = gi % 64;
@@ -348,15 +376,15 @@ fn compress_sentences(
     //   composite = idf_gain × (0.5 + 0.5 × pca_imp)
     //
     // Mode C (branching):
-    //   branching(s) = 1 - max_j A[s,j]  ← 既選択から遠いほど高スコア
+    //   conn[si,sj] = -L_sym[si,sj]  (正規化接続度 ≥ 0)
+    //   branching(s) = 1 - max_j conn[s,j]  ← 次数正規化後の孤立度
     //   composite = idf_gain × (0.5 + 0.5 × pca_imp)
     //             + γ_b × branching(s) × (1 + pca_imp(s))
     //
     // Mode D (continuity):
-    //   continuity(s) = Σⱼ A[s,j]  ← 既選択に近いほど高スコア
+    //   continuity(s) = Σⱼ conn[s,j]  ← 正規化接続度の総和
     //   composite = idf_gain × (0.5 + 0.5 × pca_imp)
     //             + γ_c × continuity(s) × (1 + pca_imp(s))
-    //   → IDF=0 の節も隣接選択済み節があれば引き込まれる
     let gamma_branch = if mode == Mode::Branching  { 0.18f32 } else { 0.0f32 };
     let gamma_cont   = if mode == Mode::Continuity { 0.15f32 } else { 0.0f32 };
 
@@ -365,16 +393,20 @@ fn compress_sentences(
     let mut cum_q_idf = 0.0f32;
 
     loop {
-        // 隣接スコア計算
+        // 接続度スコア: conn[si,sj] = -L_sym[si,sj] ≥ 0
         let adj_score: Vec<f32> = (0..n_sents).map(|si| {
             match mode {
                 Mode::Plain => 0.0,
                 Mode::Branching => {
-                    let best = selected.iter().map(|&sj| adjacency[si][sj]).fold(0.0f32, f32::max);
-                    1.0 - best  // 既選択から遠いほど高い
+                    // 次数正規化済み最大接続度 — 低いほど孤立 → 高スコア
+                    let best = selected.iter()
+                        .map(|&sj| -l_sym[si][sj])  // -L_sym ≥ 0
+                        .fold(0.0f32, f32::max);
+                    1.0 - best
                 }
                 Mode::Continuity => {
-                    selected.iter().map(|&sj| adjacency[si][sj]).sum::<f32>()  // 既選択に近いほど高い
+                    // 既選択との正規化接続度の総和
+                    selected.iter().map(|&sj| -l_sym[si][sj]).sum::<f32>()
                 }
             }
         }).collect();
@@ -498,17 +530,20 @@ fn main() {
 
         let original_chars: usize = retrieved.iter().map(|(_, t, _, _, _)| t.chars().count()).sum();
 
-        // ── 隣接行列を表示 ──────────────────────────────────────
-        let adj = build_adjacency(&all_sentences, &sent_bits, 0.7);
-        println!("\n  ── 隣接行列 A[i,j] (α=0.7 seq + 0.3 gram) ──");
+        // ── グラフラプラシアン L_sym を表示 ──────────────────────
+        let (l_vis, _deg_vis) = build_laplacian(&all_sentences, &sent_bits, 0.7);
+        println!("\n  ── L_sym[i,j]  (conn=-L_sym ≥ 0 が接続度) ──");
         print!("        ");
-        for si in 0..n_sents { print!(" s{:<3}", si + 1); }
+        for si in 0..n_sents { print!(" s{:<5}", si + 1); }
         println!();
         for si in 0..n_sents {
             print!("    s{}: ", si + 1);
             for sj in 0..n_sents {
-                if si == sj { print!("  ─  "); }
-                else { print!(" {:.2}", adj[si][sj]); }
+                if si == sj { print!("  1.00 "); }
+                else {
+                    // 接続度 conn = -L_sym ≥ 0 を表示
+                    print!(" {:+.2} ", l_vis[si][sj]);
+                }
             }
             let (text, doc_idx) = all_sentences[si];
             println!("  [doc{}] 「{}」", doc_idx + 1, shorten(text, 20));
