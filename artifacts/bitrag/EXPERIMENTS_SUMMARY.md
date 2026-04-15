@@ -799,3 +799,48 @@ bloom→exact K=20: Prec@10=1.000、全体 7.3× 高速化 (30106µs → 4133µs
   - ≥ 95%: bloom top-1 gram 借用 → 拡張クエリで PPR → M^1 虚構挿入マージ
 
 **実装**: 50行 main() + `oov_rate()` + `oov_virtual_shift()` in bitrag-core/bloom.rs
+
+---
+
+## E46: 虚構挿入×仮想トークン × 類似度行列冪乗 × シフト × ポップカウント (採択)
+
+**問い**: popcount(bloom_jacc) + shift_idf を組み合わせた文書類似度行列 S_aug を伝播行列として使うと、E44の gram共起行列 M_idf と比べてどうか？
+
+**統合フレームワーク**:
+```
+S_aug[i][j] = 0.65·bloom_jacc(dᵢ,dⱼ) + 0.35·shift_idf(dᵢ,dⱼ)   ← popcount ベース
+q_virtual   = [jacc(q, dᵢ)]                                       ← 虚構挿入
+score       = PPR(q_virtual, S_aug^k, λ=0.85)                     ← 冪乗伝播
+```
+
+**結果**:
+| 戦略 | 平均 Prec@10 |
+|---|---|
+| E46-B: PPR(S¹_aug) | **1.000** |
+| E46-B: PPR(S²_aug) | **1.000** |
+| E46-B: PPR(S⁴_aug) | **1.000** |
+| E46-A: q·S¹⁰ (純冪乗) | 0.120 (信号希釈) |
+| E44 PPR(M_idf) 参照 | **1.000** |
+
+**OOV 虚構挿入デモ**:
+| シナリオ | 仮想tok | base score | aug score |
+|---|---|---|---|
+| in-vocab (48%) | 0 bit | 0.061 | 0.061 |
+| 部分OOV (89%) | 0 bit | 0.024 | 0.024 |
+| 完全OOV (100%) | +68 bit | 0.028 | **0.667** (24×) |
+
+**H46 (採択)**:
+1. **PPR不可欠**: 純冪乗 S^10 は信号希釈で Prec@10=0.12、PPR(λ=0.85) は常に必要
+2. **伝播行列の等価性**: PPR(S_aug) は PPR(M_idf) と同等の精度 (Prec@10=1.000)  
+   → 文書空間類似度行列でも gram共起行列でも PPR は等しく機能する
+3. **シフト情報の役割**: S_aug の shift_idf 成分 (β=0.35) が OOV 近傍をスムーズ化
+4. **完全OOV救済**: bloom OR 合成 (仮想トークン) + PPR(S_aug) = score 24× 改善
+5. **冪乗の意味**: S^k は「k ホップ先の文書ご近所」; S^∞ は全文書に均一収束 → k=1,2,4 で PPR する方が局所性を保持
+
+**完全最強アルゴリズム (E46 版)**:
+```
+OOV率 < 95%: q_vec = jacc(q, docs) → PPR(S_aug または M_idf, λ=0.85) → top-50 exact
+OOV率 ≥ 95%: q_bloom |= anchor_bloom (仮想トークン) → PPR(S_aug) → top-50 exact
+```
+
+**計算コスト**: S_aug 構築 50ms + S^k 3ms (n=210); スケール時はスパース近似推奨
