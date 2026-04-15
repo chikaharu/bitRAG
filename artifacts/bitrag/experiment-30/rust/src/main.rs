@@ -128,35 +128,34 @@ fn split_sentences(text: &str) -> Vec<&str> {
 }
 
 // ── 隣接行列構築 ─────────────────────────────────────────────────
+// 隣接行列: 対角に対して垂直 (第1オフ対角) のみ非ゼロ
+// A[i,j] ≠ 0 ⟺ 同文書内 AND |i-j| = 1 (直接隣接節のみ)
+// 距離減衰なし — step 関数: 隣=α+(1-α)×jac, それ以外=0
 fn build_adjacency(
     sentences: &[(&str, usize)], // (text, doc_idx)
     sent_bits: &[DocBits],
     alpha: f32, // seq 重みの割合
-    decay: f32, // 距離減衰係数
 ) -> Vec<Vec<f32>> {
     let n = sentences.len();
     let mut a = vec![vec![0.0f32; n]; n];
 
     for i in 0..n {
-        for j in (i + 1)..n {
-            let (_, di) = sentences[i];
-            let (_, dj) = sentences[j];
+        // |i-j|=1 の隣接ペアのみ処理
+        let j = i + 1;
+        if j >= n { continue; }
 
-            // 逐次近接重み (同一文書内のみ)
-            let seq_w = if di == dj {
-                let dist = (i as isize - j as isize).unsigned_abs() as f32;
-                (-(dist - 1.0) * decay).exp() // 隣接=1.0, 1離=exp(-decay), ...
-            } else {
-                0.0
-            };
+        let (_, di) = sentences[i];
+        let (_, dj) = sentences[j];
 
-            // gram Jaccard 意味的近接
-            let jac_w = jaccard_bits(&sent_bits[i], &sent_bits[j]);
+        // 同一文書内の直接隣接のみ
+        if di != dj { continue; }
 
-            let w = alpha * seq_w + (1.0 - alpha) * jac_w;
-            a[i][j] = w;
-            a[j][i] = w;
-        }
+        // gram Jaccard (意味的一致)
+        let jac_w = jaccard_bits(&sent_bits[i], &sent_bits[j]);
+
+        let w = alpha + (1.0 - alpha) * jac_w; // seq_w = 1.0 固定
+        a[i][j] = w;
+        a[j][i] = w;
     }
     a
 }
@@ -299,7 +298,7 @@ fn compress_sentences(
 
     // ── 隣接行列 & 度数 (Branching / Continuity) ────────────────
     let adjacency = if mode != Mode::Plain {
-        build_adjacency(all_sentences, sent_bits, 0.7, 1.0)
+        build_adjacency(all_sentences, sent_bits, 0.7)
     } else {
         vec![vec![0.0f32; n_sents]; n_sents]
     };
@@ -491,7 +490,7 @@ fn main() {
         let original_chars: usize = retrieved.iter().map(|(_, t, _, _, _)| t.chars().count()).sum();
 
         // ── 隣接行列を表示 ──────────────────────────────────────
-        let adj = build_adjacency(&all_sentences, &sent_bits, 0.7, 1.0);
+        let adj = build_adjacency(&all_sentences, &sent_bits, 0.7);
         println!("\n  ── 隣接行列 A[i,j] (α=0.7 seq + 0.3 gram) ──");
         print!("        ");
         for si in 0..n_sents { print!(" s{:<3}", si + 1); }

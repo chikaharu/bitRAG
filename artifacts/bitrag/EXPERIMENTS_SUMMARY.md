@@ -458,11 +458,14 @@ PCA importance(s) = Σ_k σ_k × |v_k[s]|
 
 **動機**: 実験29 の SVD は文を独立点として扱い、「〜ながら、〜た」の節跨ぎ依存が失われる
 
-**隣接行列**:
+**隣接行列 (第1オフ対角のみ)**:
 ```
-A[i,j] = α × seq(i,j) + (1-α) × jaccard_gram(i,j)
-  seq(i,j) = exp(-(|i-j|-1) × decay)  ← 同文書内連続, 異文書=0
-  α=0.7, decay=1.0
+A[i,j] = α + (1-α) × jaccard_gram(i,j)    if 同文書 AND |i-j| = 1
+         0.0                                otherwise
+
+→ 三重対角行列 (tridiagonal): 直接隣接節のみ非ゼロ
+  指数距離減衰なし — step 関数
+  α=0.7: seq 固定重み 0.7 + gram Jaccard 0〜0.3 の加重
 ```
 
 **3つの greedy スコア設計**:
