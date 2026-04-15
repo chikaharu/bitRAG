@@ -10,8 +10,8 @@ run_escalating() {
     return 1
   fi
 
-  local t=5
-  local max=160
+  local t=2
+  local max=120
   local attempt=1
 
   while true; do
@@ -37,6 +37,7 @@ run_escalating() {
     fi
 
     t=$(( t * 2 ))
+    if [ "${t}" -gt "${max}" ]; then t=${max}; fi
     attempt=$(( attempt + 1 ))
   done
 }
