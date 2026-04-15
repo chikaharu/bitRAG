@@ -1,4 +1,40 @@
-# bitRAG 実験まとめ（実験11〜36, E48, E49）
+# bitRAG 実験まとめ（実験11〜36, E48, E49〜E55）
+
+---
+
+## E55: experiment-55 / ensemble29 — 5種変異操作統合
+
+**スコア: 51/56** (退行なし、変異種拡張確認)
+
+### 変更点 (ensemble28 → ensemble29)
+
+| 変異種 | 説明 | 観測結果 |
+|--------|------|----------|
+| **sub** | 置換 rem→add | 引き続き主要変異 |
+| **snv** | 1文字変異ボーナス (edit-dist=1 に -1.0 オフセット) | verbose.rs で `[8:snv]SNV:res→ret` が選択 |
+| **ins** | error 行へのトークン行挿入 | type-unsatisfiable.rs で動作確認 |
+| **bwd** | error 行より前の直近トークン削除 | type-unsatisfiable.rs で試行 |
+| **fwd** | error 行より後の直近トークン削除 | typeid-consistency.rs で →max まで動作 |
+| **cnv** | inline 複製 (rem → rem rem) | 試行済み |
+
+### 高速化
+- `toksBits` / `uniqBits` を oracleStep 先頭で一括事前計算 (tokBits 呼び出し削減)
+- `pairScore` 関数でビット演算をインライン展開: rcf2Score/csScore を統合
+- `Float32Array.subarray()` でゼロコピー行取得
+- **rcf2Score バグ修正**: `unique[j%m]` → `toksBits[j*32..]` (正しい位置→ビット対応)
+
+### コードアーキテクチャ
+```
+候補 = { type, score, apply:(src)→newSrc|null, log }
+→ スコア昇順ソート → コンパイラオラクルで上位 MAX_CANDS=40 を評価
+```
+
+### 残り5件の現状
+- type-unsatisfiable.rs: H=2 →stop (ins/bwd は H 変化なし)
+- typeid-consistency.rs: H=3→H=2 →max (25ステップ完走、突破できず)
+- type-ascription.rs: H=2 →stop
+- type-check-defaults.rs: H=2 →stop
+- verbose.rs: H=2 →stop
 
 ---
 
