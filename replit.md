@@ -96,6 +96,51 @@ M²[q][j] = Σ_i M¹[q][i] × M_doc[i][j]  (OOV2ホップ伝播)
 
 ---
 
+## experiment-39: Rust コンパイルエラー自動修正パイプライン
+
+### 設定
+- **Dataset**: `experiment-38/rust_ui_dataset/` (56 .rs ファイル、全コンパイルエラー)
+- **Corpus**: `experiment-36/github_corpus/` (nibble gram 索引)
+- **実行ディレクトリ**: `artifacts/bitrag/experiment-39/`
+
+### 達成状況 (ensemble10時点)
+| 指標 | 値 |
+|------|-----|
+| H=0 達成 | 43/56 |
+| H_M-OK (condH≤0.5) | 22/56 |
+| ensemble10 新規解決 | 7/34対象 (H>0ファイルをbroken→fixで0ステップ解決) |
+
+### 損失関数 (確定)
+```
+L = α·H(compile) + β·H(fix_types | broken_types)
+H(fix|broken) = H_M(fix∪broken) − H_M(broken)   [条件付きエントロピー]
+α=10, β=1, θ=0.5
+```
+
+### 勾配降下アルゴリズム変遷
+| ensemble | 手法 | 結果 |
+|----------|------|------|
+| ensemble8 | LLM + ε-δ収束判定 | 10/10 H_M-collapse解決 |
+| ensemble9 | bitRAG top-k + ±2^k スイープ | 1/5 |
+| ensemble10 | popcount+shift GD, H(fix\|broken)損失 | 7/34 |
+
+### XNOR+popcount チェーンルール (experiment-40 設計)
+```
+forward:  sim(tok, tgt) = popcount(~(tok_bits XOR tgt_bits)) / 1024
+∂sim/∂tok[b] = tgt[b] − tok[b]   (連続緩和・チェーンルール)
+delta(edit) = xnorCount(edit, tgt) − xnorCount(orig, tgt)  ← 純整数演算
+condH_collapse: tgt = strBits(brokenSrc)  (元の型空間へ戻す)
+H>0:           tgt = corpus top-K union   (valid codeの方向)
+```
+
+### ALL_RESULTS 優先順位
+```
+./fixed → ./fixed_llm → gpt-oss-120b → qwen-3-235b →
+ensemble → ensemble2 → sequential → ensemble4..8 → ensemble9
+```
+
+---
+
 ## nibble 型推論実験トラック (GitHub corpus × Rust)
 
 ### ワークフロールール
