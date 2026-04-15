@@ -149,11 +149,19 @@ const DIR   = new URL('./github_corpus', import.meta.url).pathname;
 const files = collectRs(DIR);
 const texts = files.map(f => readFileSync(f, 'utf-8'));
 
-// フォールバック解決 (最近傍はグローバルな型文字列セットから)
+// フォールバック解決
 function buildResolver(knownSet, typeVocab, typeList, typeStrById, valVocab, valList, RUST_HEX_VAL) {
   const RUST_ID = typeVocab.get(RUST_HEX_VAL);
   const typeGramSets = typeStrById.map(t => t ? typeNibGrams(t) : new Set());
   const valGramSets  = valList.map(h => valNibGrams(h));
+
+  // 虚構トークン用インデックス: type_id → Set<val_id>
+  const valsByTypeId = new Map();
+  for (const g of knownSet) {
+    const tid = g >>> 20, vid = g & 0xFFFFF;
+    if (!valsByTypeId.has(tid)) valsByTypeId.set(tid, new Set());
+    valsByTypeId.get(tid).add(vid);
+  }
 
   function nearestType(typeStr, minSim = 0.05) {
     const qg = typeNibGrams(typeStr);
@@ -178,6 +186,24 @@ function buildResolver(knownSet, typeVocab, typeList, typeStrById, valVocab, val
     }
     return { id: bestId, sim: bestSim };
   }
+  // ⑥ 虚構推定: top-k 近傍型の VAL 和集合に vid が含まれるか
+  function fictitiousResolve(typeStr, vid, k = 5, minSim = 0.05) {
+    if (vid === undefined) return false;
+    const qg = typeNibGrams(typeStr);
+    const scored = [];
+    for (let id = 0; id < typeList.length; id++) {
+      const gs = typeGramSets[id];
+      if (!gs || !gs.size) continue;
+      const s = jaccard(qg, gs);
+      if (s >= minSim) scored.push({ id, sim: s });
+    }
+    scored.sort((a, b) => b.sim - a.sim);
+    for (const { id } of scored.slice(0, k)) {
+      const vset = valsByTypeId.get(id);
+      if (vset && vset.has(vid)) return true;
+    }
+    return false;
+  }
 
   return function resolve(e) {
     if (e.kind === 'param' || e.kind === 'field') return 'skip';
@@ -191,6 +217,7 @@ function buildResolver(knownSet, typeVocab, typeList, typeStrById, valVocab, val
     const nv = nearestVal(e.valHex);
     if (tid !== undefined && nv.id >= 0 && try_(tid, nv.id)) return 'val_sim';
     if (nt.id >= 0 && nv.id >= 0 && nt.sim >= 0.25 && nv.sim >= 0.25 && try_(nt.id, nv.id)) return 'both_sim';
+    if (fictitiousResolve(e.typeStr, vid)) return 'fictitious';
     return 'alien';
   };
 }
@@ -223,7 +250,7 @@ function buildKnownSet(excludeIdx) {
 }
 
 let totalEntries = 0, totalAlien = 0;
-const byStatus = { exact:0, rust_fb:0, type_sim:0, val_sim:0, both_sim:0, alien:0 };
+const byStatus = { exact:0, rust_fb:0, type_sim:0, val_sim:0, both_sim:0, fictitious:0, alien:0 };
 const fileResults = [];
 
 for (let i = 0; i < files.length; i++) {

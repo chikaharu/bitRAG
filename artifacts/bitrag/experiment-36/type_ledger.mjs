@@ -241,8 +241,15 @@ console.log(`TYPE vocab: ${typeList.length}  VAL vocab: ${valList.length}  ledge
 const typeGramSets = typeStrById.map(t => t ? typeNibGrams(t) : new Set());
 
 // VAL 次元: nibble gram セット (既知 VAL 全体)
-// valList[id] は nibble hex 文字列 (例: "7820")
 const valGramSets = valList.map(h => valNibGrams(h));
+
+// 虚構トークン用インデックス: type_id → Set<val_id>
+const valsByTypeId = new Map();
+for (const g of knownSet) {
+  const tid = g >>> 20, vid = g & 0xFFFFF;
+  if (!valsByTypeId.has(tid)) valsByTypeId.set(tid, new Set());
+  valsByTypeId.get(tid).add(vid);
+}
 
 // TYPE 最近傍 (既知型の中から)
 function nearestType(typeStr, minSim = 0.05) {
@@ -254,6 +261,18 @@ function nearestType(typeStr, minSim = 0.05) {
     if (s > bestSim) { bestSim = s; bestId = id; }
   }
   return { id: bestId, sim: bestSim, str: bestId >= 0 ? typeStrById[bestId] : '' };
+}
+
+// TYPE top-k 最近傍 (虚構トークン構築用)
+function topKTypes(typeStr, k = 5, minSim = 0.05) {
+  const qg = typeNibGrams(typeStr);
+  const scored = [];
+  for (let id = 0; id < typeList.length; id++) {
+    if (!typeGramSets[id].size) continue;
+    const s = jaccard(qg, typeGramSets[id]);
+    if (s >= minSim) scored.push({ id, sim: s, str: typeStrById[id] ?? '' });
+  }
+  return scored.sort((a, b) => b.sim - a.sim).slice(0, k);
 }
 
 // VAL 最近傍 (既知 VAL の中から)
@@ -270,7 +289,25 @@ function nearestVal(valHex, minSim = 0.10) {
 
 const RUST_ID = typeVocab.get(nibHex('rust', 6));
 
-// ── 5段フォールバック解決 ─────────────────────────────────
+// ── 虚構トークン × 虚構推定 ────────────────────────────────
+// 虚構トークン: 未知型の nibble fingerprint から top-k 近傍を合成した
+//               仮想 TYPE 表現。実 corpus に存在しない型でも VAL 分布を推定可能。
+//
+// 虚構推定: 虚構トークンの合成 VAL 分布 (near_Ti の VAL 和集合) に
+//           test VAL が含まれるかを確認する。
+//           ③ (nearest-1) と異なり top-k の和集合を使う。
+function fictitiousResolve(typeStr, vid, k = 5) {
+  if (vid === undefined) return null;
+  const neighbors = topKTypes(typeStr, k);
+  for (const nb of neighbors) {
+    const vset = valsByTypeId.get(nb.id);
+    if (vset && vset.has(vid))
+      return { status: 'fictitious', nearType: nb.str, typeSim: nb.sim };
+  }
+  return null;
+}
+
+// ── 6段フォールバック解決 ─────────────────────────────────
 function resolveEntry(e) {
   if (e.kind === 'param' || e.kind === 'field') return { status: 'skip' };
 
@@ -287,11 +324,11 @@ function resolveEntry(e) {
   const r1 = try_(tid, vid, { status:'exact' });
   if (r1) return r1;
 
-  // ② rust × VAL  (TYPE 未知 → rust 口座)
+  // ② rust × VAL  (rust 口座フォールバック)
   const r2 = try_(RUST_ID, vid, { status:'rust_fb' });
   if (r2) return r2;
 
-  // ③ nearest(TYPE) × VAL  (TYPE 類似度フォールバック)
+  // ③ nearest(TYPE) × VAL  (TYPE 類似度 nearest-1)
   const nt = nearestType(e.typeStr);
   if (nt.id >= 0) {
     const r3 = try_(nt.id, vid, { status:'type_sim', nearType:nt.str, typeSim:nt.sim });
@@ -299,7 +336,6 @@ function resolveEntry(e) {
   }
 
   // ④ TYPE × nearest(VAL)  — TYPE が corpus 既知の場合のみ
-  //    (TYPE 未知のまま VAL を緩めると false negative が増えるため)
   const nv = nearestVal(e.valHex);
   if (tid !== undefined && nv.id >= 0) {
     const r4 = try_(tid, nv.id, { status:'val_sim', nearVal:nv.hex, valSim:nv.sim });
@@ -311,6 +347,10 @@ function resolveEntry(e) {
     const r5 = try_(nt.id, nv.id, { status:'both_sim', nearType:nt.str, typeSim:nt.sim, nearVal:nv.hex, valSim:nv.sim });
     if (r5) return r5;
   }
+
+  // ⑥ 虚構推定 — top-k 近傍型の VAL 和集合に test VAL が含まれるか
+  const r6 = fictitiousResolve(e.typeStr, vid);
+  if (r6) return r6;
 
   return { status: 'alien' };
 }
@@ -332,8 +372,9 @@ function evalCode(label, code, showAll = false) {
         case 'rust_fb':  mark = '🔁②rust'; break;
         case 'type_sim': mark = `🔍③type→${r.nearType}(${(r.typeSim*100).toFixed(0)}%)`; break;
         case 'val_sim':  mark = `🔍④val→"${decNib(r.nearVal)}"(${(r.valSim*100).toFixed(0)}%)`; break;
-        case 'both_sim': mark = `🔍⑤${r.nearType}×"${decNib(r.nearVal)}"(T${(r.typeSim*100).toFixed(0)}%V${(r.valSim*100).toFixed(0)}%)`; break;
-        default:         mark = '❌alien';
+        case 'both_sim':  mark = `🔍⑤${r.nearType}×"${decNib(r.nearVal)}"(T${(r.typeSim*100).toFixed(0)}%V${(r.valSim*100).toFixed(0)}%)`; break;
+        case 'fictitious': mark = `🪄⑥虚構→${r.nearType}(${(r.typeSim*100).toFixed(0)}%)`; break;
+        default:          mark = '❌alien';
       }
       lines.push(`       [${e.kind}] "${e.typeStr.slice(0,18)}" × "${decNib(e.valHex)}"  ${mark}`);
     }
