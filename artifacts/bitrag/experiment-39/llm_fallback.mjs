@@ -139,7 +139,7 @@ ${src.slice(0,1200)}
 ${ragContext}`;
 
   const response = await client.chat.completions.create({
-    model: 'llama3.1-8b',
+    model: 'qwen-3-235b-a22b-instruct-2507',
     messages: [{ role: 'user', content: prompt }],
     max_tokens: 1200,
     temperature: 0,
@@ -153,12 +153,16 @@ ${ragContext}`;
 
 // ── 検証 ────────────────────────────────────────────────────
 function verify(fixedSrc, edition, crateType) {
+  // LLM 出力から crate-type を再判定 (fn main が消えていることがある)
+  const hasMain = /\bfn\s+main\s*\(/.test(fixedSrc);
+  const effectiveCrateType = hasMain ? 'bin' : 'lib';
+
   const tmp = join(tmpdir(),`ver_${process.pid}_${Date.now()}.rs`);
   writeFileSync(tmp,fixedSrc,'utf-8');
   let ok=false, codes=[];
   try {
     execSync(
-      `rustc --edition ${edition} --crate-type ${crateType} --cap-lints allow --emit=metadata -o ${tmp}.meta ${tmp}`,
+      `rustc --edition ${edition} --crate-type ${effectiveCrateType} --cap-lints allow --emit=metadata -o ${tmp}.meta ${tmp}`,
       {timeout:10000,encoding:'utf-8',stdio:['pipe','pipe','pipe']}
     );
     ok=true;

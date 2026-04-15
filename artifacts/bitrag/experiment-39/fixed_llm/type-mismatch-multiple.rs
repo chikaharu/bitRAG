@@ -1,4 +1,1 @@
-fn main() {
-    let a: bool = false;
-    let b: i32 = 1;
-}
+fn main() { let a: i32 = 1; let b: bool = true; }

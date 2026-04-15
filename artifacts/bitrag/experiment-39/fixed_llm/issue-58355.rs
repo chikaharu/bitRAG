@@ -1,16 +1,6 @@
 #![crate_type = "lib"]
 
-pub trait ToString {
-    fn to_string(&self) -> String;
-}
-
-pub fn foo(callback: impl Fn() -> String) {
-    let mut x: Option<Box<dyn Fn() -> String>> = None;
+pub fn foo(callback: fn() -> Box<dyn ToString>) {
+    let mut x: Option<Box<dyn Fn() -> Box<dyn ToString>>> = None;
     x = Some(Box::new(callback));
-}
-
-impl ToString for String {
-    fn to_string(&self) -> String {
-        self.clone()
-    }
 }

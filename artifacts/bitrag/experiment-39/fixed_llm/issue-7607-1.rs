@@ -2,7 +2,7 @@ struct Foo {
     x: isize
 }
 
-impl Foo {  // Fo -> Foo
+impl Foo {
     fn foo() {}
 }
 

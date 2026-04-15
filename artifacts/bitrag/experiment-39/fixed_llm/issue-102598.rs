@@ -1,3 +1,3 @@
-fn foo<'a, T: 'a + Sized>(_: T) {}
-fn main(){
-}
+fn foo<'a>(_: impl 'a + Sized) {}
+
+fn main(){}

@@ -1,9 +1,7 @@
 fn main() {
     type X = isize;
-    type Y = X;
     if true {
-        type Z = &'static str;
-        let y: Z = "hello";
+        type X = &'static str;
+        let y: X = "hello";
     }
-    let y: Y = 10;
 }
