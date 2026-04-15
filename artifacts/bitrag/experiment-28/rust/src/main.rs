@@ -294,6 +294,75 @@ fn build_context(
     }
 }
 
+// ── JSON 出力 (LLM パイプライン用) ───────────────────────────────
+fn write_json_contexts(
+    test_cases: &[(&str, &str, usize, f32)],
+    texts: &[&str],
+    doc_bits: &[DocBits],
+    vocab: &Vocab,
+    nonce_mask: &[u64],
+    idf_lin: &[f32],
+    out_dir: &str,
+) {
+    std::fs::create_dir_all(out_dir).ok();
+
+    for (qi, (query, domain, max_docs, cov_thr)) in test_cases.iter().enumerate() {
+        let (docs, total_cov) = retrieve_and_generate(
+            query, texts, doc_bits, vocab, nonce_mask, idf_lin,
+            *max_docs, *cov_thr,
+        );
+        let ctx = build_context(query, &docs, total_cov, domain);
+
+        let system_msg = format!(
+            "あなたは{}に詳しいアシスタントです。\n以下の参照文書を根拠として回答してください。文書にない情報は「文書に記載なし」と明記してください。\n検索カバレッジ: {:.0}%",
+            domain, total_cov * 100.0,
+        );
+
+        let mut passages_text = String::new();
+        for (i, doc) in docs.iter().enumerate() {
+            let tier_str = if doc.tier == 1 {
+                format!("確定(nonce×{})", doc.nonce_hits)
+            } else {
+                "近似".to_string()
+            };
+            passages_text.push_str(&format!(
+                "[{}] (tier={}, cov={:.0}%) {}\n",
+                i + 1, tier_str, doc.new_coverage * 100.0, doc.text
+            ));
+        }
+
+        let ref_list: String = (1..=docs.len())
+            .map(|i| format!("[{}]", i))
+            .collect::<Vec<_>>()
+            .join("");
+
+        // JSON 出力
+        let json = format!(
+            r#"{{"query":"{}","domain":"{}","coverage":{},"n_docs":{},"system":"{}","passages":"{}","instruction":"上記{}を根拠として回答してください。回答の末尾に使用した文書番号を記載してください。","token_estimate":{}}}"#,
+            escape_json(query),
+            escape_json(domain),
+            format!("{:.3}", total_cov),
+            docs.len(),
+            escape_json(&system_msg),
+            escape_json(&passages_text.trim()),
+            ref_list,
+            ctx.token_estimate(),
+        );
+
+        let path = format!("{}/context_{}.json", out_dir, qi + 1);
+        std::fs::write(&path, &json).expect("JSON write failed");
+        eprintln!("  wrote {}", path);
+    }
+}
+
+fn escape_json(s: &str) -> String {
+    s.replace('\\', "\\\\")
+     .replace('"', "\\\"")
+     .replace('\n', "\\n")
+     .replace('\r', "\\r")
+     .replace('\t', "\\t")
+}
+
 fn divider() { println!("{}", "━".repeat(70)); }
 
 fn main() {
@@ -396,33 +465,15 @@ fn main() {
         us as f32 / reps as f32, reps);
     println!();
 
-    // ── 設計まとめ ────────────────────────────────────────────────
-    divider();
-    println!("【設計まとめ】");
-    println!();
-    println!("  ┌── パイプライン ──────────────────────────────────────────┐");
-    println!("  │                                                             │");
-    println!("  │  query → 短/長判定 (|Q|gram ≥ 20)                         │");
-    println!("  │                                                             │");
-    println!("  │  短: jaccard(Q,D) + nonce_hits(Q,N_d)                     │");
-    println!("  │  長: long_query_score (Σ idf²·cov) + nonce_hits           │");
-    println!("  │                                                             │");
-    println!("  │  tier-1 (H=0): nonce_hits > 0  → 確定的一致               │");
-    println!("  │  tier-2 (H>0): nonce_hits = 0  → 近似一致                 │");
-    println!("  │                                                             │");
-    println!("  │  greedy IDF² set cover → 最小カバー集合                   │");
-    println!("  │      remaining &= ~G_j  ← bit AND で gram を消費          │");
-    println!("  │      until Σ idf_covered ≥ threshold × Σ idf_query       │");
-    println!("  │                                                             │");
-    println!("  │  コンテキスト整形:                                         │");
-    println!("  │    [SYSTEM] domain hint + coverage%                        │");
-    println!("  │    [CONTEXT] [1]tier + cov_bar + 文書テキスト              │");
-    println!("  │    [QUERY] クエリ                                           │");
-    println!("  │    [INSTRUCTION] 文書番号引用指示                          │");
-    println!("  │                                                             │");
-    println!("  │  保証:                                                      │");
-    println!("  │    tier-1 文書: ∃g∈Q: P(D=d|G=g)=1  (情報理論的確定)     │");
-    println!("  │    greedy cover: 最適の ln(|Q|) 倍以内の文書数             │");
-    println!("  │    全処理: bit AND + popcount のみ (神経網なし)            │");
-    println!("  └─────────────────────────────────────────────────────────────┘");
+    // ── JSON 出力モード ────────────────────────────────────────────
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--json") {
+        let out_dir = format!("{}/../../experiment-28/contexts", env!("CARGO_MANIFEST_DIR"));
+        println!();
+        println!("  JSON 出力: {}", out_dir);
+        write_json_contexts(
+            test_cases, &texts, &doc_bits, &vocab, &nonce_mask, &idf_lin, &out_dir,
+        );
+        println!("  完了: {} 件のコンテキスト JSON を出力", test_cases.len());
+    }
 }
