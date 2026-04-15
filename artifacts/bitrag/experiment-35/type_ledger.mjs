@@ -119,6 +119,91 @@ function ledgerGrams(text) {
   return new Uint32Array([...ids].sort((a, b) => a - b));
 }
 
+// ── インフラ行列 (rust 口座に事前投入) ──────────────────────
+// corpus なしでも既知にすべき共通 Rust 表現を rust×val として登録する
+const INFRA_CODE = `
+fn _infra_bool(s: &str, v: &[u8], x: i32, b: bool) {
+  let _ = s.is_empty();
+  let _ = s.starts_with("");
+  let _ = s.ends_with("");
+  let _ = s.contains("");
+  let _ = v.is_empty();
+  let _ = x == 0;
+  let _ = x != 0;
+  let _ = x < 0;
+  let _ = x > 0;
+  let _ = x <= 0;
+  let _ = x >= 0;
+  let _ = !b;
+  let _ = true;
+  let _ = false;
+  let _ = b && b;
+  let _ = b || b;
+}
+fn _infra_option(v: &[u8], s: &str, x: i32) {
+  let _ = v.iter().position(|&c| c == 0);
+  let _ = v.iter().find(|&&c| c == 0);
+  let _ = s.find('a');
+  let _ = s.chars().next();
+  let _ = Some(x);
+  let _ = None::<i32>;
+  let _ = v.get(0);
+  let _ = v.first();
+  let _ = v.last();
+}
+fn _infra_numeric(x: i32, y: i32, n: usize, m: usize, v: &[u8]) {
+  let _ = x + y;
+  let _ = x - y;
+  let _ = x * y;
+  let _ = x / y;
+  let _ = x % y;
+  let _ = n + m;
+  let _ = n - m;
+  let _ = n * m;
+  let _ = v.len();
+  let _ = n.len();
+  let _ = 0usize;
+  let _ = 0u8;
+  let _ = 0i32;
+  let _ = 1;
+  let _ = 0;
+}
+fn _infra_string(s: &str, t: &str) {
+  let _ = format!("{}", s);
+  let _ = s.to_string();
+  let _ = String::from(s);
+  let _ = s.to_owned();
+  let _ = s.trim().to_string();
+  let _ = s.replace("", "");
+  let _ = vec![s.to_string()];
+}
+fn _infra_result(s: &str) {
+  let _ = Ok(());
+  let _ = Err(s);
+  let _ = Ok(s);
+  let _ = s.parse::<i32>();
+  let _ = s.parse::<u64>();
+}
+fn _infra_iter(v: &[u8], s: &str) {
+  let _ = v.iter();
+  let _ = v.iter().collect::<Vec<_>>();
+  let _ = v.iter().map(|x| x);
+  let _ = v.iter().filter(|x| true);
+  let _ = v.iter().enumerate();
+  let _ = s.chars();
+  let _ = s.bytes();
+  let _ = s.split(' ');
+  let _ = s.lines();
+}
+fn _infra_misc() {
+  let _ = self.method();
+  let _ = Default::default();
+  let _ = Vec::new();
+  let _ = HashMap::new();
+  let _ = String::new();
+}
+`;
+
 // ── corpus 構築 ───────────────────────────────────────────
 function collectRs(dir) {
   const r = [];
@@ -131,8 +216,13 @@ function collectRs(dir) {
 
 const DIR   = new URL('./github_corpus', import.meta.url).pathname;
 const files = collectRs(DIR);
-const fileLedgers = files.map(f => ledgerGrams(readFileSync(f, 'utf-8')));
+
+// インフラ行列を最初に登録 → rust×val として knownSet に入る
 const knownSet = new Set();
+for (const g of ledgerGrams(INFRA_CODE)) knownSet.add(g);
+const infraSize = knownSet.size;
+
+const fileLedgers = files.map(f => ledgerGrams(readFileSync(f, 'utf-8')));
 for (const lg of fileLedgers) for (const g of lg) knownSet.add(g);
 
 // 型文字列の逆引き
@@ -143,8 +233,8 @@ for (const f of files)
     if (id !== undefined && !typeStrById[id]) typeStrById[id] = e.typeStr;
   }
 
-console.log(`corpus: ${files.length} files`);
-console.log(`TYPE vocab: ${typeList.length}  VAL vocab: ${valList.length}  ledger grams: ${knownSet.size}`);
+console.log(`infra grams: ${infraSize}  corpus: ${files.length} files`);
+console.log(`TYPE vocab: ${typeList.length}  VAL vocab: ${valList.length}  ledger grams: ${knownSet.size}  (infra+corpus)`);
 
 // ── 型推定インフラ² ───────────────────────────────────────
 // TYPE 次元: nibble gram セット (既知型全体)
