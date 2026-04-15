@@ -183,6 +183,17 @@ function buildResolver(knownSet, realKnownSet, typeVocab, typeList, typeStrById,
   const typeBitsets = typeStrById.map(t => t ? typeGramBits(t) : null);
   const valBitsets  = valList.map(h => valGramBits(h));
 
+  // 逆算用 双方向 index (knownSet から構築)
+  const valToTypes = new Map();  // val_id → Set<type_id>  H(TYPE|VAL)
+  const typeToVals = new Map();  // type_id → Set<val_id>  H(VAL|TYPE)
+  for (const gram of knownSet) {
+    const ti = gram >>> 20, vi = gram & 0xFFFFF;
+    if (!valToTypes.has(vi)) valToTypes.set(vi, new Set());
+    valToTypes.get(vi).add(ti);
+    if (!typeToVals.has(ti)) typeToVals.set(ti, new Set());
+    typeToVals.get(ti).add(vi);
+  }
+
   function nearestType(typeStr, minSim = 0.05) {
     const qb = typeGramBits(typeStr);
     let bestId = -1, bestSim = minSim;
@@ -257,6 +268,45 @@ function buildResolver(knownSet, realKnownSet, typeVocab, typeList, typeStrById,
           if (inFull(ti, vi)) return 'and_fictive';
         }
       }
+
+      // ⑧ 条件エントロピー0強制逆算: ソフト投票で argmax → H=0 に崩壊させる
+      // 方向A: VAL_test~→vj の型ヒストグラム重み付き集計 → argmax Ti → sim(Ti,TYPE_test)
+      const qbt2 = typeGramBits(e.typeStr);
+      {
+        const typeScore = new Float64Array(typeList.length);
+        for (const { id: vi, s: ws } of valTop.slice(0, 20)) {
+          const tiSet = valToTypes.get(vi);
+          if (!tiSet) continue;
+          for (const ti of tiSet) typeScore[ti] += ws;
+        }
+        let bestTi = -1, bestS = 0;
+        for (let ti = 0; ti < typeScore.length; ti++) {
+          if (typeScore[ti] > bestS) { bestS = typeScore[ti]; bestTi = ti; }
+        }
+        if (bestTi >= 0) {
+          const b = typeBitsets[bestTi];
+          if (b && jaccardBits(qbt2, b) >= 0.05) return 'ent0_val2type';
+        }
+      }
+
+      // 方向B: TYPE_test~→ti の値ヒストグラム重み付き集計 → argmax Vi → sim(Vi,VAL_test)
+      const qbv2 = valGramBits(e.valHex);
+      {
+        const valScore = new Float64Array(valList.length);
+        for (const { id: ti, s: ws } of typeTop.slice(0, 20)) {
+          const viSet = typeToVals.get(ti);
+          if (!viSet) continue;
+          for (const vi of viSet) valScore[vi] += ws;
+        }
+        let bestVi = -1, bestS = 0;
+        for (let vi = 0; vi < valScore.length; vi++) {
+          if (valScore[vi] > bestS) { bestS = valScore[vi]; bestVi = vi; }
+        }
+        if (bestVi >= 0) {
+          const b = valBitsets[bestVi];
+          if (b && jaccardBits(qbv2, b) >= 0.05) return 'ent0_type2val';
+        }
+      }
     }
 
     return 'alien';
@@ -302,9 +352,12 @@ function buildKnownSet(excludeIdx) {
     }
   }
 
-  const rustHex = nibHex('rust', 6);
   const ks = new Set();
-  record(extractEntries(INFRA_CODE, tv, tl, vv, vl, rustHex));
+  // infra 抽出前: rust nibble hex を仮決定
+  const _rh = nibHex('rust', 6);
+  record(extractEntries(INFRA_CODE, tv, tl, vv, vl, _rh));
+  // infra 抽出後: tv に登録済みの実行ファイルキーを動的参照
+  const rustHex = tv.has(_rh) ? _rh : (() => { throw new Error('rust not in vocab'); })();
   for (let i = 0; i < files.length; i++) {
     if (i === excludeIdx) continue;
     record(extractEntries(texts[i], tv, tl, vv, vl, rustHex));
@@ -322,20 +375,20 @@ function buildKnownSet(excludeIdx) {
   const realKs = new Set(ks);   // 虚構挿入前のスナップショット
   fictivalInsertion(ks, tbs, vbt);
 
-  return { ks, realKs, tv, tl, vv, vl, tsb };
+  return { ks, realKs, tv, tl, vv, vl, tsb, rustHex };
 }
 
 let totalEntries = 0, totalAlien = 0;
-const byStatus = { exact:0, fwd_fictive:0, rust_fb:0, type_sim:0, val_sim:0, both_sim:0, bwd_fictive:0, and_fictive:0, alien:0 };
+const byStatus = { exact:0, fwd_fictive:0, rust_fb:0, type_sim:0, val_sim:0, both_sim:0, bwd_fictive:0, and_fictive:0, ent0_val2type:0, ent0_type2val:0, alien:0 };
 const fileResults = [];
 
 for (let i = 0; i < files.length; i++) {
-  const { ks, realKs, tv, tl, vv, vl, tsb } = buildKnownSet(i);
+  const { ks, realKs, tv, tl, vv, vl, tsb, rustHex } = buildKnownSet(i);
   const resolve = buildResolver(ks, realKs, tv, tl, tsb, vv, vl);
 
-  // テスト: ファイル i の entries (ローカル語彙で再生成)
+  // テスト: ファイル i の entries (training vocab の rustHex を動的参照)
   const tv2 = new Map(tv), tl2 = [...tl], vv2 = new Map(vv), vl2 = [...vl];
-  const testEntries = extractEntries(texts[i], tv2, tl2, vv2, vl2, nibHex('rust', 6));
+  const testEntries = extractEntries(texts[i], tv2, tl2, vv2, vl2, rustHex);
 
   let fAlien = 0, fTotal = 0;
   for (const e of testEntries) {
@@ -377,8 +430,10 @@ const tagOf = {
   val_sim:     '10',  // query-time VAL 逆引き
   both_sim:    '10',  // query-time 両次元逆引き
   bwd_fictive: '10',  // 後ろ向き虚構 (query-time top-k union)
-  and_fictive: '11→00', // 並列AND虚構 (01 AND 10 → 11を脱出)
-  alien:       '11'
+  and_fictive:   '11→00', // 並列AND虚構 (01 AND 10 → 11を脱出)
+  ent0_val2type: '11→00', // H(TYPE|VAL)=0 逆算 (VAL→Ti→TYPE sim)
+  ent0_type2val: '11→00', // H(VAL|TYPE)=0 逆算 (TYPE→Vi→VAL sim)
+  alien:         '11'
 };
 const cats = { '00':0, '01':0, '10':0, '11→00':0, '11':0 };
 for (const [k, v] of Object.entries(byStatus)) cats[tagOf[k] ?? '11'] += v;
