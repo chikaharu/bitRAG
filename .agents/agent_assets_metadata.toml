@@ -1,0 +1,8 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "-B1TWKY95VXJthtjWrUQ9"
+uri = "file://artifacts/bitrag/auc_plot.svg"
+type = "image"
+title = "AUC軌跡グラフ — ensemble29 残件5件 (H(t)/H₀ & Penalty)"
