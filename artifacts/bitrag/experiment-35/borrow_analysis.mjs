@@ -24,34 +24,45 @@ const STD_MACROS = new Set([
   'unimplemented','unreachable','dbg','write','writeln',
 ]);
 
-function normalize(code) {
-  let s = code.replace(/\bfn\s+([a-z_][a-zA-Z0-9_]*)/g, 'fn FN');
-  s = s.replace(/"[^"]*"/g, 'STR');
-  s = s.replace(/\b\d+\b/g, 'INT');
-  s = s.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, (m) => {
-    if (KEYWORDS.has(m))   return m;
-    if (PRIM_TYPES.has(m)) return m;
-    if (STD_TYPES.has(m))  return m;
-    if (STD_MACROS.has(m)) return m;
-    if (m === 'FN' || m === 'STR' || m === 'INT') return m;
-    if (/^[A-Z]/.test(m))  return 'TYPE';
-    return 'INT';
-  });
-  return s;
+// ── トークナイザ (正規化前の生コードに適用) ──────────────────────
+function tokenize(rawCode) {
+  return rawCode.match(
+    /'[a-zA-Z_][a-zA-Z0-9_]*|"[^"]*"|\b\d+\b|[a-zA-Z_][a-zA-Z0-9_]*|[&*:;,<>(){}\[\].!=+\-\/|^%@#~?]/g
+  ) || [];
 }
 
-// ── トークナイザ ──────────────────────────────────────────────────
-// 正規化済みコードをトークン列に分割
-// 演算子・区切り文字も 1 トークンとして扱う
-function tokenize(normCode) {
-  return normCode.match(
-    /'{1}[a-zA-Z]+|[a-zA-Z_][a-zA-Z0-9_]*|[&*:;,<>(){}\[\].!=+\-\/|^%@#~?]/g
-  ) || [];
+// 識別子を観測順で v0, v1, v2 ... に番号付け
+// キーワード・型・マクロはそのまま保持
+function normalize(code) {
+  const raw = tokenize(code);
+  const idMap = new Map();   // 識別子 → v{n}
+  let counter = 0;
+
+  return raw.map(tok => {
+    // 文字列リテラル
+    if (tok.startsWith('"')) return 'STR';
+    // 数値リテラル
+    if (/^\d+$/.test(tok)) return 'NUM';
+    // 寿命アノテーション ('a, 'static, '_)
+    if (tok.startsWith("'")) return tok;
+    // 演算子・区切り文字 (1文字の記号)
+    if (!/[a-zA-Z_]/.test(tok)) return tok;
+    // Rust キーワード・プリミティブ型・標準型・マクロ → そのまま
+    if (KEYWORDS.has(tok) || PRIM_TYPES.has(tok) || STD_TYPES.has(tok) || STD_MACROS.has(tok)) return tok;
+    // ユーザー定義型 (先頭大文字) → TYPE{n}
+    if (/^[A-Z]/.test(tok)) {
+      if (!idMap.has(tok)) idMap.set(tok, counter++);
+      return `T${idMap.get(tok)}`;
+    }
+    // ユーザー識別子 → v{n} (観測順)
+    if (!idMap.has(tok)) idMap.set(tok, counter++);
+    return `v${idMap.get(tok)}`;
+  }).join(' ');
 }
 
 // ── トークン n-gram + pseudo 遷移 ────────────────────────────────
 function gramSet(code, pseudo = true) {
-  const tokens = tokenize(normalize(code));
+  const tokens = normalize(code).split(' ').filter(Boolean);
   const grams = new Set();
 
   // トークン n-gram (n=2,3,4)
@@ -113,7 +124,7 @@ console.log(`known token-grams: ${known.size}\n`);
 // ── NOT 解析 ─────────────────────────────────────────────────────
 function notAnalyze(label, code, note = '') {
   const norm = normalize(code);
-  const tokens = tokenize(norm);
+  const tokens = norm.split(' ').filter(Boolean);
   const qGrams = gramSet(code);
   const alien = new Set([...qGrams].filter(g => !known.has(g)));
   const errRate = alien.size / qGrams.size;
