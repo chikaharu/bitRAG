@@ -348,26 +348,30 @@ const avgAlien = (totalAlien / totalEntries * 100).toFixed(2);
 console.log('──────────────────────────────────────────────────────────────');
 console.log(`avg alien: ${avgAlien}%   total: ${totalEntries} entries   alien: ${totalAlien}`);
 
-// ── 3カテゴリ集計 (00 / 10|10 / 11) ──────────────────────
-const cat00  = byStatus.exact;
-const cat10  = (byStatus.fwd_fictive ?? 0) + (byStatus.rust_fb ?? 0)
-             + (byStatus.type_sim ?? 0) + (byStatus.val_sim ?? 0)
-             + (byStatus.both_sim ?? 0) + (byStatus.bwd_fictive ?? 0);
-const cat11  = byStatus.alien;
+// ── 4カテゴリ集計 (00 / 01 / 10 / 11) ───────────────────
 const pct = n => (n / totalEntries * 100).toFixed(1);
-console.log('\n── カテゴリ (provenance) ───────────────────────────────────');
-console.log(`  00  オリジナル        ${cat00.toString().padStart(4)}  (${pct(cat00)}%)`);
-console.log(`  10|10 虚構            ${cat10.toString().padStart(4)}  (${pct(cat10)}%)`);
-console.log(`  11  虚偽(NOT)         ${cat11.toString().padStart(4)}  (${pct(cat11)}%)`);
+const tagOf = {
+  exact:       '00',
+  fwd_fictive: '01',  // 前向き虚構 (build-time knownSet 挿入)
+  rust_fb:     '01',  // infra 口座は build-time 設定
+  type_sim:    '10',  // query-time TYPE 逆引き
+  val_sim:     '10',  // query-time VAL 逆引き
+  both_sim:    '10',  // query-time 両次元逆引き
+  bwd_fictive: '10',  // 後ろ向き虚構 (query-time top-k union)
+  alien:       '11'
+};
+const cats = { '00':0, '01':0, '10':0, '11':0 };
+for (const [k, v] of Object.entries(byStatus)) cats[tagOf[k] ?? '11'] += v;
+
+console.log('\n── カテゴリ (provenance 2-bit) ─────────────────────────────');
+console.log(`  00  オリジナル        ${cats['00'].toString().padStart(4)}  (${pct(cats['00'])}%)`);
+console.log(`  01  前向き虚構        ${cats['01'].toString().padStart(4)}  (${pct(cats['01'])}%)`);
+console.log(`  10  後ろ向き虚構      ${cats['10'].toString().padStart(4)}  (${pct(cats['10'])}%)`);
+console.log(`  11  虚偽(NOT)         ${cats['11'].toString().padStart(4)}  (${pct(cats['11'])}%)`);
 
 console.log('\n── 解決段階の内訳 ──────────────────────────────────────────');
-const tagOf = {
-  exact:'00', fwd_fictive:'10|10', rust_fb:'10|10',
-  type_sim:'10|10', val_sim:'10|10', both_sim:'10|10',
-  bwd_fictive:'10|10', alien:'11'
-};
 for (const [k, v] of Object.entries(byStatus)) {
-  const tag = (tagOf[k] ?? '??').padEnd(5);
+  const tag = tagOf[k] ?? '??';
   const label = k === 'fwd_fictive' ? '前向き虚構'
               : k === 'bwd_fictive' ? '後ろ向き虚構'
               : k;
