@@ -1,25 +1,25 @@
 import { readFileSync, readdirSync, statSync } from 'fs';
-import { join } from 'path';
+import { join, relative } from 'path';
 
 // ── 前処理 ──────────────────────────────────────────────
 function normalize(src) {
   return src
-    .replace(/\r\n/g, '\n')   // CRLF → LF
-    .replace(/\r/g, '\n')     // CR → LF
-    .replace(/\u3000/g, ' ')  // 全角スペース → 半角
-    .replace(/\t/g, ' ');     // tab → 半角スペース (任意)
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g,   '\n')
+    .replace(/\u3000/g, ' ')
+    .replace(/\t/g,     ' ');
 }
 
 // ── u4 nibble gram (スコープカウンタ付き) ────────────────
-const OPEN  = 0x7B; // {
-const CLOSE = 0x7D; // }
+const OPEN   = 0x7B; // {
+const CLOSE  = 0x7D; // }
 const N_SIZES = [4, 6, 8, 10];
 
 function nibbleGrams(text) {
-  const bytes  = Buffer.from(normalize(text), 'utf8');
-  const grams  = new Set();
-  const stack  = [new Map()];  // スコープスタック
-  const nib    = [];           // nibble リングバッファ
+  const bytes = Buffer.from(normalize(text), 'utf8');
+  const grams = new Set();
+  const stack = [new Map()];
+  const nib   = [];
 
   for (const b of bytes) {
     if (b === OPEN) {
@@ -50,65 +50,55 @@ function collectRsFiles(dir) {
   for (const entry of readdirSync(dir)) {
     const p = join(dir, entry);
     if (statSync(p).isDirectory()) result.push(...collectRsFiles(p));
-    else if (p.endsWith('.rs'))   result.push(p);
+    else if (p.endsWith('.rs'))    result.push(p);
   }
-  return result;
+  return result.sort();
 }
 
-// ── corpus 構築 ───────────────────────────────────────────
+// ── leave-one-out 評価 ────────────────────────────────────
 const CORPUS_DIR = new URL('./github_corpus', import.meta.url).pathname;
-const rsFiles    = collectRsFiles(CORPUS_DIR);
-console.log(`corpus files: ${rsFiles.length}`);
+const files = collectRsFiles(CORPUS_DIR);
+console.log(`files: ${files.length}\n`);
 
-const known = new Set();
-for (const f of rsFiles) {
-  const src = readFileSync(f, 'utf-8');
-  for (const g of nibbleGrams(src)) known.add(g);
-}
-console.log(`known nibble-grams: ${known.size.toLocaleString()}\n`);
+// 全ファイルの gram を事前計算
+const gramSets = files.map(f => nibbleGrams(readFileSync(f, 'utf-8')));
 
-// ── 評価ケース ────────────────────────────────────────────
-function decodeKey(key) {
-  const hex = key.replace(/_\d+$/, '');
-  const cnt = key.match(/_(\d+)$/)?.[1] ?? '?';
-  let s = '';
-  for (let i = 0; i < hex.length; i += 2) {
-    const b = parseInt(hex.slice(i, i + 2), 16);
-    s += (b >= 0x20 && b < 0x7F) ? String.fromCharCode(b) : '.';
+// ヘッダ
+const COL_W = 50;
+console.log('error%  multi%  grams    alien    file');
+console.log('─'.repeat(80));
+
+const rows = [];
+
+for (let i = 0; i < files.length; i++) {
+  // corpus = 自分以外の全ファイル
+  const known = new Set();
+  for (let j = 0; j < files.length; j++) {
+    if (j !== i) for (const g of gramSets[j]) known.add(g);
   }
-  return `"${s}"×${cnt}`;
-}
 
-function evaluate(label, code) {
-  const qg    = nibbleGrams(code);
+  const qg    = gramSets[i];
   const alien = [...qg].filter(g => !known.has(g));
   const multi = alien.filter(g => parseInt(g.match(/_(\d+)$/)?.[1] ?? 0) >= 2);
   const er    = (alien.length / qg.size * 100).toFixed(1);
-  const bar   = '▓'.repeat(Math.round(alien.length / qg.size * 30)).padEnd(30);
-  const star  = multi.length
-    ? '  ★[' + multi.slice(0, 4).map(decodeKey).join('  ') + ']'
-    : '';
-  console.log(`${er.padStart(5)}%  ${bar}  ${label}${star}`);
+  const mr    = (multi.length / qg.size * 100).toFixed(1);
+  const label = relative(CORPUS_DIR, files[i]);
+
+  rows.push({ er: parseFloat(er), mr: parseFloat(mr), qg: qg.size, alien: alien.length, multi: multi.length, label });
+  console.log(
+    `${er.padStart(6)}%  ${mr.padStart(5)}%  ${String(qg.size).padStart(6)}   ${String(alien.length).padStart(6)}   ${label}`
+  );
 }
 
-// ✅ 正常
-evaluate('✅ 正常: 単純借用',     `fn read_only(x: &str) -> usize {\n    x.len()\n}`);
-evaluate('✅ 正常: 可変借用',     `fn mutate(x: &mut Vec<i32>) {\n    x.push(1);\n}`);
-evaluate('✅ 正常: 寿命付き',     `fn longest<'a>(x: &'a str, y: &'a str) -> &'a str {\n    if x.len() > y.len() { x } else { y }\n}`);
-evaluate('✅ 正常: 連続不変借用', `fn demo(v: &Vec<i32>) {\n    let a = &v;\n    let b = &v;\n    println!("{} {}", a, b);\n}`);
-evaluate('✅ 正常: スコープ分離', `fn scope(v: &mut Vec<i32>) {\n    { let a = &mut *v; a.push(1); }\n    let b = &mut *v; b.push(2);\n}`);
+// ── サマリ ────────────────────────────────────────────────
+const ers  = rows.map(r => r.er);
+const avg  = (ers.reduce((a,b) => a+b,0) / ers.length).toFixed(1);
+const minR = rows.reduce((a,b) => a.er < b.er ? a : b);
+const maxR = rows.reduce((a,b) => a.er > b.er ? a : b);
 
-console.log('');
-
-// ❌ 借用違反
-evaluate('❌ 二重可変借用',     `fn bad(v: &mut Vec<i32>) {\n    let a = &mut *v;\n    let b = &mut *v;\n    a.push(1);\n}`);
-evaluate('❌ 不変借用中に変更', `fn bad(v: &mut Vec<i32>) {\n    let r = &v[0];\n    v.push(1);\n    println!("{}", r);\n}`);
-evaluate('❌ ムーブ後使用',     `fn bad() {\n    let s = String::from("hello");\n    let t = s;\n    println!("{}", s);\n}`);
-evaluate('❌ ダングリング参照', `fn bad() -> &String {\n    let s = String::new();\n    &s\n}`);
-
-console.log('');
-
-// ⚠️ 寿命エラー
-evaluate('⚠️ 寿命省略の曖昧さ', `fn pick(x: &str, y: &str) -> &str {\n    if x.len() > y.len() { x } else { y }\n}`);
-evaluate('⚠️ 寿命より短い変数', `fn bad<'a>(x: &'a str) -> &'a str {\n    let tmp = x.to_string();\n    &tmp\n}`);
-evaluate('⚠️ &mut と& の競合', `fn bad(v: &mut Vec<i32>) {\n    let r = &v[0];\n    v.push(1);\n    println!("{}", r);\n}`);
+console.log('─'.repeat(80));
+console.log(`avg error: ${avg}%   min: ${minR.er}% (${minR.label})   max: ${maxR.er}% (${maxR.label})`);
+console.log(`\n★ multi≥2 alien が多いファイル (重複パターン):`);
+rows.sort((a,b) => b.mr - a.mr).slice(0,5).forEach(r =>
+  console.log(`  ${r.mr.toFixed(1).padStart(5)}% multi  ${r.er.toFixed(1).padStart(5)}% error  ${r.label}`)
+);
