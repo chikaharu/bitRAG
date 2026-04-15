@@ -4,11 +4,12 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import BitRagPage from "@/pages/BitRagPage";
 import HypothesisGraphPage from "@/pages/HypothesisGraphPage";
-import { GitBranch, Cpu, Moon, Sun } from "lucide-react";
+import ExperimentMapPage from "@/pages/ExperimentMapPage";
+import { GitBranch, Cpu, Moon, Sun, Map } from "lucide-react";
 
 const queryClient = new QueryClient();
 
-type Page = "bitrag" | "hypothesis";
+type Page = "bitrag" | "hypothesis" | "experiments";
 
 function AppShell() {
   const [page, setPage] = useState<Page>("bitrag");
@@ -62,6 +63,18 @@ function AppShell() {
                 <GitBranch size={12} />
                 仮説グラフ
               </button>
+              <button
+                onClick={() => setPage("experiments")}
+                data-testid="tab-experiments"
+                className={`flex items-center gap-1.5 px-3 py-1.5 transition-colors ${
+                  page === "experiments"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Map size={12} />
+                実験マップ
+              </button>
             </div>
 
             <button
@@ -77,6 +90,7 @@ function AppShell() {
 
       {page === "bitrag" && <BitRagPage hideHeader />}
       {page === "hypothesis" && <HypothesisGraphPage />}
+      {page === "experiments" && <ExperimentMapPage />}
     </div>
   );
 }
