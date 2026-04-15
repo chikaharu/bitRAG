@@ -270,6 +270,48 @@ export const EXPERIMENTS: Experiment[] = [
     metric: "deficit: 0.0-0.93",
     deps: ["E53"], status: "adopted",
   },
+  {
+    id: "E55", layer: 5, title: "RAG全アルゴリズム評価ベンチ",
+    finding: "bloom PPR→top50 = Exact Jaccard(NDCG=1.000)。λ不問。bloom単体-11.8%",
+    metric: "A6: NDCG@10=1.000",
+    deps: ["E44", "E47"], status: "adopted",
+    hypothesis: "7アルゴリズムをNDCG/Prec/MRRで横並び比較",
+  },
+  {
+    id: "E56", layer: 1, title: "仮想gram→疑似文書生成",
+    finding: "gi_only gramは全hapax→スコア均一化。手法Cはアンカー文書自体を返す",
+    metric: "最高Jacc=0.667(=W直接)",
+    deps: ["E13", "E55"], status: "rejected",
+    hypothesis: "仮想gramを並べて作った疑似文書はクエリとして機能するか",
+  },
+  {
+    id: "E57", layer: 1, title: "gram温度サンプリング疑似文書クエリ",
+    finding: "高温ほど精度↑(τ=20で最高0.326)。仮説全棄却。W直接=0.411に届かない",
+    metric: "τ=20: P=0.326 < W直接=0.411",
+    deps: ["E56"], status: "rejected",
+    hypothesis: "softmax温度τで多様なgramをサンプル→疑似クエリ",
+  },
+  {
+    id: "E58", layer: 6, title: "クエリインデルノイズ耐性",
+    finding: "A6はδ=20%まで0.976維持。Ins最強(0.976@40%)。A_expand逆効果",
+    metric: "Indel δ=40%: A6=0.104, A_expand=0.000",
+    deps: ["E54", "E55"], status: "adopted",
+    hypothesis: "Del/Ins/Indel/Subノイズ×4アルゴリズムの耐性比較",
+  },
+  {
+    id: "E59", layer: 2, title: "gram類似度行列^k 伝播",
+    finding: "k=0が最優秀(P@10=0.502≈A6の85%)。冪乗するほど精度低下。仮想gram逆効果",
+    metric: "k=0: MRR=0.951, A6: MRR=1.000",
+    deps: ["E47", "E55"], status: "rejected",
+    hypothesis: "gramグラフのk-hop伝播が文書レベルPPRを超えるか",
+  },
+  {
+    id: "E60", layer: 5, title: "CART決定木リランク",
+    finding: "DT(depth=6): PPR<CART<Exact J. 最重要特徴量=g_and(9回)。bloom_jacc=0回",
+    metric: "P@10: PPR=0.476 < DT=0.509 < Jacc=0.535",
+    deps: ["E55", "E59"], status: "partial",
+    hypothesis: "gram特徴量×CART決定木でExact Jaccardを超えられるか",
+  },
 ];
 
 export const STATUS_COLORS: Record<ExpStatus, string> = {

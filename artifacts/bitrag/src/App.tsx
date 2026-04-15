@@ -5,11 +5,12 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import BitRagPage from "@/pages/BitRagPage";
 import HypothesisGraphPage from "@/pages/HypothesisGraphPage";
 import ExperimentMapPage from "@/pages/ExperimentMapPage";
-import { GitBranch, Cpu, Moon, Sun, Map } from "lucide-react";
+import MadnessGraphPage from "@/pages/MadnessGraphPage";
+import { GitBranch, Cpu, Moon, Sun, Map, Zap } from "lucide-react";
 
 const queryClient = new QueryClient();
 
-type Page = "bitrag" | "hypothesis" | "experiments";
+type Page = "bitrag" | "hypothesis" | "experiments" | "madness";
 
 function AppShell() {
   const [page, setPage] = useState<Page>("bitrag");
@@ -75,6 +76,18 @@ function AppShell() {
                 <Map size={12} />
                 実験マップ
               </button>
+              <button
+                onClick={() => setPage("madness")}
+                data-testid="tab-madness"
+                className={`flex items-center gap-1.5 px-3 py-1.5 transition-colors ${
+                  page === "madness"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Zap size={12} />
+                狂気グラフ
+              </button>
             </div>
 
             <button
@@ -91,6 +104,7 @@ function AppShell() {
       {page === "bitrag" && <BitRagPage hideHeader />}
       {page === "hypothesis" && <HypothesisGraphPage />}
       {page === "experiments" && <ExperimentMapPage />}
+      {page === "madness" && <MadnessGraphPage />}
     </div>
   );
 }
