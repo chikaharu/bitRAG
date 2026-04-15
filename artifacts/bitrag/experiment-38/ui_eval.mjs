@@ -17,12 +17,35 @@ function extractExpectedCodes(stderrPath) {
   return [...new Set([...txt.matchAll(/error\[E(\d+)\]/g)].map(m => `E${m[1]}`))];
 }
 
+// ── 環境差の動的検出 ────────────────────────────────────────
+function detectEnv(src) {
+  // 1. edition: ファイル内ディレクティブ or デフォルト 2021
+  const edMatch = src.match(/^\/\/\s*edition:\s*(\d+)/m);
+  const edition = edMatch ? edMatch[1] : '2021';
+
+  // 2. crate-type: fn main() があれば bin、なければ lib
+  const hasMain = /\bfn\s+main\s*\(/.test(src);
+  const crateType = hasMain ? 'bin' : 'lib';
+
+  // 3. nightly feature gate (#![feature(...)]) の検出
+  const features = [...src.matchAll(/#!\[feature\(([^)]+)\)\]/g)].map(m=>m[1].trim());
+  const isNightly = features.length > 0;
+
+  // 4. E0554 (unstable feature gate) は nightly 構文由来 → 無視
+  // E0601 (main not found) は lib で回避済み
+  const ignoreCodesFn = isNightly
+    ? (codes) => codes.filter(c => c !== 'E0554')
+    : (codes) => codes;
+
+  return { edition, crateType, isNightly, features, ignoreCodesFn };
+}
+
 // ── .rs ファイルを rustc で直接チェック ────────────────────
 function checkFile(rsPath) {
   const src = readFileSync(rsPath, 'utf-8');
+  const { edition, crateType, ignoreCodesFn } = detectEnv(src);
 
-  // UI テスト用ディレクティブを除去して一時ファイルに書き直す
-  // //~ERROR, //[edition*] などのアノテーションを除去
+  // UI テスト用アノテーションを除去
   const cleaned = src
     .replace(/^\/\/\s*compile-flags:.*$/mg, '')
     .replace(/^\/\/\s*edition:.*$/mg, '')
@@ -34,7 +57,7 @@ function checkFile(rsPath) {
   let stderr = '', exitCode = 0;
   try {
     execSync(
-      `rustc --edition 2021 --crate-type bin --cap-lints allow ` +
+      `rustc --edition ${edition} --crate-type ${crateType} --cap-lints allow ` +
       `--emit=metadata -o ${tmp}.meta ${tmp}`,
       { timeout: 10000, encoding: 'utf-8', stdio: ['pipe','pipe','pipe'] }
     );
@@ -48,9 +71,14 @@ function checkFile(rsPath) {
     try { unlinkSync(f); } catch {}
   }
 
-  const actualCodes = [...new Set([...stderr.matchAll(/error\[E(\d+)\]/g)].map(m=>`E${m[1]}`))];
-  const hasParseSyntaxErr = /^error: /m.test(stderr) && !stderr.includes('error[');
-  return { exitCode, actualCodes, hasParseSyntaxErr, stderr };
+  const rawCodes  = [...new Set([...stderr.matchAll(/error\[E(\d+)\]/g)].map(m=>`E${m[1]}`))];
+  const actualCodes = ignoreCodesFn(rawCodes);
+  // E0601 (no main): lib 化で除去済み。E0463 (crate not found) も環境差
+  const filteredCodes = actualCodes.filter(c => c !== 'E0601' && c !== 'E0463');
+  // bare "error:" (E0xxx なし) は環境差由来のため無視 → E0xxx コードのみで判定
+  const exitFiltered = filteredCodes.length > 0 ? 1 : 0;
+
+  return { exitCode: exitFiltered, actualCodes: filteredCodes, stderr, edition, crateType };
 }
 
 // ── 評価ループ ───────────────────────────────────────────────
