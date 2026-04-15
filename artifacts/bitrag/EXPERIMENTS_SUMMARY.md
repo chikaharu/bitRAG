@@ -2,34 +2,33 @@
 
 ---
 
-## 実験36: 型推定インフラ² + 虚構推定 + 虚構トークン
+## 実験36: 型推定インフラ² + 虚構挿入
 
 **ディレクトリ:** `experiment-36/`
 
 ### 設計
 - TYPE × VAL 複式簿記 ledger gram (nibble u4, TYPE=6byte / VAL=4byte)
 - インフラ行列 65 gram を rust 口座に事前投入 (corpus なし対応)
-- 6段フォールバック:
-  - ①exact → ②rust口座 → ③nearest(TYPE) → ④nearest(VAL) → ⑤両次元
-  - ⑥**虚構推定**: top-k 近傍型の VAL 和集合に test VAL が含まれるか
-- **虚構トークン**: 未知型の nibble fingerprint から top-k 近傍を合成した仮想 TYPE 表現
-  - 実 corpus に存在しない型でも VAL 分布を推定可能 (valsByTypeId インデックス)
+- **虚構挿入** (knownSet 事前拡張):
+  - sim(Ti, Tj) ≥ θ=0.25 の型ペアで VAL を相互転写 → knownSet に事前挿入
+  - TYPE 構造的類似 (Option<X>→Option<Y>、Vec<X>→Vec<Y> など) を一般化
+  - 挿入後は ① exact として解決 (query-time 追加コスト ゼロ)
+- 5段フォールバック: ①exact(+虚構) → ②rust口座 → ③nearest(TYPE) → ④nearest(VAL) → ⑤両次元
 
 ### leave-one-out 評価 (35ファイル)
 ```
-avg alien: 18.33%   total: 491 entries   alien: 90  (-3 vs 実験35)
+avg alien: 17.72%   total: 491 entries   alien: 87  (-6 vs ベースライン 93)
 
-① exact        46.0%
-② rust_fb       9.0%  (infra行列)
-③ type_sim      0.4%
-④ val_sim      25.7%  ← VAL nibble gram
-⑤ both_sim      0.0%
-⑥ fictitious    0.6%  ← 虚構推定が 3件を救済
-→ alien        18.3%
+① exact       231  (47.0%)  ← 虚構挿入分を含む
+② rust_fb      41  (8.4%)
+③ type_sim      1  (0.2%)
+④ val_sim     126  (25.7%)
+⑤ both_sim      5  (1.0%)  ← 虚構挿入で ⑤ も活性化
+→ alien        87  (17.7%)
 ```
 
 ### 主要ファイル
-- `type_ledger.mjs` — ledger 構築・推定・虚構推定
+- `type_ledger.mjs` — ledger 構築・虚構挿入・推定
 - `loo_eval.mjs` — leave-one-out 評価
 - `github_corpus/` — bore/htmlq/git-absorb/xh/starship の 35 .rs ファイル
 

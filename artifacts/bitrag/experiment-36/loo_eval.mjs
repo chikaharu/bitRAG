@@ -155,14 +155,6 @@ function buildResolver(knownSet, typeVocab, typeList, typeStrById, valVocab, val
   const typeGramSets = typeStrById.map(t => t ? typeNibGrams(t) : new Set());
   const valGramSets  = valList.map(h => valNibGrams(h));
 
-  // 虚構トークン用インデックス: type_id → Set<val_id>
-  const valsByTypeId = new Map();
-  for (const g of knownSet) {
-    const tid = g >>> 20, vid = g & 0xFFFFF;
-    if (!valsByTypeId.has(tid)) valsByTypeId.set(tid, new Set());
-    valsByTypeId.get(tid).add(vid);
-  }
-
   function nearestType(typeStr, minSim = 0.05) {
     const qg = typeNibGrams(typeStr);
     let bestId = -1, bestSim = minSim;
@@ -186,25 +178,6 @@ function buildResolver(knownSet, typeVocab, typeList, typeStrById, valVocab, val
     }
     return { id: bestId, sim: bestSim };
   }
-  // ⑥ 虚構推定: top-k 近傍型の VAL 和集合に vid が含まれるか
-  function fictitiousResolve(typeStr, vid, k = 5, minSim = 0.05) {
-    if (vid === undefined) return false;
-    const qg = typeNibGrams(typeStr);
-    const scored = [];
-    for (let id = 0; id < typeList.length; id++) {
-      const gs = typeGramSets[id];
-      if (!gs || !gs.size) continue;
-      const s = jaccard(qg, gs);
-      if (s >= minSim) scored.push({ id, sim: s });
-    }
-    scored.sort((a, b) => b.sim - a.sim);
-    for (const { id } of scored.slice(0, k)) {
-      const vset = valsByTypeId.get(id);
-      if (vset && vset.has(vid)) return true;
-    }
-    return false;
-  }
-
   return function resolve(e) {
     if (e.kind === 'param' || e.kind === 'field') return 'skip';
     const tid = e.tid, vid = e.vid;
@@ -217,7 +190,6 @@ function buildResolver(knownSet, typeVocab, typeList, typeStrById, valVocab, val
     const nv = nearestVal(e.valHex);
     if (tid !== undefined && nv.id >= 0 && try_(tid, nv.id)) return 'val_sim';
     if (nt.id >= 0 && nv.id >= 0 && nt.sim >= 0.25 && nv.sim >= 0.25 && try_(nt.id, nv.id)) return 'both_sim';
-    if (fictitiousResolve(e.typeStr, vid)) return 'fictitious';
     return 'alien';
   };
 }
@@ -225,10 +197,33 @@ function buildResolver(knownSet, typeVocab, typeList, typeStrById, valVocab, val
 // ── メイン評価ループ ──────────────────────────────────────
 const RUST_HEX = nibHex('rust', 6);
 
-// インフラ行列
+// 虚構挿入: sim(Ti, Tj) >= θ の型ペアで VAL を転写して knownSet を拡張
+function fictivalInsertion(ks, typeGramSets, valsByTid, θ = 0.25) {
+  const n = typeGramSets.length;
+  let inserted = 0;
+  for (let ti = 0; ti < n; ti++) {
+    const vset = valsByTid.get(ti);
+    if (!vset || !vset.size) continue;
+    const gi = typeGramSets[ti];
+    if (!gi || !gi.size) continue;
+    for (let tj = 0; tj < n; tj++) {
+      if (tj === ti) continue;
+      const gj = typeGramSets[tj];
+      if (!gj || !gj.size) continue;
+      if (jaccard(gi, gj) < θ) continue;
+      for (const vid of vset) {
+        const ng = (tj << 20) | vid;
+        if (!ks.has(ng)) { ks.add(ng); inserted++; }
+      }
+    }
+  }
+  return inserted;
+}
+
+// インフラ行列 + corpus + 虚構挿入
 function buildKnownSet(excludeIdx) {
   const tv = new Map(), tl = [], vv = new Map(), vl = [];
-  const tsb = [];  // typeStrById: id → original string
+  const tsb = [];
 
   function record(entries) {
     for (const e of entries) {
@@ -244,13 +239,23 @@ function buildKnownSet(excludeIdx) {
     if (i === excludeIdx) continue;
     record(extractEntries(texts[i], tv, tl, vv, vl, RUST_HEX));
   }
-  // 配列長を tl に合わせる
   while (tsb.length < tl.length) tsb.push('');
+
+  // 虚構挿入: typeGramSets を tsb から構築して実行
+  const tgs = tsb.map(t => t ? typeNibGrams(t) : new Set());
+  const vbt = new Map();
+  for (const g of ks) {
+    const t = g >>> 20, v = g & 0xFFFFF;
+    if (!vbt.has(t)) vbt.set(t, new Set());
+    vbt.get(t).add(v);
+  }
+  fictivalInsertion(ks, tgs, vbt);
+
   return { ks, tv, tl, vv, vl, tsb };
 }
 
 let totalEntries = 0, totalAlien = 0;
-const byStatus = { exact:0, rust_fb:0, type_sim:0, val_sim:0, both_sim:0, fictitious:0, alien:0 };
+const byStatus = { exact:0, rust_fb:0, type_sim:0, val_sim:0, both_sim:0, alien:0 };
 const fileResults = [];
 
 for (let i = 0; i < files.length; i++) {
