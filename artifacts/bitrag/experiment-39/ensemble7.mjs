@@ -231,9 +231,12 @@ function extractAllTypes(src) {
   const enumRe = /\benum\s+(\w+)/g;
   while((m=enumRe.exec(noComment)))types.add(m[1]);
 
-  // type alias の右辺
-  const typeRe = /\btype\s+\w+\s*(?:<[^>]*>)?\s*=\s*([^;]+);/g;
-  while((m=typeRe.exec(noComment))){const t=m[1].trim();if(t&&t.length<80)types.add(t);}
+  // type alias: LHS 識別子 と RHS 型式の両方
+  const typeRe = /\btype\s+(\w+)\s*(?:<[^>]*>)?\s*=\s*([^;]+);/g;
+  while((m=typeRe.exec(noComment))){
+    types.add(m[1]);                                    // LHS 名 (e.g. OptionT3)
+    const rhs=m[2].trim();if(rhs&&rhs.length<80)types.add(rhs); // RHS 型式
+  }
 
   // impl ... for T の T
   const implRe = /\bimpl(?:<[^>]*>)?\s+(?:[\w:<>, ]+\s+for\s+)?(\w[\w<>, ]*)/g;
@@ -506,7 +509,7 @@ async function iterativeFix(f, origSrc, edition) {
   let {h: curH, ok, errorMsg, codes} = measureH(origSrc, edition);
   if(ok){
     return{f,ok:true,codes:[],h:0,hi:origSem.hi,ho:origSem.ho,
-           dhi:0,dho:0,fixed:origSrc,rounds:0};
+           dhi:0,dho:0,fixed:origSrc,rounds:0,history:[0]};
   }
 
   const history=[curH];
@@ -593,7 +596,7 @@ for(const f of targets){
   const semStr=`HI=${r.hi.toFixed(3)} HO=${r.ho.toFixed(3)} ΔHI=${r.dhi>=0?'+':''}${r.dhi.toFixed(3)} ΔHO=${r.dho>=0?'+':''}${r.dho.toFixed(3)}`;
   console.log(`  → ${tag}  rounds=${r.rounds}  ${semStr}  history=${JSON.stringify(r.history)}\n`);
   if(r.ok){nSolved++;writeFileSync(join(OUT_DIR,f),r.fixed);}
-  summary.push({f,ok:r.ok,h:r.h,hi:r.hi,ho:r.ho,dhi:r.dhi,dho:r.dho,rounds:r.rounds});
+  summary.push({f,ok:r.ok,h:r.h,hi:r.hi,ho:r.ho,dhi:r.dhi,dho:r.dho,rounds:r.rounds,history:r.history});
 }
 
 console.log(`════════════════════════════════════════════════════════════`);
