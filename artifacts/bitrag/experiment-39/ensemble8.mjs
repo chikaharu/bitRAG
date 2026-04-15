@@ -3,21 +3,19 @@
  * experiment-39.8: M制約付き ε-δ 収束ループ
  *
  * ensemble7 の拡張:
- *   M距離 d_M = |Ψ_orig - Ψ_fix| / max(Ψ_orig, 0.001)
- *   Ψ(S)  = (1/n²) Σ_{i,j} andCount(v_i, v_j)²
- *          = Gram 行列の要素二乗和を n² で正規化した 2次モーメント
- *          ≈ (内積×外積)⊗(外積×内積) の近似指標 (厳密代理ではない)
+ *   H_M(S) = Shannon entropy of {andCount(v_i,v_j) for ALL i,j}  [bits]
+ *          = Gram 行列全要素 (対角含む) の andCount 分布エントロピー
+ *          ≈ (内積×外積)⊗(外積×内積) の 2次構造近似指標
  *
  * 良い修正の3重条件:
  *   H(fix|src) → 0   (コンパイル成功)
  *   ΔHI ≈ 0          (局所: 1次内積エントロピー保存)
  *   ΔHO ≈ 0          (大域: 1次外積エントロピー保存)
- *   d_M  < θ_M       (2次: 型ペア間の平均二乗内積の相対変化) ← NEW
+ *   ΔHM ≈ 0          (2次: 全行列内積エントロピー保存, bits 次元) ← NEW
  *
- * 注意: H(I)/H(O) と d_M は独立した指標。
- *   Ψ は分布の2次モーメントであり、エントロピー (分布形状) を
- *   一意には拘束しない。3指標を AND 条件で組み合わせることで
- *   互いの死角を補完する設計。
+ * 注意: H(I)/H(O)/H_M は独立した指標 (AND で死角を補完)。
+ *   H_M は対角 (自己内積=popcount) を含む点で H(I) より感度が高い。
+ *   H_M(empty)=0 なので旧 d_M の Ψ_orig=0 特異点問題が自然に解消。
  */
 
 import { execSync } from 'child_process';
@@ -50,7 +48,7 @@ const MAX_ROUNDS = 8;
 const EPSILON    = 0;
 const THETA_I    = 0.5;   // H(I) 低下許容閾値
 const THETA_O    = 0.5;   // H(O) 低下許容閾値
-const THETA_M    = 0.4;   // d_M  許容閾値 (M距離)
+const THETA_M    = 0.5;   // ΔH_M 許容閾値 (H(I)/H(O) と同次元・同スケール)
 
 // ── nibble / bitset ───────────────────────────────────────────
 function nibHex(str,maxBytes=6){
@@ -229,72 +227,50 @@ function extractAllTypes(src){
   return[...types].filter(t=>t.length>=2&&!t.includes('{')&&!t.includes('//'));
 }
 
-// ── M距離 (Gram 行列 2次モーメント距離) ─────────────────────
+// ── H_M: 2次内積エントロピー ─────────────────────────────────
 /**
- * Ψ(S) = (1/n²) Σ_{i,j} andCount(v_i,v_j)²
- *       = 型ペア間の andCount の2乗平均 (Gram 行列要素の2乗平均)
+ * H_M(S) = Shannon entropy of {andCount(v_i, v_j) for ALL i,j (全行列)}
  *
- * 関係する理論量:
- *   (内積×外積)⊗(外積×内積) の trace = Σ_{i,j} ⟨v_i,v_j⟩⁴  (4次)
- *   Ψ は上の平方根でも厳密代理でもなく、同族の 2次モーメント。
- *   「平均二乗内積」として型構造の荒い変化を捉える近似指標。
+ * 定義:
+ *   H_M = shannonEntropy([andCount(v_i,v_j) for all i,j])  — bits 次元
+ *   全行列 (対角 + 上三角 + 下三角) を用いる点が H(I) との違い
  *
- * d_M = |Ψ_orig - Ψ_fix| / max(Ψ_orig, 0.001)
+ * H(I) との違い:
+ *   H(I): 上三角のみ (i<j) = 純粋な型ペア類似度
+ *   H_M : 全行列 (i,j) = 対角 (自己内積=popcount) + 対称両方向
+ *          対角項が型のbit密度変化を捉える → H(I) より感度が高い
  *
- * 注意: Ψ_orig ≈ 0 のとき (元ファイルに型がほぼない場合) は
- *   分母が floor=0.001 に張り付き dM が爆発する。
- *   origN=0 の場合は呼び出し元で dM=0 扱いにすること。
- *
- * 性質:
- *   d_M ≈ 0   : 型ペアの平均二乗内積がほぼ不変
- *   d_M > θ_M : 型の追加・削除または類似度分布の大幅変化
- *   ※ d_M < θ_M でも H(I)/H(O) が崩壊する場合がある (独立指標)
+ * ΔH_M = H_M(orig) - H_M(fix)  — H(I)/H(O) と同次元 (bits)
+ *   ΔH_M ≈ 0  : 型ペアの内積分布が全行列レベルで保存
+ *   ΔH_M > θ_M: 2次構造崩壊 (型の追加・削除・密度変化)
+ *   ※ H(I)/H(O)/H_M は独立した指標。AND で組み合わせて死角を補完。
  */
-function computePsi(src){
-  const types=extractAllTypes(src);
-  if(types.length===0)return{psi:0,n:0,bs:[]};
-  const bs=types.map(t=>makeGramBits(nibHex(t,6)));
-  const n=bs.length;
-  let sumSq=0;
-  for(let i=0;i<n;i++)
-    for(let j=0;j<n;j++){
-      const a=andCount(bs[i],bs[j]);
-      sumSq+=a*a;
-    }
-  const psi=sumSq/(n*n);
-  return{psi,n,bs};
-}
-
-function mDistance(psiOrig,psiFix){
-  return Math.abs(psiOrig-psiFix)/Math.max(psiOrig,0.001);
-}
-
-// ── 意味エントロピー計算 (H(I), H(O), Ψ) ──────────────────
 function measureSemantic(src){
   const types=extractAllTypes(src);
-  if(types.length<2)return{hi:0,ho:0,n:types.length,psi:0};
+  if(types.length<1)return{hi:0,ho:0,hm:0,n:types.length};
   const bs=types.map(t=>makeGramBits(nibHex(t,6)));
 
-  // H(I): pairwise andCount 分布
+  // H(I): 上三角ペアの andCount 分布 (局所・型間類似度)
   const inner=[];
   for(let i=0;i<bs.length;i++)
     for(let j=i+1;j<bs.length;j++)
       inner.push(andCount(bs[i],bs[j]));
   const hi=shannonEntropy(inner);
 
-  // H(O): bit 使用頻度分布
+  // H(O): bit 使用頻度分布 (大域・bit活性パターン)
   const freq=new Uint32Array(1024);
   for(const b of bs)for(let bit=0;bit<1024;bit++)if(getBit(b,bit))freq[bit]++;
   const ho=shannonEntropy([...freq]);
 
-  // Ψ: Gram 行列要素の2乗平均 (2次モーメント、分布形状は捉えない)
-  const n=bs.length;
-  let sumSq=0;
-  for(let i=0;i<n;i++)
-    for(let j=0;j<n;j++){const a=andCount(bs[i],bs[j]);sumSq+=a*a;}
-  const psi=sumSq/(n*n);
+  // H_M: 全行列 andCount 分布 (2次・対角含む)
+  // √(andCount²) = andCount → Shannon entropy で bits 次元に統一
+  const allInner=[];
+  for(let i=0;i<bs.length;i++)
+    for(let j=0;j<bs.length;j++)
+      allInner.push(andCount(bs[i],bs[j]));
+  const hm=shannonEntropy(allInner);
 
-  return{hi,ho,psi,n};
+  return{hi,ho,hm,n:types.length};
 }
 
 function evaluateSemantic(origSrc,fixedSrc){
@@ -302,18 +278,18 @@ function evaluateSemantic(origSrc,fixedSrc){
   const fixed=measureSemantic(fixedSrc);
   const dhi=orig.hi-fixed.hi;
   const dho=orig.ho-fixed.ho;
-  const dm=mDistance(orig.psi,fixed.psi);
+  const dhm=orig.hm-fixed.hm;
   return{
-    origHi:orig.hi,  origHo:orig.ho,  origPsi:orig.psi,
-    fixHi:fixed.hi,  fixHo:fixed.ho,  fixPsi:fixed.psi,
-    dhi, dho, dm,
+    origHi:orig.hi,  origHo:orig.ho,  origHm:orig.hm,
+    fixHi:fixed.hi,  fixHo:fixed.ho,  fixHm:fixed.hm,
+    dhi, dho, dhm,
     origN:orig.n,    fixN:fixed.n,
   };
 }
 
 function fmtSem(s){
   const sg=v=>(v>=0?'+':'')+v.toFixed(3);
-  return `HI=${s.fixHi.toFixed(3)} HO=${s.fixHo.toFixed(3)} Ψ=${s.fixPsi.toFixed(2)} ΔHI=${sg(s.dhi)} ΔHO=${sg(s.dho)} dM=${s.dm.toFixed(3)}`;
+  return `HI=${s.fixHi.toFixed(3)} HO=${s.fixHo.toFixed(3)} HM=${s.fixHm.toFixed(3)} ΔHI=${sg(s.dhi)} ΔHO=${sg(s.dho)} ΔHM=${sg(s.dhm)}`;
 }
 
 // ── 3層コンテキスト構築 ───────────────────────────────────────
@@ -521,20 +497,20 @@ async function iterativeFix(f,origSrc,edition){
     console.log(`  ${f}  [preFix] H=${res.h} ok=${res.ok}`);
     if(res.ok){
       const sem=evaluateSemantic(origSrc,preFix);
-      return{f,ok:true,codes:[],h:0,hi:sem.fixHi,ho:sem.fixHo,psi:sem.fixPsi,
-             dhi:sem.dhi,dho:sem.dho,dm:sem.dm,fixed:preFix,rounds:0,history:['∞',0]};
+      return{f,ok:true,codes:[],h:0,hi:sem.fixHi,ho:sem.fixHo,hm:sem.fixHm,
+             dhi:sem.dhi,dho:sem.dho,dhm:sem.dhm,fixed:preFix,rounds:0,history:['∞',0]};
     }
   }
 
   let curSrc=origSrc;
   let{h:curH,ok,errorMsg,codes}=measureH(origSrc,edition);
   if(ok){
-    return{f,ok:true,codes:[],h:0,hi:origSem.hi,ho:origSem.ho,psi:origSem.psi,
-           dhi:0,dho:0,dm:0,fixed:origSrc,rounds:0,history:[0]};
+    return{f,ok:true,codes:[],h:0,hi:origSem.hi,ho:origSem.ho,hm:origSem.hm,
+           dhi:0,dho:0,dhm:0,fixed:origSrc,rounds:0,history:[0]};
   }
 
   const history=[curH];
-  console.log(`  ${f}  H_0=${curH}  HI=${origSem.hi.toFixed(3)}  HO=${origSem.ho.toFixed(3)}  Ψ=${origSem.psi.toFixed(2)}`);
+  console.log(`  ${f}  H_0=${curH}  HI=${origSem.hi.toFixed(3)}  HO=${origSem.ho.toFixed(3)}  HM=${origSem.hm.toFixed(3)}`);
 
   for(let round=1;round<=MAX_ROUNDS;round++){
     const cleanErr=getCleanError(curSrc,edition);
@@ -550,10 +526,10 @@ async function iterativeFix(f,origSrc,edition){
 
     const sem=evaluateSemantic(origSrc,fixed);
 
-    // 3重制約: H(I), H(O), d_M
-    const hiCollapse = sem.dhi > THETA_I;
-    const hoCollapse = sem.dho > THETA_O;
-    const mCollapse  = sem.dm  > THETA_M;
+    // 3重制約: H(I), H(O), H_M
+    const hiCollapse = sem.dhi  > THETA_I;
+    const hoCollapse = sem.dho  > THETA_O;
+    const mCollapse  = sem.dhm  > THETA_M;
     const anyCollapse= hiCollapse||hoCollapse||mCollapse;
 
     const res=measureH(fixed,edition);
@@ -561,7 +537,7 @@ async function iterativeFix(f,origSrc,edition){
     history.push(res.h);
 
     const collapseTag=anyCollapse
-      ?`  ⚠ [${hiCollapse?'HI ':''  }${hoCollapse?'HO ':''  }${mCollapse?'dM ':''  }]collapse`
+      ?`  ⚠ [${hiCollapse?'HI ':''  }${hoCollapse?'HO ':''  }${mCollapse?'HM ':''  }]collapse`
       :'';
     console.log(`    round ${round}: H=${res.h}  ΔH=${deltaH>=0?'+'+deltaH:deltaH}  ${fmtSem(sem)}${collapseTag}`);
 
@@ -569,22 +545,22 @@ async function iterativeFix(f,origSrc,edition){
       const reasons=[];
       if(hiCollapse)reasons.push(`ΔHI=${sem.dhi.toFixed(3)}>θ${THETA_I}`);
       if(hoCollapse)reasons.push(`ΔHO=${sem.dho.toFixed(3)}>θ${THETA_O}`);
-      if(mCollapse) reasons.push(`dM=${sem.dm.toFixed(3)}>θ${THETA_M}`);
+      if(mCollapse) reasons.push(`ΔHM=${sem.dhm.toFixed(3)}>θ${THETA_M}`);
       console.log(`    → 棄却 (${reasons.join(', ')})`);
 
-      // M崩壊の場合: M制約付きプロンプトで再試行
+      // H_M崩壊の場合: M制約付きプロンプトで再試行
       if(mCollapse){
-        console.log(`    → M制約付き再試行...`);
+        console.log(`    → H_M制約付き再試行...`);
         let fixed2;
         try{fixed2=await fixOneRound(curSrc,cleanErr,ctx,f,round,true);}
         catch(e){console.log(`    → API_ERR`);break;}
 
         if(!hMax(fixed2,origSrc)){
           const sem2=evaluateSemantic(origSrc,fixed2);
-          const mc2=sem2.dhi>THETA_I||sem2.dho>THETA_O||sem2.dm>THETA_M;
+          const mc2=sem2.dhi>THETA_I||sem2.dho>THETA_O||sem2.dhm>THETA_M;
           const res2=measureH(fixed2,edition);
           history.push(res2.h);
-          console.log(`    → M再試行: H=${res2.h}  ${fmtSem(sem2)}${mc2?'  ⚠ 棄却':'  ✓ 採用'}`);
+          console.log(`    → H_M再試行: H=${res2.h}  ${fmtSem(sem2)}${mc2?'  ⚠ 棄却':'  ✓ 採用'}`);
           if(!mc2){
             if(res2.ok){curSrc=fixed2;curH=0;ok=true;codes=[];break;}
             if(curH-res2.h>EPSILON){curSrc=fixed2;curH=res2.h;codes=res2.codes;}
@@ -603,8 +579,8 @@ async function iterativeFix(f,origSrc,edition){
 
   const finalSem=evaluateSemantic(origSrc,curSrc);
   return{f,ok,codes,h:curH,
-         hi:finalSem.fixHi,ho:finalSem.fixHo,psi:finalSem.fixPsi,
-         dhi:finalSem.dhi,dho:finalSem.dho,dm:finalSem.dm,
+         hi:finalSem.fixHi,ho:finalSem.fixHo,hm:finalSem.fixHm,
+         dhi:finalSem.dhi,dho:finalSem.dho,dhm:finalSem.dhm,
          fixed:curSrc,rounds:history.length-1,history};
 }
 
@@ -621,18 +597,17 @@ const targets=allFiles.filter(f=>{
   return!measureH(src,detectEdition(src)).ok;
 });
 
-console.log(`ensemble8: M制約付き意味保存ループ`);
-console.log(`θ_I=${THETA_I}  θ_O=${THETA_O}  θ_M=${THETA_M}  (M制約 = 2次 Frobenius 距離代理)`);
+console.log(`ensemble8: H_M制約付き意味保存ループ`);
+console.log(`θ_I=${THETA_I}  θ_O=${THETA_O}  θ_M=${THETA_M}  (H_M = 2次内積エントロピー, bits次元)`);
 console.log(`H>0 対象: ${targets.length} ファイル`);
 targets.forEach(f=>console.log(`  ${f}`));
 console.log('');
 
-// 全件評価 (修正済みも含む) の Ψ / d_M
-console.log(`=== 既修正ファイルの d_M 評価 ===`);
-let nPsiOk=0,nPsiCollapse=0;
+// 全件評価 (修正済みも含む) の H_M / ΔH_M
+console.log(`=== 既修正ファイルの ΔH_M 評価 ===`);
+let nHmOk=0,nHmCollapse=0;
 for(const f of allFiles){
   const origSrc=readFileSync(join(DATASET,f),'utf-8');
-  const origSem=measureSemantic(origSrc);
   let fixSrc=null;
   for(const d of ALL_RESULTS){
     const p=join(d,f);
@@ -640,12 +615,13 @@ for(const f of allFiles){
   }
   if(!fixSrc)continue;
   const sem=evaluateSemantic(origSrc,fixSrc);
-  const collapse=sem.dhi>THETA_I||sem.dho>THETA_O||sem.dm>THETA_M;
-  if(collapse)nPsiCollapse++;else nPsiOk++;
+  const collapse=sem.dhi>THETA_I||sem.dho>THETA_O||sem.dhm>THETA_M;
+  if(collapse)nHmCollapse++;else nHmOk++;
   const tag=collapse?'⚠':'✓';
-  console.log(`  ${tag} ${f.padEnd(52)} Ψ_orig=${sem.origPsi.toFixed(2)} Ψ_fix=${sem.fixPsi.toFixed(2)} dM=${sem.dm.toFixed(3)} ΔHI=${(sem.dhi>=0?'+':'')+sem.dhi.toFixed(3)} ΔHO=${(sem.dho>=0?'+':'')+sem.dho.toFixed(3)}`);
+  const sg=v=>(v>=0?'+':'')+v.toFixed(3);
+  console.log(`  ${tag} ${f.padEnd(52)} HM_orig=${sem.origHm.toFixed(3)} HM_fix=${sem.fixHm.toFixed(3)} ΔHM=${sg(sem.dhm)} ΔHI=${sg(sem.dhi)} ΔHO=${sg(sem.dho)}`);
 }
-console.log(`  既修正: ✓ M-OK=${nPsiOk}  ⚠ M-collapse=${nPsiCollapse}\n`);
+console.log(`  既修正: ✓ H_M-OK=${nHmOk}  ⚠ H_M-collapse=${nHmCollapse}\n`);
 
 // 新規修正ループ
 let nSolved=0;
@@ -655,22 +631,21 @@ for(const f of targets){
   const edition=detectEdition(src);
   const r=await iterativeFix(f,src,edition);
   const tag=r.ok?'✓ H=0':`✗ H=${r.h} ${JSON.stringify(r.codes)}`;
-  const semStr=`HI=${r.hi.toFixed(3)} HO=${r.ho.toFixed(3)} Ψ=${r.psi.toFixed(2)} ΔHI=${r.dhi>=0?'+':''}${r.dhi.toFixed(3)} ΔHO=${r.dho>=0?'+':''}${r.dho.toFixed(3)} dM=${r.dm.toFixed(3)}`;
+  const sg=v=>(v>=0?'+':'')+v.toFixed(3);
+  const semStr=`HI=${r.hi.toFixed(3)} HO=${r.ho.toFixed(3)} HM=${r.hm.toFixed(3)} ΔHI=${sg(r.dhi)} ΔHO=${sg(r.dho)} ΔHM=${sg(r.dhm)}`;
   console.log(`  → ${tag}  rounds=${r.rounds}  ${semStr}  history=${JSON.stringify(r.history)}\n`);
   if(r.ok){nSolved++;writeFileSync(join(OUT_DIR,f),r.fixed);}
   summary.push(r);
 }
 
 console.log(`════════════════════════════════════════════════════════════`);
-console.log(`ensemble8 (M制約 Frobenius): ${nSolved} / ${targets.length}`);
+console.log(`ensemble8 (H_M 2次内積エントロピー制約): ${nSolved} / ${targets.length}`);
 console.log(`────────────────────────────────────────────────────────────`);
-console.log(`ファイル                                    ok   h   ΔHI    ΔHO    dM`);
+console.log(`ファイル                                    ok   h   ΔHI    ΔHO    ΔHM`);
 for(const s of summary){
   const name=s.f.padEnd(44);
   const ok=s.ok?'✓':'✗';
-  const dhi=(s.dhi>=0?'+':'')+s.dhi.toFixed(3);
-  const dho=(s.dho>=0?'+':'')+s.dho.toFixed(3);
-  const dm=s.dm.toFixed(3);
-  console.log(`${name}${ok}    ${s.h}   ${dhi}  ${dho}  ${dm}`);
+  const sg=v=>(v>=0?'+':'')+v.toFixed(3);
+  console.log(`${name}${ok}    ${s.h}   ${sg(s.dhi)}  ${sg(s.dho)}  ${sg(s.dhm)}`);
 }
 console.log(`════════════════════════════════════════════════════════════`);
