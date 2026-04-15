@@ -31,35 +31,90 @@ function tokenize(rawCode) {
   ) || [];
 }
 
-// ── グローバル語彙 (コーパス全体から構築) ─────────────────────────
-// 同一トークン → 常に同じ整数 (変数・キーワード・記号すべて統一)
-let VOCAB = null;   // Map<token, id>
+// ── グローバル語彙 (キーワード・型・記号のみ) ────────────────────
+// 変数/関数名はスコープ語彙で管理するため含まない
+let GVOCAB = null;  // Map<固定トークン, id>
 
-function buildVocab(docs) {
-  VOCAB = new Map();
-  for (const doc of docs) {
-    for (const tok of tokenize(doc)) {
-      // 文字列/数値リテラルはカテゴリ単位で登録
-      const key = tok.startsWith('"') ? '"STR"'
-                : /^\d+$/.test(tok)   ? '0'
-                : tok;
-      if (!VOCAB.has(key)) VOCAB.set(key, VOCAB.size);
-    }
-  }
-  // UNK: 語彙外トークン用
-  VOCAB.set('__UNK__', VOCAB.size);
+function isUserIdent(tok) {
+  if (KEYWORDS.has(tok) || PRIM_TYPES.has(tok) ||
+      STD_TYPES.has(tok) || STD_MACROS.has(tok)) return false;
+  if (tok.startsWith("'")) return false;   // 寿命
+  if (!/^[a-zA-Z_]/.test(tok)) return false; // 記号
+  return true;
 }
 
-// コードをグローバル語彙の整数列に変換
+function buildVocab(docs) {
+  GVOCAB = new Map();
+  // グローバル語彙 = キーワード・型・マクロ・記号のみ
+  for (const doc of docs) {
+    for (const tok of tokenize(doc)) {
+      if (isUserIdent(tok)) continue;  // ユーザー識別子はスコープ語彙へ
+      const key = tok.startsWith('"') ? '__STR__'
+                : /^\d+$/.test(tok)   ? '__NUM__'
+                : tok;
+      if (!GVOCAB.has(key)) GVOCAB.set(key, GVOCAB.size);
+    }
+  }
+  GVOCAB.set('__UNK__',  GVOCAB.size);
+  GVOCAB.set('__DEAD__', GVOCAB.size);  // スコープ切れ変数
+}
+
+// ── スコープ語彙による正規化 ──────────────────────────────────────
+// { } の開閉でスコープスタックを積む。
+// 変数の初出 → 現在スコープに登録 (v{n})
+// 変数の再出 → スコープチェーン内を内側から検索して同じ番号
+// } でスコープが閉じると、そのスコープの変数は __DEAD__ になる
+// __DEAD__ が gram に現れる = スコープ外参照 = 借用・寿命違反の指紋
 function normalize(code) {
-  if (!VOCAB) throw new Error('buildVocab() を先に呼ぶこと');
-  return tokenize(code).map(tok => {
-    const key = tok.startsWith('"') ? '"STR"'
-              : /^\d+$/.test(tok)   ? '0'
-              : tok;
-    const id = VOCAB.has(key) ? VOCAB.get(key) : VOCAB.get('__UNK__');
-    return String(id);
-  }).join(' ');
+  if (!GVOCAB) throw new Error('buildVocab() を先に呼ぶこと');
+  const raw = tokenize(code);
+  let counter = 0;
+
+  // scopeStack: [{varName → id}, ...] — 先頭が最も内側
+  const scopeStack = [new Map()];  // トップレベルスコープ
+  // deadIds: 閉じたスコープの変数IDセット
+  const deadIds = new Set();
+
+  const out = [];
+  for (const tok of raw) {
+    if (tok === '{') {
+      scopeStack.push(new Map());
+      out.push(tok);
+      continue;
+    }
+    if (tok === '}') {
+      const closed = scopeStack.pop();
+      for (const id of closed.values()) deadIds.add(id);
+      out.push(tok);
+      continue;
+    }
+
+    // 文字列・数値リテラル
+    if (tok.startsWith('"')) { out.push('__STR__'); continue; }
+    if (/^\d+$/.test(tok))   { out.push('__NUM__'); continue; }
+
+    // ユーザー識別子: スコープチェーンを内側から検索
+    if (isUserIdent(tok)) {
+      let found = null;
+      for (let s = scopeStack.length - 1; s >= 0; s--) {
+        if (scopeStack[s].has(tok)) { found = scopeStack[s].get(tok); break; }
+      }
+      if (found === null) {
+        // 初出: 現在スコープに登録
+        found = counter++;
+        scopeStack[scopeStack.length - 1].set(tok, found);
+      }
+      // dead なら __DEAD__ (スコープ切れ参照)
+      out.push(deadIds.has(found) ? '__DEAD__' : `v${found}`);
+      continue;
+    }
+
+    // グローバルトークン (キーワード・型・記号)
+    const key = tok.startsWith("'") ? tok : tok;
+    out.push(GVOCAB.has(key) ? String(GVOCAB.get(key)) : '__UNK__');
+  }
+
+  return out.join(' ');
 }
 
 // ── トークン n-gram + pseudo 遷移 ────────────────────────────────
@@ -123,9 +178,9 @@ const allRaw = [...BORROW_CORPUS_RAW, ...projectRaw];
 buildVocab(allRaw);
 
 // 2. 語彙テーブルの先頭を表示
-const vocabPreview = [...VOCAB.entries()].slice(0, 20)
+const vocabPreview = [...GVOCAB.entries()].slice(0, 20)
   .map(([tok, id]) => `${id}:${tok}`).join('  ');
-console.log(`語彙サイズ: ${VOCAB.size}  (先頭20件: ${vocabPreview})`);
+console.log(`グローバル語彙サイズ: ${GVOCAB.size}  (先頭20件: ${vocabPreview})`);
 console.log();
 
 // 3. known gram 集合を構築
@@ -135,10 +190,10 @@ console.log(`corpus: ${allRaw.length} docs (正例${BORROW_CORPUS_RAW.length} + 
 console.log(`known token-grams: ${known.size}\n`);
 
 // ── NOT 解析 ─────────────────────────────────────────────────────
-// 整数ID → 元トークン の逆引き表
+// 整数ID → 元トークン の逆引き表 (グローバル語彙のみ; v{n}/__DEAD__ はそのまま)
 function makeRevVocab() {
   const rev = new Map();
-  for (const [tok, id] of VOCAB) rev.set(id, tok);
+  for (const [tok, id] of GVOCAB) rev.set(id, tok);
   return rev;
 }
 
