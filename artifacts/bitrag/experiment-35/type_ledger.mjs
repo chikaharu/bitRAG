@@ -47,13 +47,24 @@ function extractEntries(text) {
   const src     = normalize(text);
   const entries = [];
 
-  // ① let NAME: TYPE = VALUE;
-  const letRe = /\blet\s+(?:mut\s+)?\w+\s*:\s*([^=\n]+?)\s*=\s*([^;{\n]+)/g;
+  // ① let NAME: TYPE = VALUE;  (型アノテーションあり)
+  const letTypedRe = /\blet\s+(?:mut\s+)?\w+\s*:\s*([^=\n]+?)\s*=\s*([^;{\n]+)/g;
   let m;
-  while ((m = letRe.exec(src)) !== null) {
+  while ((m = letTypedRe.exec(src)) !== null) {
     const t = m[1].trim(); const v = m[2].trim().slice(0, 10);
     if (t.length > 0 && !t.includes('{'))
       entries.push({ kind: 'let', typeHex: nibHex(t, 6), valHex: nibHex(v, 2), raw: `${t} = ${v}` });
+  }
+
+  // ①′ let NAME = VALUE;  (型アノテーションなし → TYPE="rust")
+  const RUST_HEX = nibHex('rust', 6);
+  const letUntypedRe = /\blet\s+(?:mut\s+)?\w+\s*=\s*([^;{\n]+)/g;
+  while ((m = letUntypedRe.exec(src)) !== null) {
+    // アノテーション付きと重複しないよう : を含む場合はスキップ
+    const before = src.slice(Math.max(0, m.index - 2), m.index + 10);
+    if (before.includes(':')) continue;
+    const v = m[1].trim().slice(0, 10);
+    entries.push({ kind: 'rust', typeHex: RUST_HEX, valHex: nibHex(v, 2), raw: `rust = ${v}` });
   }
 
   // ② fn params
@@ -135,12 +146,26 @@ function evalCode(label, code, showAll = false) {
   const entries = extractEntries(code);
   if (entries.length === 0) { console.log(`  (no entries)  ${label}`); return; }
 
-  const alienE = [];
+  const RUST_HEX = nibHex('rust', 6);
+  const rustId  = typeVocab.get(RUST_HEX);
+  const alienE  = [];
   for (const e of entries) {
-    const g = (typeVocab.get(e.typeHex) !== undefined && valVocab.get(e.valHex) !== undefined)
-      ? ((typeVocab.get(e.typeHex)) << 20) | valVocab.get(e.valHex)
-      : -1;
-    if (g === -1 || !knownSet.has(g)) alienE.push(e);
+    // param / field は「口座開設」のみ — 仕訳 VALUE がないので alien 判定しない
+    if (e.kind === 'param' || e.kind === 'field') continue;
+
+    const tid = typeVocab.get(e.typeHex);
+    const vid = valVocab.get(e.valHex);
+
+    // ① 完全一致: TYPE×VAL が known
+    const g = (tid !== undefined && vid !== undefined) ? (tid << 20) | vid : -1;
+    if (g !== -1 && knownSet.has(g)) continue;
+
+    // ② フォールバック: rust×VAL (TYPE が corpus 未知 → rust 口座で代替)
+    const gRust = (rustId !== undefined && vid !== undefined) ? (rustId << 20) | vid : -1;
+    if (gRust !== -1 && knownSet.has(gRust)) { e.fallback = true; continue; }
+
+    // ③ VAL 自体が corpus 未知 → alien
+    alienE.push(e);
   }
 
   const er  = (alienE.length / entries.length * 100).toFixed(1);
