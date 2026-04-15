@@ -212,10 +212,10 @@ function buildResolver(knownSet, realKnownSet, typeVocab, typeList, typeStrById,
     const inReal = (t, v) => t !== undefined && v !== undefined && realKnownSet.has((t << 20) | v);
     const inFull = (t, v) => t !== undefined && v !== undefined && knownSet.has((t << 20) | v);
 
-    // ① real corpus hit
+    // ① オリジナル: real corpus hit (00)
     if (inReal(tid, vid)) return 'exact';
-    // ①' 虚構挿入ヒット (knownSet にあるが realKs にない)
-    if (inFull(tid, vid)) return 'fictive';
+    // ①' 前向き虚構: 虚構挿入済み (10|10)
+    if (inFull(tid, vid)) return 'fwd_fictive';
 
     if (inReal(RUST_ID, vid) || inFull(RUST_ID, vid)) return 'rust_fb';
     const nt = nearestType(e.typeStr);
@@ -223,6 +223,23 @@ function buildResolver(knownSet, realKnownSet, typeVocab, typeList, typeStrById,
     const nv = nearestVal(e.valHex);
     if (tid !== undefined && nv.id >= 0 && inFull(tid, nv.id)) return 'val_sim';
     if (nt.id >= 0 && nv.id >= 0 && nt.sim >= 0.25 && nv.sim >= 0.25 && inFull(nt.id, nv.id)) return 'both_sim';
+
+    // ⑥ 後ろ向き虚構: test TYPE の top-k 近傍 union で VAL を逆引き (10|10)
+    if (vid !== undefined) {
+      const qb = typeGramBits(e.typeStr);
+      const scored = [];
+      for (let id = 0; id < typeList.length; id++) {
+        const b = typeBitsets[id];
+        if (!b) continue;
+        const s = jaccardBits(qb, b);
+        if (s >= 0.05) scored.push({ id, s });
+      }
+      scored.sort((a, b) => b.s - a.s);
+      for (const { id } of scored.slice(0, 5)) {
+        if (inFull(id, vid)) return 'bwd_fictive';
+      }
+    }
+
     return 'alien';
   };
 }
@@ -290,7 +307,7 @@ function buildKnownSet(excludeIdx) {
 }
 
 let totalEntries = 0, totalAlien = 0;
-const byStatus = { exact:0, fictive:0, rust_fb:0, type_sim:0, val_sim:0, both_sim:0, alien:0 };
+const byStatus = { exact:0, fwd_fictive:0, rust_fb:0, type_sim:0, val_sim:0, both_sim:0, bwd_fictive:0, alien:0 };
 const fileResults = [];
 
 for (let i = 0; i < files.length; i++) {
@@ -330,6 +347,29 @@ for (const r of fileResults) {
 const avgAlien = (totalAlien / totalEntries * 100).toFixed(2);
 console.log('──────────────────────────────────────────────────────────────');
 console.log(`avg alien: ${avgAlien}%   total: ${totalEntries} entries   alien: ${totalAlien}`);
-console.log('\n解決段階の内訳:');
-for (const [k, v] of Object.entries(byStatus))
-  console.log(`  ${k.padEnd(10)} ${v.toString().padStart(5)}  (${(v/totalEntries*100).toFixed(1)}%)`);
+
+// ── 3カテゴリ集計 (00 / 10|10 / 11) ──────────────────────
+const cat00  = byStatus.exact;
+const cat10  = (byStatus.fwd_fictive ?? 0) + (byStatus.rust_fb ?? 0)
+             + (byStatus.type_sim ?? 0) + (byStatus.val_sim ?? 0)
+             + (byStatus.both_sim ?? 0) + (byStatus.bwd_fictive ?? 0);
+const cat11  = byStatus.alien;
+const pct = n => (n / totalEntries * 100).toFixed(1);
+console.log('\n── カテゴリ (provenance) ───────────────────────────────────');
+console.log(`  00  オリジナル        ${cat00.toString().padStart(4)}  (${pct(cat00)}%)`);
+console.log(`  10|10 虚構            ${cat10.toString().padStart(4)}  (${pct(cat10)}%)`);
+console.log(`  11  虚偽(NOT)         ${cat11.toString().padStart(4)}  (${pct(cat11)}%)`);
+
+console.log('\n── 解決段階の内訳 ──────────────────────────────────────────');
+const tagOf = {
+  exact:'00', fwd_fictive:'10|10', rust_fb:'10|10',
+  type_sim:'10|10', val_sim:'10|10', both_sim:'10|10',
+  bwd_fictive:'10|10', alien:'11'
+};
+for (const [k, v] of Object.entries(byStatus)) {
+  const tag = (tagOf[k] ?? '??').padEnd(5);
+  const label = k === 'fwd_fictive' ? '前向き虚構'
+              : k === 'bwd_fictive' ? '後ろ向き虚構'
+              : k;
+  console.log(`  [${tag}] ${label.padEnd(14)} ${v.toString().padStart(4)}  (${pct(v)}%)`);
+}
