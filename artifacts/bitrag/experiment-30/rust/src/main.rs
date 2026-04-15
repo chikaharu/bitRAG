@@ -128,9 +128,11 @@ fn split_sentences(text: &str) -> Vec<&str> {
 }
 
 // ── 隣接行列構築 ─────────────────────────────────────────────────
-// 隣接行列: 対角に対して垂直 (第1オフ対角) のみ非ゼロ
-// A[i,j] ≠ 0 ⟺ 同文書内 AND |i-j| = 1 (直接隣接節のみ)
-// 距離減衰なし — step 関数: 隣=α+(1-α)×jac, それ以外=0
+// 隣接行列: 対角に対して平行 (ブロック対角)
+// A[i,j] ≠ 0 ⟺ 同文書内 (|i-j| 問わず、文書内全ペアを結合)
+// → 各文書ブロックが完全グラフ、異文書間=0
+// 距離スケール: w = α × (1 - dist_norm) + (1-α) × jaccard
+//   dist_norm = |i-j| / max_doc_len  ← 近いほど重いが遠くてもゼロにはならない
 fn build_adjacency(
     sentences: &[(&str, usize)], // (text, doc_idx)
     sent_bits: &[DocBits],
@@ -139,23 +141,30 @@ fn build_adjacency(
     let n = sentences.len();
     let mut a = vec![vec![0.0f32; n]; n];
 
+    // 文書ごとの最大長を計算
+    let mut doc_lens: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    for &(_, di) in sentences { *doc_lens.entry(di).or_default() += 1; }
+
     for i in 0..n {
-        // |i-j|=1 の隣接ペアのみ処理
-        let j = i + 1;
-        if j >= n { continue; }
+        for j in (i + 1)..n {
+            let (_, di) = sentences[i];
+            let (_, dj) = sentences[j];
 
-        let (_, di) = sentences[i];
-        let (_, dj) = sentences[j];
+            // 同一文書内のみ
+            if di != dj { continue; }
 
-        // 同一文書内の直接隣接のみ
-        if di != dj { continue; }
+            let doc_len = *doc_lens.get(&di).unwrap_or(&1) as f32;
+            let dist = (i as isize - j as isize).unsigned_abs() as f32;
+            let dist_norm = (dist / doc_len).min(1.0);
 
-        // gram Jaccard (意味的一致)
-        let jac_w = jaccard_bits(&sent_bits[i], &sent_bits[j]);
+            // 距離が近いほど重いが、同文書内は全てゼロにならない
+            let seq_w = 1.0 - dist_norm;
+            let jac_w = jaccard_bits(&sent_bits[i], &sent_bits[j]);
 
-        let w = alpha + (1.0 - alpha) * jac_w; // seq_w = 1.0 固定
-        a[i][j] = w;
-        a[j][i] = w;
+            let w = alpha * seq_w + (1.0 - alpha) * jac_w;
+            a[i][j] = w;
+            a[j][i] = w;
+        }
     }
     a
 }
