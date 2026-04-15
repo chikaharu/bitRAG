@@ -7,6 +7,10 @@ edition = "2021"
 name = "bitrag_e34"
 path = "src/main.rs"
 
+[[bin]]
+name = "bitrag-planner"
+path = "src/planner_main.rs"
+
 [dependencies]
 bitrag-core = { path = "../../bitrag-core" }
 serde = { version = "1", features = ["derive"] }
