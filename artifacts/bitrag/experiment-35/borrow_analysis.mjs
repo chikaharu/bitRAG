@@ -60,58 +60,76 @@ function buildVocab(docs) {
 }
 
 // ── スコープ語彙による正規化 ──────────────────────────────────────
-// { } の開閉でスコープスタックを積む。
-// 変数の初出 → 現在スコープに登録 (v{n})
-// 変数の再出 → スコープチェーン内を内側から検索して同じ番号
-// } でスコープが閉じると、そのスコープの変数は __DEAD__ になる
-// __DEAD__ が gram に現れる = スコープ外参照 = 借用・寿命違反の指紋
+// スコープごとに観測カウンタを 0 からリセット。
+//
+// scopeStack の各エントリ:
+//   { vars: Map<name, id>, counter: number }
+//
+// 変数の初出 → 現在スコープの counter を使って v{n} を割り当て、counter++
+// 変数の再出 → スコープチェーンを内→外に検索して同じ id を返す
+// }  でスコープが閉じると変数は __DEAD__ になる
+//
+// 結果: 同じスコープの最初の変数は常に v0、二番目は v1 ...
+//       外側のスコープから参照された変数はその定義スコープの id を保持
 function normalize(code) {
   if (!GVOCAB) throw new Error('buildVocab() を先に呼ぶこと');
   const raw = tokenize(code);
-  let counter = 0;
 
-  // scopeStack: [{varName → id}, ...] — 先頭が最も内側
-  const scopeStack = [new Map()];  // トップレベルスコープ
-  // deadIds: 閉じたスコープの変数IDセット
-  const deadIds = new Set();
+  // 各スコープ: { vars: Map<name,id>, counter: number }
+  const scopeStack = [{ vars: new Map(), counter: 0 }];
+  // dead: 閉じたスコープの {name→id} (スコープ外参照検出用)
+  const deadMap = new Map();  // id (string "scope:local") → true
 
+  // スコープを超えた一意 id のために (scope_depth, local) ペアを使う
+  // 表示は "v{local}" のみ — スコープ深さは gram の前後文脈で区別
   const out = [];
+
   for (const tok of raw) {
     if (tok === '{') {
-      scopeStack.push(new Map());
-      out.push(tok);
+      scopeStack.push({ vars: new Map(), counter: 0 });
+      out.push('{');
       continue;
     }
     if (tok === '}') {
       const closed = scopeStack.pop();
-      for (const id of closed.values()) deadIds.add(id);
-      out.push(tok);
+      // 閉じたスコープの変数を dead 登録 (depth:local キー)
+      const depth = scopeStack.length;  // 閉じた後の深さ
+      for (const [, localId] of closed.vars) {
+        deadMap.set(`${depth + 1}:${localId}`, true);
+      }
+      out.push('}');
       continue;
     }
 
-    // 文字列・数値リテラル
     if (tok.startsWith('"')) { out.push('__STR__'); continue; }
     if (/^\d+$/.test(tok))   { out.push('__NUM__'); continue; }
 
-    // ユーザー識別子: スコープチェーンを内側から検索
     if (isUserIdent(tok)) {
+      // スコープチェーンを内側から検索
       let found = null;
+      let foundDepth = -1;
       for (let s = scopeStack.length - 1; s >= 0; s--) {
-        if (scopeStack[s].has(tok)) { found = scopeStack[s].get(tok); break; }
+        if (scopeStack[s].vars.has(tok)) {
+          found = scopeStack[s].vars.get(tok);
+          foundDepth = s;
+          break;
+        }
       }
       if (found === null) {
-        // 初出: 現在スコープに登録
-        found = counter++;
-        scopeStack[scopeStack.length - 1].set(tok, found);
+        // 初出: 現在スコープに登録 (カウンタは現在スコープ固有)
+        const cur = scopeStack[scopeStack.length - 1];
+        found = cur.counter++;
+        foundDepth = scopeStack.length - 1;
+        cur.vars.set(tok, found);
       }
-      // dead なら __DEAD__ (スコープ切れ参照)
-      out.push(deadIds.has(found) ? '__DEAD__' : `v${found}`);
+      // dead チェック
+      const key = `${foundDepth}:${found}`;
+      out.push(deadMap.has(key) ? '__DEAD__' : `v${found}`);
       continue;
     }
 
-    // グローバルトークン (キーワード・型・記号)
-    const key = tok.startsWith("'") ? tok : tok;
-    out.push(GVOCAB.has(key) ? String(GVOCAB.get(key)) : '__UNK__');
+    // グローバルトークン
+    out.push(GVOCAB.has(tok) ? String(GVOCAB.get(tok)) : tok);
   }
 
   return out.join(' ');
