@@ -1,0 +1,12 @@
+[package]
+name    = "bitrag-runner"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "bitrag"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { workspace = true }
+libloading = "0.8"
