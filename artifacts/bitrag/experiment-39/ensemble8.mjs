@@ -5,17 +5,19 @@
  * ensemble7 の拡張:
  *   M距離 d_M = |Ψ_orig - Ψ_fix| / max(Ψ_orig, 0.001)
  *   Ψ(S)  = (1/n²) Σ_{i,j} andCount(v_i, v_j)²
- *          = (内積×外積)⊗(外積×内積) の Frobenius ノルム代理指標
+ *          = Gram 行列の要素二乗和を n² で正規化した 2次モーメント
+ *          ≈ (内積×外積)⊗(外積×内積) の近似指標 (厳密代理ではない)
  *
  * 良い修正の3重条件:
  *   H(fix|src) → 0   (コンパイル成功)
  *   ΔHI ≈ 0          (局所: 1次内積エントロピー保存)
  *   ΔHO ≈ 0          (大域: 1次外積エントロピー保存)
- *   d_M  < θ_M       (2次: M行列の Frobenius 距離保存) ← NEW
+ *   d_M  < θ_M       (2次: 型ペア間の平均二乗内積の相対変化) ← NEW
  *
- * M制約が H(I) ∧ H(O) を包む理由:
- *   Ψ は Gram 行列の Frobenius ノルム² の正規化
- *   Ψ が保存 ⟹ H(I) も H(O) も保存 (充分条件)
+ * 注意: H(I)/H(O) と d_M は独立した指標。
+ *   Ψ は分布の2次モーメントであり、エントロピー (分布形状) を
+ *   一意には拘束しない。3指標を AND 条件で組み合わせることで
+ *   互いの死角を補完する設計。
  */
 
 import { execSync } from 'child_process';
@@ -227,20 +229,26 @@ function extractAllTypes(src){
   return[...types].filter(t=>t.length>=2&&!t.includes('{')&&!t.includes('//'));
 }
 
-// ── M距離 (2次 Frobenius 距離代理) ──────────────────────────
+// ── M距離 (Gram 行列 2次モーメント距離) ─────────────────────
 /**
  * Ψ(S) = (1/n²) Σ_{i,j} andCount(v_i,v_j)²
+ *       = 型ペア間の andCount の2乗平均 (Gram 行列要素の2乗平均)
  *
- * これは (内積×外積)⊗(外積×内積) の Frobenius ノルムの正規化:
- *   ||M_set||_F ∝ Σ_{i,j} ⟨v_i,v_j⟩⁴  (rank-1 テンソルのトレース)
- *   Ψ は ⟨v_i,v_j⟩² の平均 = その平方根の代理
+ * 関係する理論量:
+ *   (内積×外積)⊗(外積×内積) の trace = Σ_{i,j} ⟨v_i,v_j⟩⁴  (4次)
+ *   Ψ は上の平方根でも厳密代理でもなく、同族の 2次モーメント。
+ *   「平均二乗内積」として型構造の荒い変化を捉える近似指標。
  *
  * d_M = |Ψ_orig - Ψ_fix| / max(Ψ_orig, 0.001)
  *
+ * 注意: Ψ_orig ≈ 0 のとき (元ファイルに型がほぼない場合) は
+ *   分母が floor=0.001 に張り付き dM が爆発する。
+ *   origN=0 の場合は呼び出し元で dM=0 扱いにすること。
+ *
  * 性質:
- *   d_M = 0        : 型の2次相互作用パターンが完全保存
- *   d_M > θ_M      : M崩壊 (局所/大域整合が2次レベルで破綻)
- *   d_M < θ_M      : H(I) ∧ H(O) も保存されている (充分条件)
+ *   d_M ≈ 0   : 型ペアの平均二乗内積がほぼ不変
+ *   d_M > θ_M : 型の追加・削除または類似度分布の大幅変化
+ *   ※ d_M < θ_M でも H(I)/H(O) が崩壊する場合がある (独立指標)
  */
 function computePsi(src){
   const types=extractAllTypes(src);
@@ -279,7 +287,7 @@ function measureSemantic(src){
   for(const b of bs)for(let bit=0;bit<1024;bit++)if(getBit(b,bit))freq[bit]++;
   const ho=shannonEntropy([...freq]);
 
-  // Ψ: 2次内積二乗和
+  // Ψ: Gram 行列要素の2乗平均 (2次モーメント、分布形状は捉えない)
   const n=bs.length;
   let sumSq=0;
   for(let i=0;i<n;i++)
