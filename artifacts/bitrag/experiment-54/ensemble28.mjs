@@ -162,21 +162,30 @@ function rcSim2hop(RC_mat, n) {
 }
 
 // buildCS: S = Gram-Schmidt で R と直交するベクトル, CS[i][k] = S[i]*C[k]
-// C·S = 0 が成り立つよう S を構築: S[i] = C[k_i] * sign_alt - proj_R
+//
+// [位置埋め込みとしての CS]
+//   CS[i] は位置 i の「座標ベクトル」として機能する:
+//   - S[i] = (-1)^i * C[k_i]  (位置依存の交互符号 × 頻度振幅)
+//     → transformer の sinusoidal 埋め込みに相当する構造
+//   - Gram-Schmidt で R を射影除去した残差 = RC と直交する純粋位置成分
+//   - CS[i][k] = S[i] * C[k] は (位置座標) ⊗ (頻度座標) の完全座標系
+//   この座標系で候補 add をスコアリングすることで、
+//   「RC(頻度×ランク)では捉えられない位置的文脈」を独立に評価できる。
+//
+// 直交性: Tr(RC^T · CS) = (R·S_gs) * ||C||² = 0  (Gram-Schmidt より R·S_gs=0)
 function buildCS(R, C, unique, RC_mat, n, m) {
   if (n < 2 || m < 1) return null;
 
-  // S の初期値: C[k_i] の交互符号 (C と直交する成分)
-  // S_init[i] = (-1)^i * C[k_i]  → C·S_init ≈ 0 を目指す
+  // S の初期値: 位置 i の交互符号 × 頻度振幅 (sinusoidal 類似)
   const S = new Float32Array(n);
   for (let i = 0; i < n; i++) S[i] = (i % 2 === 0 ? 1 : -1) * RC_mat[i*2+1];
 
-  // Gram-Schmidt: S -= (S·R / R·R) * R
+  // Gram-Schmidt: S -= (S·R / R·R) * R  → S ⊥ R を保証
   let sr = 0, rr = 0;
   for (let i = 0; i < n; i++) { sr += S[i] * R[i]; rr += R[i] * R[i]; }
   if (rr > 0) { const proj = sr / rr; for (let i = 0; i < n; i++) S[i] -= proj * R[i]; }
 
-  // CS[i][k] = S[i] * C[k]  (n×m 行列)
+  // CS[i][k] = S[i] * C[k]  (n×m 外積 — 位置座標 ⊗ 頻度座標)
   const CS = new Float32Array(n * m);
   for (let i = 0; i < n; i++)
     for (let k = 0; k < m; k++) CS[i*m+k] = S[i] * C[k];
@@ -398,19 +407,19 @@ function oracleStep(curSrc, spanLines, refFix, ed, curH, penaltyMask) {
     for (const add of tgtSet) {
       if (rem === add) continue;
       const addBits = tokBits(add);
-      const penScore = penBits > 0 ? andCount(addBits, penaltyMask) : 0;
-      const sim      = andCount(addBits, qUnion);
-      const rf2      = rcf2Score(rcf2, remIdx, curToks, addBits, rc.n);
-      const cs       = csScore(csInfo, remIdx, rc.unique, addBits);
-      // score 小さいほど良い (最小化)
-      pairs.push({ rem, add, addBits, score: penScore - ALPHA*sim - BETA*rf2 - GAMMA*cs });
+      const pen  = penBits > 0 ? andCount(addBits, penaltyMask) : 0;
+      const sim  = andCount(addBits, qUnion);
+      const rf2  = rcf2Score(rcf2, remIdx, curToks, addBits, rc.n);
+      const cs   = csScore(csInfo, remIdx, rc.unique, addBits);
+      const score = pen - ALPHA*sim - BETA*rf2 - GAMMA*cs;
+      pairs.push({ rem, add, addBits, score, pen, sim, rf2, cs });
     }
   }
   pairs.sort((a,b) => a.score - b.score);
 
   // コンパイラオラクルで上位 MAX_CANDS を評価
   let best = null, bestH = curH, bestPen = Infinity;
-  for (const { rem, add, addBits } of pairs.slice(0, MAX_CANDS)) {
+  for (const { rem, add, addBits, pen: p0, sim: s0, rf2: r0, cs: c0 } of pairs.slice(0, MAX_CANDS)) {
     const ns = curSrc.replace(new RegExp(`\\b${rem}\\b`, 'g'), add);
     if (ns === curSrc) continue;
     const { h, spans } = compile(ns, ed);
@@ -421,10 +430,12 @@ function oracleStep(curSrc, spanLines, refFix, ed, curH, penaltyMask) {
     }
 
     const penScore = andCount(addBits, penaltyMask);
-    // H が下がる、または同じで penalty が少ない
     if (h < bestH || (h === bestH && penScore < bestPen)) {
       bestH = h; bestPen = penScore;
-      best = { src: ns, h, spans, from: rem, to: add, penBits: popcount32(penaltyMask) };
+      // スコア成分をログ用に保持 (pen/sim/rcf2/cs)
+      best = { src: ns, h, spans, from: rem, to: add,
+               penBits: popcount32(penaltyMask),
+               _sim: s0.toFixed(1), _rf2: r0.toFixed(2), _cs: c0.toFixed(2) };
     }
   }
   return best;
@@ -448,7 +459,8 @@ function gdFix(fname, brokenSrc) {
     if (!r) { process.stdout.write(` →stop\n`); break; }
     curSrc = r.src; h = r.h; spans = r.spans;
     const penPct = ((r.penBits/1024)*100).toFixed(1);
-    process.stdout.write(` [${s}]${r.from}→${r.to}(H=${h},pen=${r.penBits}/1024=${penPct}%)`);
+    const sc = r._sim !== undefined ? `,sim=${r._sim},rcf2=${r._rf2},cs=${r._cs}` : '';
+    process.stdout.write(` [${s}]${r.from}→${r.to}(H=${h},pen=${r.penBits}/1024=${penPct}%${sc})`);
     if (h === 0) break;
   }
   const finalPenBits = popcount32(penaltyMask);
