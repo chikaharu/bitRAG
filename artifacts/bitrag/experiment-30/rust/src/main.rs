@@ -1,33 +1,31 @@
-// 実験No.30: 隣接行列重み付き SVD コンテキスト圧縮
+// 実験No.30: DAG重み付き SVD コンテキスト圧縮
 //
 // ─── 動機 ──────────────────────────────────────────────────────────
 //
-//   実験29 の問題点:
-//     SVD が文を独立点として扱う
-//     → 「〜ながら、〜た」などの節跨ぎ依存が失われる
-//     → 同一文書内の連続文を切り離してしまう
+//   対称隣接行列 / グラフラプラシアンの課題:
+//     A[i,j] = A[j,i]  ← 前向き・後向きを区別できない
+//     → 「節 i が節 j に依存するか」と「j が i に依存するか」が同一重みになる
 //
-// ─── 手法 ──────────────────────────────────────────────────────────
+// ─── 手法 (DAG) ────────────────────────────────────────────────────
 //
-//   1. 隣接行列 A の構築
-//      A[i,j] = α × seq(i,j) + (1-α) × jaccard_gram(i,j)
+//   非対称 DAG 行列 A (A[i,j] ≠ A[j,i] 一般):
 //
-//      seq(i,j): 同文書内で連続 → exp(-|i-j|) の指数減衰
-//                異文書           → 0
+//     上三角 (i < j): A[i,j] = α_U × seq_w + (1-α_U) × jac  ← 前向き辺 i→j
+//     下三角 (i > j): A[i,j] = α_L × seq_w + (1-α_L) × jac  ← 後向き参照 i←j
+//     対角   (i = j): A[i,i] = d₀                            ← 自己重み
 //
-//      jaccard_gram(i,j): 文間の gram Jaccard 類似度
+//     α_U = 0.40  (前向き: 意味寄り — 未来は位置より内容で繋がる)
+//     α_L = 0.80  (後向き: 系列寄り — 過去は位置で強く固定される)
+//     d₀  = 1.00  (対角)
 //
-//   2. 度行列 D, ラプラシアン L = D - A
+//   出次数: out[i] = Σ_{j>i} A[i,j]   (上三角行和 — 前向き影響力)
+//   入次数: in[i]  = Σ_{j<i} A[j,i]   (上三角列和 — 過去からの流入)
 //
-//   3. 隣接重み付き SVD 行列
-//      M_adj[g,s] = M[g,s] × d_norm[s]
-//      d_norm[s] = √(1 + Σⱼ A[s,j])  ← 度数で増幅
+//   SVD列スケール (Mode D): √(1 + out[i])  ← 前向き影響の強い節を強調
 //
-//   4. SVD on M_adj → PCA importance が構造を反映
-//
-//   5. 選択ペナルティ (グラフラプラシアン正則化)
-//      continuity(s, selected) = Σⱼ∈selected A[s,j]
-//      composite = idf_q(s) × pca_imp(s) × (1 + λ × continuity(s))
+//   adj_score (DAG 方向付き接続度):
+//     Mode C: 1 - max_{sj∈sel} A[si,sj]          ← si 視点の最大接続
+//     Mode D: Σ_{sj∈sel} (A[si,sj] + A[sj,si])   ← 双方向流入合計
 //      → 既選択文の近傍が優先される = 連続セグメント保持
 //
 // ─── 比較 ──────────────────────────────────────────────────────────
@@ -127,72 +125,71 @@ fn split_sentences(text: &str) -> Vec<&str> {
     result
 }
 
-// ── グラフラプラシアン構築 ─────────────────────────────────────────
+// ── DAG 構築 ────────────────────────────────────────────────────────
 //
-//  Step 1: 重み付き隣接行列 A (ブロック対角、同文書内線形減衰)
-//    A[i,j] = α(1 - |i-j|/doc_len) + (1-α)·jaccard   if 同文書
-//             0                                         otherwise
+//  非対称有向重み行列 (DAG):
 //
-//  Step 2: 次数行列  D[i] = Σⱼ A[i,j]
+//   上三角 A[i,j] (i < j, 前向き辺 i→j):
+//     = α_U × seq_w + (1-α_U) × jac   (意味寄り: α_U=0.40)
 //
-//  Step 3: 非正規化ラプラシアン  L = D - A
-//    L[i,i]  =  D[i]          (対角 = 次数)
-//    L[i,j]  = -A[i,j]        (非対角 ≤ 0)
+//   下三角 A[i,j] (i > j, 後向き参照 i←j):
+//     = α_L × seq_w + (1-α_L) × jac   (系列寄り: α_L=0.80)
 //
-//  Step 4: 対称正規化ラプラシアン  L_sym = D^{-1/2} L D^{-1/2}
-//    L_sym[i,i]  = 1.0
-//    L_sym[i,j]  = -A[i,j] / sqrt(D[i]·D[j])   (≤ 0)
+//   対角 A[i,i] = diag (=1.0)
 //
-//  呼び出し側は connectivity[i,j] = -L_sym[i,j] ≥ 0 を使う
-//  (隣接度の次数正規化版; 自己ループ = 1.0, 弱連結 ≈ 0)
+//   seq_w = 1 - |i-j|/doc_len   (同文書内線形減衰)
+//   異文書ペアはすべて 0.0
 //
-//  戻り値: (L_sym の Vec<Vec<f32>>,  次数ベクトル D)
-fn build_laplacian(
+//  戻り値: (DAG行列 A,  出次数 out_deg,  入次数 in_deg)
+//    out_deg[i] = Σ_{j>i} A[i,j]    (前向き影響力)
+//    in_deg[i]  = Σ_{j<i} A[j,i]    (過去からの流入)
+fn build_dag(
     sentences: &[(&str, usize)],
     sent_bits: &[DocBits],
-    alpha: f32,
-) -> (Vec<Vec<f32>>, Vec<f32>) {
+    alpha_upper: f32, // 前向き辺の系列重み (推奨 0.40)
+    alpha_lower: f32, // 後向き参照の系列重み (推奨 0.80)
+    diag: f32,        // 自己重み (推奨 1.0)
+) -> (Vec<Vec<f32>>, Vec<f32>, Vec<f32>) {
     let n = sentences.len();
-
-    // ── Step 1: 隣接行列 A ──────────────────────────────────────
     let mut a = vec![vec![0.0f32; n]; n];
+
     let mut doc_lens: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     for &(_, di) in sentences { *doc_lens.entry(di).or_default() += 1; }
 
+    // 対角
+    for i in 0..n { a[i][i] = diag; }
+
+    // 上三角 / 下三角 (同文書内のみ)
     for i in 0..n {
         for j in (i + 1)..n {
             let (_, di) = sentences[i];
             let (_, dj) = sentences[j];
             if di != dj { continue; }
+
             let doc_len = *doc_lens.get(&di).unwrap_or(&1) as f32;
-            let dist = (i as isize - j as isize).unsigned_abs() as f32;
-            let seq_w = 1.0 - (dist / doc_len).min(1.0);
-            let jac_w = jaccard_bits(&sent_bits[i], &sent_bits[j]);
-            let w = alpha * seq_w + (1.0 - alpha) * jac_w;
-            a[i][j] = w;
-            a[j][i] = w;
+            let dist    = (j - i) as f32;
+            let seq_w   = 1.0 - (dist / doc_len).min(1.0);
+            let jac_w   = jaccard_bits(&sent_bits[i], &sent_bits[j]);
+
+            // 上三角: 前向き辺 i→j  (意味寄り)
+            a[i][j] = alpha_upper * seq_w + (1.0 - alpha_upper) * jac_w;
+            // 下三角: 後向き参照 j←i  (系列寄り)
+            // A[j][i] = how much j "looks back" at i
+            a[j][i] = alpha_lower * seq_w + (1.0 - alpha_lower) * jac_w;
         }
     }
 
-    // ── Step 2: 次数ベクトル D ──────────────────────────────────
-    let degree: Vec<f32> = (0..n).map(|i| a[i].iter().sum::<f32>()).collect();
+    // 出次数: 上三角行和 (i が j>i に向ける前向き流量)
+    let out_deg: Vec<f32> = (0..n).map(|i| {
+        (i + 1..n).map(|j| a[i][j]).sum::<f32>()
+    }).collect();
 
-    // ── Step 3+4: 正規化ラプラシアン L_sym ──────────────────────
-    let mut l_sym = vec![vec![0.0f32; n]; n];
-    for i in 0..n {
-        l_sym[i][i] = 1.0;  // 対角は常に 1
-        let di = degree[i];
-        if di < 1e-9 { continue; }
-        for j in 0..n {
-            if i == j { continue; }
-            let dj = degree[j];
-            if dj < 1e-9 { continue; }
-            // L_sym[i,j] = -A[i,j] / sqrt(D[i]·D[j])  ≤ 0
-            l_sym[i][j] = -a[i][j] / (di * dj).sqrt();
-        }
-    }
+    // 入次数: 上三角列和 = A^T の行和 (i に流入する前向き流量)
+    let in_deg: Vec<f32> = (0..n).map(|i| {
+        (0..i).map(|j| a[j][i]).sum::<f32>()
+    }).collect();
 
-    (l_sym, degree)
+    (a, out_deg, in_deg)
 }
 
 // ── nonce mask ──────────────────────────────────────────────────
@@ -331,19 +328,23 @@ fn compress_sentences(
     let n_active = active_grams.len();
     if n_active == 0 { return (vec![], 0.0); }
 
-    // ── グラフラプラシアン & 次数 (Branching / Continuity) ───────
-    // l_sym[i,j] = -A[i,j]/√(D[i]·D[j]) ≤ 0  (非対角)
-    // l_sym[i,i] = 1.0  (対角)
-    // connectivity[i,j] = -l_sym[i,j] ≥ 0  ← 使用時は符号反転
-    let (l_sym, degree) = if mode != Mode::Plain {
-        build_laplacian(all_sentences, sent_bits, 0.7)
+    // ── DAG 構築 (Branching / Continuity) ───────────────────────
+    // dag[i][j]: 非対称 — 上三角 α_U=0.40 (意味寄り前向き)
+    //                       下三角 α_L=0.80 (系列寄り後向き)
+    //                       対角   1.0
+    // out_deg[i]: 前向き影響力 (上三角行和)
+    // in_deg[i] : 過去からの流入 (上三角列和)
+    let (dag, out_deg, _in_deg) = if mode != Mode::Plain {
+        build_dag(all_sentences, sent_bits, 0.40, 0.80, 1.0)
     } else {
-        (vec![vec![0.0f32; n_sents]; n_sents], vec![0.0f32; n_sents])
+        let z = vec![vec![0.0f32; n_sents]; n_sents];
+        let zv = vec![0.0f32; n_sents];
+        (z, zv.clone(), zv)
     };
 
     // ── IDF 重み付き gram×文 行列 ────────────────────────────────
-    // Continuity: ラプラシアン次数で列をスケール M[g,s] × √(1 + D[s])
-    // D[s] = Σⱼ A[s,j] — 文書内でよく連結された節ほど大きな重み
+    // Continuity: 出次数で列をスケール M[g,s] × √(1 + out_deg[s])
+    // out_deg[s] = 前向き影響力 — 後続節の多い節を SVD で強調
     let mut mat = vec![0.0f32; n_active * n_sents];
     for (ri, &gi) in active_grams.iter().enumerate() {
         let w = gi / 64; let b = gi % 64;
@@ -351,7 +352,7 @@ fn compress_sentences(
         for si in 0..n_sents {
             if w < sent_bits[si].words.len() && (sent_bits[si].words[w] >> b) & 1 == 1 {
                 let deg_weight = if mode == Mode::Continuity {
-                    (1.0 + degree[si]).sqrt()
+                    (1.0 + out_deg[si]).sqrt()
                 } else { 1.0 };
                 mat[ri * n_sents + si] = idf_val * deg_weight;
             }
@@ -375,16 +376,13 @@ fn compress_sentences(
     // Mode B (plain):
     //   composite = idf_gain × (0.5 + 0.5 × pca_imp)
     //
-    // Mode C (branching):
-    //   conn[si,sj] = -L_sym[si,sj]  (正規化接続度 ≥ 0)
-    //   branching(s) = 1 - max_j conn[s,j]  ← 次数正規化後の孤立度
-    //   composite = idf_gain × (0.5 + 0.5 × pca_imp)
-    //             + γ_b × branching(s) × (1 + pca_imp(s))
+    // Mode C (branching):  DAG 方向付き孤立度
+    //   branching(si) = 1 - max_{sj∈sel} dag[si,sj]
+    //   dag[si,sj] は si 視点の接続重み (上三角=意味寄り/下三角=系列寄り)
     //
-    // Mode D (continuity):
-    //   continuity(s) = Σⱼ conn[s,j]  ← 正規化接続度の総和
-    //   composite = idf_gain × (0.5 + 0.5 × pca_imp)
-    //             + γ_c × continuity(s) × (1 + pca_imp(s))
+    // Mode D (continuity):  DAG 双方向流入合計
+    //   continuity(si) = Σ_{sj∈sel} (dag[si,sj] + dag[sj,si])
+    //   = si→sj の前向き寄与 + sj→si の後向き寄与
     let gamma_branch = if mode == Mode::Branching  { 0.18f32 } else { 0.0f32 };
     let gamma_cont   = if mode == Mode::Continuity { 0.15f32 } else { 0.0f32 };
 
@@ -393,20 +391,22 @@ fn compress_sentences(
     let mut cum_q_idf = 0.0f32;
 
     loop {
-        // 接続度スコア: conn[si,sj] = -L_sym[si,sj] ≥ 0
+        // DAG 方向付き接続スコア
         let adj_score: Vec<f32> = (0..n_sents).map(|si| {
             match mode {
                 Mode::Plain => 0.0,
                 Mode::Branching => {
-                    // 次数正規化済み最大接続度 — 低いほど孤立 → 高スコア
+                    // si 視点の最大接続重み — 高いほど既選択に近い → 低スコア
                     let best = selected.iter()
-                        .map(|&sj| -l_sym[si][sj])  // -L_sym ≥ 0
+                        .map(|&sj| dag[si][sj])
                         .fold(0.0f32, f32::max);
-                    1.0 - best
+                    1.0 - best  // 孤立していれば高い
                 }
                 Mode::Continuity => {
-                    // 既選択との正規化接続度の総和
-                    selected.iter().map(|&sj| -l_sym[si][sj]).sum::<f32>()
+                    // 双方向流入: dag[si→sj] + dag[sj→si]
+                    selected.iter()
+                        .map(|&sj| dag[si][sj] + dag[sj][si])
+                        .sum::<f32>()
                 }
             }
         }).collect();
@@ -530,23 +530,23 @@ fn main() {
 
         let original_chars: usize = retrieved.iter().map(|(_, t, _, _, _)| t.chars().count()).sum();
 
-        // ── グラフラプラシアン L_sym を表示 ──────────────────────
-        let (l_vis, _deg_vis) = build_laplacian(&all_sentences, &sent_bits, 0.7);
-        println!("\n  ── L_sym[i,j]  (conn=-L_sym ≥ 0 が接続度) ──");
+        // ── DAG 行列を表示 ──────────────────────────────────────
+        // 上三角: α_U=0.40 前向き (意味寄り)
+        // 下三角: α_L=0.80 後向き (系列寄り)
+        // 対角:   1.0
+        let (dag_vis, out_vis, in_vis) = build_dag(&all_sentences, &sent_bits, 0.40, 0.80, 1.0);
+        println!("\n  ── DAG A[i,j]  (上△=前向き α=0.40 / 下△=後向き α=0.80 / 対角=1.0) ──");
         print!("        ");
         for si in 0..n_sents { print!(" s{:<5}", si + 1); }
-        println!();
+        println!("  out   in");
         for si in 0..n_sents {
             print!("    s{}: ", si + 1);
             for sj in 0..n_sents {
-                if si == sj { print!("  1.00 "); }
-                else {
-                    // 接続度 conn = -L_sym ≥ 0 を表示
-                    print!(" {:+.2} ", l_vis[si][sj]);
-                }
+                print!(" {:.2} ", dag_vis[si][sj]);
             }
             let (text, doc_idx) = all_sentences[si];
-            println!("  [doc{}] 「{}」", doc_idx + 1, shorten(text, 20));
+            println!(" {:.2}  {:.2}  [doc{}] 「{}」",
+                out_vis[si], in_vis[si], doc_idx + 1, shorten(text, 20));
         }
         println!();
 

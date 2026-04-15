@@ -458,21 +458,30 @@ PCA importance(s) = Σ_k σ_k × |v_k[s]|
 
 **動機**: 実験29 の SVD は文を独立点として扱い、「〜ながら、〜た」の節跨ぎ依存が失われる
 
-**グラフラプラシアン (正規化対称ラプラシアン)**:
+**非対称 DAG (下三角 / 上三角 / 対角)**:
 ```
-Step1: A[i,j] = α(1-|i-j|/doc_len) + (1-α)·jac   if 同文書, else 0
-Step2: D[i]   = Σⱼ A[i,j]   (次数)
-Step3: L      = D - A        (非正規化ラプラシアン)
-Step4: L_sym  = D^{-1/2} L D^{-1/2}
-       → L_sym[i,i] = 1.0
-       → L_sym[i,j] = -A[i,j]/√(D[i]·D[j]) ≤ 0
+上三角 A[i,j] (i<j, 前向き辺 i→j):
+  = α_U × seq_w + (1-α_U) × jac    α_U=0.40 (意味寄り)
 
-接続度: conn[i,j] = -L_sym[i,j] ≥ 0  (adj_score で使用)
-特性: 2節文書 → conn=1.0 (完全正規化), 高次数中間節 → 0.58
+下三角 A[i,j] (i>j, 後向き参照 i←j):
+  = α_L × seq_w + (1-α_L) × jac    α_L=0.80 (系列寄り)
 
-adjスコアの変化:
-  Mode C: 1 - max_j conn[s,j]     (次数正規化済み孤立度)
-  Mode D: Σⱼ conn[s,j]            (次数正規化済み接続総和)
+対角 A[i,i] = 1.0
+
+seq_w = 1 - |i-j|/doc_len  (同文書内線形減衰, 異文書=0)
+
+→ A[i,j] ≠ A[j,i]  (方向性を明示的に区別)
+  例 Q4: s1→s2 = 0.32 (前向き/意味)
+         s2→s1 = 0.64 (後向き/系列)
+
+出次数 out[i] = Σ_{j>i} A[i,j]  (前向き影響力)
+入次数 in[i]  = Σ_{j<i} A[j,i]  (過去からの流入)
+→ 始端: out最大・in=0, 末端: out=0・in最大
+
+SVD列スケール (Mode D): √(1 + out[i])
+adjスコア:
+  Mode C: 1 - max_{sj∈sel} dag[si,sj]
+  Mode D: Σ_{sj∈sel} (dag[si,sj] + dag[sj,si])
 ```
 
 **3つの greedy スコア設計**:
