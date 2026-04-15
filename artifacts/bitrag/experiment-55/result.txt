@@ -1,0 +1,41 @@
+=== E55: RAG評価ベンチ (n=210, bits=4096, gold_thr=0.04) ===
+
+前処理: gram_set... bloom... M_idf... gold_set... done. 有効クエリ 194/210, avg_rel=6.97
+A1 Exact Jaccard... done
+A2 bloom Jaccard... done
+A3 bloom→top20 exact... done
+A4 M_bin M² hop... done
+A5 M_idf PPR λ=0.85... done
+A6 bloom PPR→top50... done
+A7 bloom PPR λ=0.50... done
+
+=== 評価結果 ===
+  ゴールド基準: exact Jaccard ≥ 0.04 (avg_rel=6.97文書/クエリ)
+  有効クエリ数: 194/210
+
+  アルゴリズム          │Prec@1│Prec@5│Prec10│ Rec10│  MRR │NDCG10│
+  ────────────────────────────────────────────────────────────────
+  A1: Exact Jaccard   │1.000 │0.769 │0.571 │0.911 │1.000 │1.000 │
+  A2: bloom Jaccard   │0.912 │0.665 │0.498 │0.830 │0.949 │0.882 │
+  A3: bloom→top20     │1.000 │0.768 │0.561 │0.900 │1.000 │0.993 │
+  A4: M_bin M² hop    │0.990 │0.724 │0.532 │0.871 │0.992 │0.953 │
+  A5: M_idf PPR λ0.85 │0.918 │0.675 │0.504 │0.846 │0.952 │0.899 │
+  A6: bloom PPR→top50 │1.000 │0.769 │0.571 │0.911 │1.000 │1.000 │
+  A7: bloom PPR λ0.50 │1.000 │0.769 │0.571 │0.911 │1.000 │1.000 │
+
+=== Exact Jaccard (A1) 比 ===
+  A2: bloom Jaccard   │ Prec@10 +0.874× │ MRR +0.949× │ NDCG +0.882×
+  A3: bloom→top20     │ Prec@10 +0.984× │ MRR +1.000× │ NDCG +0.993×
+  A4: M_bin M² hop    │ Prec@10 +0.933× │ MRR +0.992× │ NDCG +0.953×
+  A5: M_idf PPR λ0.85 │ Prec@10 +0.883× │ MRR +0.952× │ NDCG +0.899×
+  A6: bloom PPR→top50 │ Prec@10 +1.000× │ MRR +1.000× │ NDCG +1.000×
+  A7: bloom PPR λ0.50 │ Prec@10 +1.000× │ MRR +1.000× │ NDCG +1.000×
+
+=== Prec@10 バー (■=0.033) ===
+  A1: Exact Jaccard   │■■■■■■■■■■■■■■■■■             │ 0.571
+  A2: bloom Jaccard   │■■■■■■■■■■■■■■                │ 0.498
+  A3: bloom→top20     │■■■■■■■■■■■■■■■■              │ 0.561
+  A4: M_bin M² hop    │■■■■■■■■■■■■■■■               │ 0.532
+  A5: M_idf PPR λ0.85 │■■■■■■■■■■■■■■■               │ 0.504
+  A6: bloom PPR→top50 │■■■■■■■■■■■■■■■■■             │ 0.571
+  A7: bloom PPR λ0.50 │■■■■■■■■■■■■■■■■■             │ 0.571
