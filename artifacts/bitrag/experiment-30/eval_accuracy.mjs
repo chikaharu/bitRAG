@@ -35,15 +35,26 @@ async function judge(passages, query, reply) {
   });
   const data = await resp.json();
   const raw  = data.choices?.[0]?.message?.content ?? '';
-  const m    = raw.match(/\{[\s\S]*\}/);
-  if (!m) return { error: 'parse_fail', raw };
-  return JSON.parse(m[0]);
+  // 最初の { から最後の } を探す (greedy より安全な段階的試行)
+  const start = raw.indexOf('{');
+  if (start === -1) return { error: 'parse_fail', raw };
+  let end = raw.lastIndexOf('}');
+  while (end > start) {
+    try {
+      return JSON.parse(raw.slice(start, end + 1));
+    } catch (_) {
+      end = raw.lastIndexOf('}', end - 1);
+    }
+  }
+  return { error: 'parse_fail', raw: raw.slice(0, 120) };
 }
 
 const axes = ['faithfulness', 'relevance', 'grounding', 'conciseness', 'retrieval'];
+const ALL_MODES = ['b', 'c', 'd', 'e', 'f'];
+const MODE_LABEL = { b: 'B:plain', c: 'C:branch', d: 'D:cont', e: 'E:fiction', f: 'F:torus' };
 
 console.log('=== 実験30 LLM応答精度評価 (LLM-as-Judge) ===\n');
-console.log('比較: Mode B (plain SVD) vs C (分岐重視) vs D (連続強調)\n');
+console.log('比較: Mode B (plain SVD) / C (分岐重視) / D (連続強調) / E (虚構挿入) / F (トーラスFFT)\n');
 
 const evals = [];
 
@@ -55,15 +66,17 @@ for (let i = 0; i < results.length; i++) {
 
   const modeEvals = {};
 
-  for (const mode of ['b', 'c', 'd']) {
+  for (const mode of ALL_MODES) {
     const m = r.modes[mode];
     if (!m || m.error) {
-      console.log(`  Mode ${mode.toUpperCase()}: スキップ (エラー)`);
+      if (m?.error) console.log(`  Mode ${MODE_LABEL[mode]}: スキップ (エラー)`);
       continue;
     }
 
-    const label = mode === 'b' ? 'B:plain' : mode === 'c' ? 'C:branch' : 'D:cont';
-    console.log(`\n  ── Mode ${label} (chars=${m.chars} info=${(m.info*100).toFixed(0)}%) ──`);
+    const ficStr = mode === 'e' && m.fic_cov != null
+      ? ` ficCov=${(m.fic_cov*100).toFixed(0)}% nFic=${m.n_fic}`
+      : '';
+    console.log(`\n  ── Mode ${MODE_LABEL[mode]} (chars=${m.chars} info=${(m.info*100).toFixed(0)}%${ficStr}) ──`);
 
     const ev = await judge(m.passages, r.query, m.reply);
 
@@ -86,34 +99,56 @@ for (let i = 0; i < results.length; i++) {
 }
 
 // ── モード別集計 ─────────────────────────────────────────────────
+const activeModes = ALL_MODES.filter(mode =>
+  evals.some(ev => ev.modes[mode] && !ev.modes[mode].error)
+);
+
 console.log('\n\n' + '═'.repeat(70));
 console.log('=== モード別 軸平均スコア ===\n');
-console.log(`${'軸'.padEnd(16)} ${'B:plain'.padEnd(10)} ${'C:branch'.padEnd(10)} ${'D:cont'.padEnd(10)}`);
-console.log('─'.repeat(50));
+
+const header = '軸'.padEnd(16) + activeModes.map(m => MODE_LABEL[m].padEnd(12)).join('');
+console.log(header);
+console.log('─'.repeat(16 + activeModes.length * 12));
 
 for (const axis of axes) {
-  const scores = { b: [], c: [], d: [] };
+  const scores = Object.fromEntries(activeModes.map(m => [m, []]));
   for (const ev of evals) {
-    for (const mode of ['b','c','d']) {
+    for (const mode of activeModes) {
       const s = ev.modes[mode]?.[axis]?.score;
       if (s) scores[mode].push(s);
     }
   }
   const avg = (arr) => arr.length ? (arr.reduce((a,b)=>a+b,0)/arr.length).toFixed(2) : '-';
-  console.log(`${axis.padEnd(16)} ${avg(scores.b).padEnd(10)} ${avg(scores.c).padEnd(10)} ${avg(scores.d).padEnd(10)}`);
+  const row = axis.padEnd(16) + activeModes.map(m => avg(scores[m]).padEnd(12)).join('');
+  console.log(row);
 }
 
 // 総合平均
-const totals = { b: [], c: [], d: [] };
+const totals = Object.fromEntries(activeModes.map(m => [m, []]));
 for (const ev of evals) {
-  for (const mode of ['b','c','d']) {
+  for (const mode of activeModes) {
     const sc = axes.map(a => ev.modes[mode]?.[a]?.score).filter(Boolean);
     if (sc.length === axes.length) totals[mode].push(sc.reduce((a,b)=>a+b,0)/sc.length);
   }
 }
 const avg = (arr) => arr.length ? (arr.reduce((a,b)=>a+b,0)/arr.length).toFixed(2) : '-';
-console.log('─'.repeat(50));
-console.log(`${'総合平均'.padEnd(16)} ${avg(totals.b).padEnd(10)} ${avg(totals.c).padEnd(10)} ${avg(totals.d).padEnd(10)}`);
+
+console.log('─'.repeat(16 + activeModes.length * 12));
+const totRow = '総合平均'.padEnd(16) + activeModes.map(m => avg(totals[m]).padEnd(12)).join('');
+console.log(totRow);
+
+// ── 圧縮率 vs 品質 サマリ ─────────────────────────────────────────
+console.log('\n\n=== 圧縮率 vs LLM品質 トレードオフ ===\n');
+const firstCtx = results[0];
+const comprModes = activeModes.filter(m => results[0]?.modes[m]?.chars != null);
+for (const mode of comprModes) {
+  const allChars = results.map(r => r.modes[mode]?.chars ?? 0);
+  const allInfo  = results.map(r => r.modes[mode]?.info  ?? 0);
+  const avgChars = allChars.reduce((a,b)=>a+b,0) / allChars.length;
+  const avgInfo  = allInfo.reduce((a,b)=>a+b,0)  / allInfo.length;
+  const qual     = avg(totals[mode]);
+  console.log(`  ${MODE_LABEL[mode].padEnd(12)}: chars≈${avgChars.toFixed(0)} info=${(avgInfo*100).toFixed(0)}% LLM品質=${qual}/5`);
+}
 
 writeFileSync(join(dir, 'eval_results.json'), JSON.stringify(evals, null, 2));
 console.log('\n評価結果を保存: eval_results.json');

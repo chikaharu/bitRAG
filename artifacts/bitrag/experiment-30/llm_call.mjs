@@ -13,8 +13,8 @@ const contextDir = join(import.meta.dirname, 'contexts');
 const files    = readdirSync(contextDir).filter(f => f.endsWith('.json')).sort();
 const contexts = files.map(f => JSON.parse(readFileSync(join(contextDir, f), 'utf-8')));
 
-console.log(`=== 実験30 LLM パイプライン (gpt-5.2) — 4モード比較 ===`);
-console.log(`コンテキスト: ${contexts.length} 件  ×  4 モード (B/C/D/E)\n`);
+console.log(`=== 実験30 LLM パイプライン (gpt-5.2) — 5モード比較 ===`);
+console.log(`コンテキスト: ${contexts.length} 件  ×  5 モード (B/C/D/E/F)\n`);
 
 async function callLLM(system, passages, query, instruction) {
   const resp = await fetch(`${baseURL}/chat/completions`, {
@@ -49,12 +49,17 @@ for (let i = 0; i < contexts.length; i++) {
 
   const modeResults = {};
 
-  for (const mode of ['b', 'c', 'd', 'e']) {
+  for (const mode of ['b', 'c', 'd', 'e', 'f']) {
     const passages = ctx[`passages_${mode}`];
+    if (!passages) {
+      console.log(`  [Mode ${mode.toUpperCase()}] passages なし — スキップ`);
+      continue;
+    }
     const label    = mode === 'b' ? 'B:plain'
                    : mode === 'c' ? 'C:branch'
                    : mode === 'd' ? 'D:cont'
-                   : 'E:fiction';
+                   : mode === 'e' ? 'E:fiction'
+                   : 'F:torus';
     const chars    = ctx[`chars_${mode}`];
     const info     = ctx[`info_${mode}`];
     const ficCov   = mode === 'e' ? ctx.fic_cov_e : null;
