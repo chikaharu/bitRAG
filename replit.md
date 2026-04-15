@@ -164,6 +164,7 @@ ensemble → ensemble2 → sequential → ensemble4..8 → ensemble9
 |------|-------------|------|
 | experiment-42 ensemble15 | 局所 GD + lint 緩和 | **51** |
 | experiment-42 ensemble16 | マルチフレーム top-k (W=2/4/8/12) + lint 緩和 | **51** |
+| experiment-43 ensemble17 | 隣接 Laplacian 最近傍 (Δ<0 ピーク選択) + lint 緩和 | **51** |
 
 ### 残り 5 件の分析 (構造的修正不可)
 | ファイル | 原因 |
@@ -177,6 +178,12 @@ ensemble → ensemble2 → sequential → ensemble4..8 → ensemble9
 ### LLM-less 上限: **51/56**
 - lint 緩和プリフィックス (`#![deny(X)]` → `#![allow(X)]`) が issue-100584.rs を解決
 - 残り 5 件は nightly 機能・外部クレート・revision ディレクティブが原因 → 構造的に修正不可
+
+### Laplacian 最近傍の効果 (ensemble17)
+- `Δ(i) = (sim_prev + sim_next)/2 − sim_self` ピーク選択で教師品質向上
+- dist 値が約 50% 減少 (type-ascription: 147K→68K, typeid: 170K→100K)
+- `typeid-consistency.rs`: H=3→2 (ensemble16 では H=3 で停止)
+- corpus ノイズ (git ハッシュトークン) が候補に出現 → 要フィルタ (次実験候補)
 
 ---
 
