@@ -7,11 +7,15 @@
 //   KILL <id>     → OK or ERR <msg>
 //   QUIT          → OK (デーモン停止)
 
+#[path = "../cascade_guard.rs"]
+mod cascade_guard;
+use cascade_guard::CascadeGuard;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -49,6 +53,8 @@ struct Job {
 type Queue = Arc<Mutex<Vec<Job>>>;
 
 fn main() {
+    let _guard = CascadeGuard::new();
+
     let _ = fs::remove_file(SOCKET_PATH);
     fs::create_dir_all(LOG_DIR).unwrap();
 
@@ -115,24 +121,40 @@ fn main() {
         thread::sleep(Duration::from_millis(200));
     });
 
-    // ── ソケット受付 ────────────────────────────────────────────────────────
+    // ── QUIT シグナル用チャネル ─────────────────────────────────────────────
+    let (quit_tx, quit_rx) = mpsc::channel::<()>();
+
+    // ── ソケット受付（別スレッドで待機） ────────────────────────────────────
     let listener = UnixListener::bind(SOCKET_PATH).expect("socket bind 失敗");
     println!("[bitrag-sched] 起動 socket={SOCKET_PATH}  logs={LOG_DIR}");
     println!("[bitrag-sched] qsub / qstat / qlog で操作できます");
 
-    for stream in listener.incoming() {
-        match stream {
-            Ok(s) => {
-                let q   = Arc::clone(&queue);
-                let ctr = Arc::clone(&counter);
-                thread::spawn(move || handle_client(s, q, ctr));
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            match stream {
+                Ok(s) => {
+                    let q   = Arc::clone(&queue);
+                    let ctr = Arc::clone(&counter);
+                    let tx  = quit_tx.clone();
+                    thread::spawn(move || handle_client(s, q, ctr, tx));
+                }
+                Err(e) => eprintln!("[bitrag-sched] accept error: {e}"),
             }
-            Err(e) => eprintln!("[bitrag-sched] accept error: {e}"),
         }
-    }
+    });
+
+    // ── QUIT 受信まで待機 → guard を drop して正常終了 ──────────────────────
+    quit_rx.recv().ok();
+    drop(_guard);
+    std::process::exit(0);
 }
 
-fn handle_client(stream: UnixStream, queue: Queue, counter: Arc<Mutex<u64>>) {
+fn handle_client(
+    stream:   UnixStream,
+    queue:    Queue,
+    counter:  Arc<Mutex<u64>>,
+    quit_tx:  mpsc::Sender<()>,
+) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut writer = stream;
     let mut line   = String::new();
@@ -207,7 +229,8 @@ fn handle_client(stream: UnixStream, queue: Queue, counter: Arc<Mutex<u64>>) {
             let _ = writeln!(writer, "OK");
             eprintln!("[bitrag-sched] 停止します");
             let _ = fs::remove_file(SOCKET_PATH);
-            std::process::exit(0);
+            let _ = quit_tx.send(());
+            break;
 
         } else if !trimmed.is_empty() {
             let _ = writeln!(writer, "ERR unknown command: {trimmed}");
