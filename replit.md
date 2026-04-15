@@ -148,6 +148,27 @@ H>0:           tgt = corpus top-K union   (valid codeの方向)
 ensemble → ensemble2 → sequential → ensemble4..8 → ensemble9
 ```
 
+### 実験結果サマリ (compile-OK 基準)
+| 実験 | アルゴリズム | ✓/56 |
+|------|-------------|------|
+| experiment-41 ensemble12 | 離散型置換 GD (condH 基準) | 45 |
+| experiment-41 ensemble12 | 同上 (compile-OK 基準) | 50 |
+| experiment-41 ensemble13 | GF(2) Gauss 1-flip/0-flip | 50 |
+| experiment-41 ensemble14 | 理想トークン行列教師 (全体 gram) | 50 |
+| experiment-42 ensemble15 | 局所誤りブロック類似度行列 | 50 |
+
+### 残り 6 件の分析
+| ファイル | 特記 |
+|---------|------|
+| type-unsatisfiable.rs | refFix あり・局所 dist=0 → コンパイルエラーは型置換で直せない |
+| verbose.rs | refFix あり・`//@ revisions:` ディレクティブ付き → 通常 rustc では通らない構造 |
+| issue-100584.rs | ensemble15 で H=3→2 に改善 (corpus 教師が機能) |
+| type-ascription/check-defaults/typeid-consistency | 参照 fix なし・構造修正が必要 |
+
+### LLM-less 上限: **50/56** が実質的な天井
+型置換・行差し戻し・GF(2) 分解・局所行列教師いずれも 50/56 に収束。
+残り 6 件は: 参照 fix の欠如 or Rust 固有構文エラー (revisions ディレクティブ等)
+
 ---
 
 ## nibble 型推論実験トラック (GitHub corpus × Rust)
