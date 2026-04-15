@@ -47,3 +47,6 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Experiment artifacts (binaries/generated files)
+artifacts/bitrag/experiment-*/
