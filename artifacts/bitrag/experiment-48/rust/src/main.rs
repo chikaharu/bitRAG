@@ -1,16 +1,12 @@
-/// E48: A行列 × 虚構挿入行列 (A × M_idf)
+/// E48: A行列 × 虚構挿入行列 — 前向き・後ろ向き・双方向伝播
 ///
-/// E47 の A (m×n, bloom 多視点) に E44 の M_idf (n×n, 語彙 IDF 伝播) を掛け合わせる。
-///
-/// A_prop^k = A × M_idf^k  (m×n)
-///   → 仮想トークン j の bloom 視点を、語彙解像度の共起グラフで k ホップ伝播
-///
-/// 集計戦略:
-///   prop_max   : col_max(A × M_idf)       ← 1ホップ後の最善仮想tok
-///   prop2_max  : col_max(A × M_idf²)      ← 2ホップ
-///   row_ppr_max: 各行に PPR(M_idf) → 行間 max
-///   row_ppr_avg: 各行に PPR(M_idf) → 行間 mean → exact 再ランク
-///   E44        : bloom PPR(M_idf) → top-50 exact (参照)
+/// 前向き : A × M_idf       (m×n) 仮想tok→文書へ押し出す
+/// 後ろ向き: A × M_idf^T    (m×n) 文書←仮想tokへ引き寄せる
+/// 双方向AND: (A×M) ⊙ (A×M^T)     両側が合意した文書だけ残す
+/// 双方向OR : (A×M) + (A×M^T)      双方向の到達度を合算
+/// 2ホップ  : A × M_idf²           2段語彙伝播
+/// row_PPR  : 各行 PPR(M_idf) → max/mean 集計 → exact 再ランク
+/// E44      : bloom PPR(M_idf) → top-50 exact (参照)
 
 use bitrag_core::bloom::*;
 use bitrag_core::{load_corpus, gram_set, DocBits, Vocab};
@@ -33,95 +29,98 @@ fn main() {
     let bdocs: Vec<Vec<u64>> = sents.iter().map(|s| merged_char_filter(s,2,3,BITS)).collect();
     let ex_docs: Vec<Vec<u64>> = gsets.iter().map(|gs| vocab.to_docbits(gs).words.clone()).collect();
 
-    // ── M_idf 構築 (語彙解像度の伝播行列) ────────────────────────────────
     let t0 = Instant::now();
-    let mut m_idf = build_mdoc_idf(&dbits, &vocab, n);
-    row_normalize(&mut m_idf, n);
-    let m_idf2 = matmul(&m_idf, &m_idf, n);      // M²
+    let mut m_fwd = build_mdoc_idf(&dbits, &vocab, n);
+    row_normalize(&mut m_fwd, n);
+    let m_bwd  = transpose(&m_fwd, n);          // M^T (後ろ向き)
+    let m_fwd2 = matmul(&m_fwd, &m_fwd, n);    // M² (2ホップ)
     println!("M_idf 構築: {}ms\n", t0.elapsed().as_millis());
 
     let test_qs = ["夢のやうに美しい","死にたい気持ち","侍の誇りと恥","恋しくて切ない","この世ならぬ"];
     let m_vals  = [1usize, 5, 10, 20];
 
-    println!("=== E48: A × M_idf 行列積 (n={n}) ===\n");
-    println!("── m sweep × 集計戦略 × Prec@10 ─────────────────────────────────────────");
-    println!("  m  │prop_max│prop2max│ppr_max │ppr_avg │ E44(参照)");
-    println!("  ──────────────────────────────────────────────────────");
+    println!("=== E48: A × M / A × M^T 双方向伝播 (n={n}) ===\n");
+    println!("── m sweep × Prec@10 (5クエリ平均) ──────────────────────────────────────");
+    println!("  m  │ fwd_max│ bwd_max│AND_max │ OR_max │ M²_max │ppr_max │ E44");
+    println!("  ──────────────────────────────────────────────────────────────────");
 
     let t1 = Instant::now();
     for &m in &m_vals {
-        let sums = sweep(&test_qs, m, &vocab, &bdocs, &ex_docs, &m_idf, &m_idf2, n);
+        let r = sweep(&test_qs, m, &vocab, &bdocs, &ex_docs,
+                      &m_fwd, &m_bwd, &m_fwd2, n);
         let k = test_qs.len() as f32;
-        println!("  m={:2} │ {:6.3} │ {:6.3} │ {:6.3} │ {:6.3} │ {:6.3}",
-            m, sums[0]/k, sums[1]/k, sums[2]/k, sums[3]/k, sums[4]/k);
+        println!("  m={:2} │ {:6.3} │ {:6.3} │ {:6.3} │ {:6.3} │ {:6.3} │ {:6.3} │ {:6.3}",
+            m, r[0]/k, r[1]/k, r[2]/k, r[3]/k, r[4]/k, r[5]/k, r[6]/k);
     }
     println!("  評価時間: {}ms\n", t1.elapsed().as_millis());
 
-    // ── OOV デモ ─────────────────────────────────────────────────────────
-    println!("=== OOV デモ: A × M_idf によるスコア推移 (m=10, row_ppr_max) ===");
+    // ── OOV デモ (m=10, AND vs OR vs E44) ───────────────────────────────
+    println!("=== OOV デモ: 双方向伝播スコア推移 (m=10) ===");
     let oov_cases = [("in-vocab ","悲しい思ひは夢のやうに"),
                      ("部分OOV  ","忘れがたき切なき恋しさ"),
                      ("完全OOV  ","エモーショナル センチメンタル")];
     for &(lbl, q) in &oov_cases {
-        let qg   = gram_set(q);
-        let oov  = oov_rate(&qg, &vocab.terms);
-        let qb   = virt_bloom(q, &bdocs, oov);
-        let q_ex = vocab.to_docbits(&qg).words;
-        let sv: Vec<f32> = bdocs.iter().map(|d| jacc(&qb, d) as f32).collect();
-        let a    = build_a(&qb, &top_k_idx(&sv, 10), &bdocs, n);
-        let s    = row_ppr_agg(&a, 10, &m_idf, &ex_docs, &q_ex, n, true);
-        let top1 = top_k_idx(&s, 1)[0];
-        println!("  {} OOV:{:3.0}%  top1=[{:3}]{:.3}  \"{}\"",
-            lbl, oov*100.0, top1, s[top1], sents[top1].chars().take(25).collect::<String>());
+        let qg    = gram_set(q);
+        let oov   = oov_rate(&qg, &vocab.terms);
+        let qb    = virt_bloom(q, &bdocs, oov);
+        let q_ex  = vocab.to_docbits(&qg).words;
+        let sv: Vec<f32> = bdocs.iter().map(|d| jacc(&qb,d) as f32).collect();
+        let a = build_a(&qb, &top_k_idx(&sv, 10), &bdocs, n);
+        let af = matvec_rows(&a, &m_fwd, 10, n);
+        let ab = matvec_rows(&a, &m_bwd, 10, n);
+        let s_and = exact_rerank(&col_hadamard(&af,&ab,10,n,false), &ex_docs, &q_ex, n);
+        let s_or  = exact_rerank(&col_hadamard(&af,&ab,10,n,true),  &ex_docs, &q_ex, n);
+        let s_e44 = ppr_rerank(&sv, &m_fwd, &ex_docs, &q_ex, n);
+        let top_a = top_k_idx(&s_and, 1)[0];
+        let top_o = top_k_idx(&s_or,  1)[0];
+        let top_e = top_k_idx(&s_e44, 1)[0];
+        println!("  {} OOV:{:3.0}%  AND[{:3}]{:.3}  OR[{:3}]{:.3}  E44[{:3}]{:.3}",
+            lbl, oov*100.0, top_a, s_and[top_a], top_o, s_or[top_o], top_e, s_e44[top_e]);
     }
 }
 
 // ── sweep ─────────────────────────────────────────────────────────────────
 
 fn sweep(qs: &[&str], m: usize, vocab: &Vocab, bdocs: &[Vec<u64>], ex_docs: &[Vec<u64>],
-         m_idf: &[f32], m_idf2: &[f32], n: usize) -> [f32; 5] {
-    let mut sums = [0.0f32; 5];
+         m_fwd: &[f32], m_bwd: &[f32], m_fwd2: &[f32], n: usize) -> [f32; 7] {
+    let mut r = [0.0f32; 7];
     for &q in qs {
-        let qg   = gram_set(q);
-        let oov  = oov_rate(&qg, &vocab.terms);
-        let qb   = virt_bloom(q, bdocs, oov);
+        let qg  = gram_set(q);
+        let oov = oov_rate(&qg, &vocab.terms);
+        let qb  = virt_bloom(q, bdocs, oov);
         let q_ex = vocab.to_docbits(&qg).words;
         let gold = top_k_idx(&ex_docs.iter().map(|d| jacc(&q_ex,d) as f32).collect::<Vec<_>>(), 10);
         let sv: Vec<f32> = bdocs.iter().map(|d| jacc(&qb,d) as f32).collect();
-        let anchors = top_k_idx(&sv, m);
-        let a    = build_a(&qb, &anchors, bdocs, n);
+        let a   = build_a(&qb, &top_k_idx(&sv, m), bdocs, n);
 
-        // A × M_idf  (col_max)
-        let ap1  = matvec_rows(&a, m_idf, m, n);
-        let s1   = col_max(&ap1, m, n);
-        // A × M_idf² (col_max)
-        let ap2  = matvec_rows(&a, m_idf2, m, n);
-        let s2   = col_max(&ap2, m, n);
-        // 各行 PPR(M_idf) → max 集計 → exact 再ランク
-        let s3   = row_ppr_agg(&a, m, m_idf, ex_docs, &q_ex, n, true);
-        // 各行 PPR(M_idf) → mean 集計 → exact 再ランク
-        let s4   = row_ppr_agg(&a, m, m_idf, ex_docs, &q_ex, n, false);
-        // E44: bloom PPR(M_idf) → exact 再ランク
-        let s5   = ppr_rerank(&sv, m_idf, ex_docs, &q_ex, n);
+        let af  = matvec_rows(&a, m_fwd,  m, n);   // A × M
+        let ab  = matvec_rows(&a, m_bwd,  m, n);   // A × M^T
+        let af2 = matvec_rows(&a, m_fwd2, m, n);   // A × M²
 
-        let ps = [p10(&gold,&s1), p10(&gold,&s2), p10(&gold,&s3),
-                  p10(&gold,&s4), p10(&gold,&s5)];
-        for (i,&v) in ps.iter().enumerate() { sums[i] += v; }
+        let s_fwd = exact_rerank(&col_max(&af, m, n),                       ex_docs, &q_ex, n);
+        let s_bwd = exact_rerank(&col_max(&ab, m, n),                       ex_docs, &q_ex, n);
+        let s_and = exact_rerank(&col_hadamard(&af,&ab,m,n,false),          ex_docs, &q_ex, n);
+        let s_or  = exact_rerank(&col_hadamard(&af,&ab,m,n,true),           ex_docs, &q_ex, n);
+        let s_m2  = exact_rerank(&col_max(&af2, m, n),                      ex_docs, &q_ex, n);
+        let s_ppr = row_ppr_max(&a, m, m_fwd, ex_docs, &q_ex, n);
+        let s_e44 = ppr_rerank(&sv, m_fwd, ex_docs, &q_ex, n);
+
+        let ps = [p10(&gold,&s_fwd), p10(&gold,&s_bwd), p10(&gold,&s_and),
+                  p10(&gold,&s_or),  p10(&gold,&s_m2),  p10(&gold,&s_ppr),
+                  p10(&gold,&s_e44)];
+        for (i,&v) in ps.iter().enumerate() { r[i] += v; }
     }
-    sums
+    r
 }
 
 // ── 行列演算 ──────────────────────────────────────────────────────────────
 
-/// A (m×n) の各行に M (n×n) を掛ける → B (m×n)
 fn matvec_rows(a: &[f32], m_mat: &[f32], m: usize, n: usize) -> Vec<f32> {
     let mut b = vec![0.0f32; m * n];
-    for j in 0..m {
-        for k in 0..n {
-            let ajk = a[j*n+k]; if ajk < 1e-9 { continue; }
-            for i in 0..n { b[j*n+i] += ajk * m_mat[k*n+i]; }
-        }
-    }
+    for j in 0..m { for k in 0..n {
+        let ajk = a[j*n+k]; if ajk < 1e-9 { continue; }
+        for i in 0..n { b[j*n+i] += ajk * m_mat[k*n+i]; }
+    }}
     b
 }
 
@@ -134,34 +133,46 @@ fn matmul(a: &[f32], b: &[f32], n: usize) -> Vec<f32> {
     c
 }
 
+fn transpose(m: &[f32], n: usize) -> Vec<f32> {
+    let mut t = vec![0.0f32; n * n];
+    for i in 0..n { for j in 0..n { t[j*n+i] = m[i*n+j]; } }
+    t
+}
+
 fn col_max(a: &[f32], m: usize, n: usize) -> Vec<f32> {
     (0..n).map(|i| (0..m).map(|j| a[j*n+i]).fold(0.0f32, f32::max)).collect()
 }
 
-/// 各行 j に PPR(M_idf) → max/mean 集計 → top-50 exact 再ランク
-fn row_ppr_agg(a: &[f32], m: usize, m_mat: &[f32], ex_docs: &[Vec<u64>],
-               q_ex: &[u64], n: usize, use_max: bool) -> Vec<f32> {
+/// AND (積): fwd ⊙ bwd の col_max / OR (和): (fwd + bwd) の col_max
+fn col_hadamard(af: &[f32], ab: &[f32], m: usize, n: usize, use_sum: bool) -> Vec<f32> {
+    (0..n).map(|i| {
+        (0..m).map(|j| {
+            if use_sum { af[j*n+i] + ab[j*n+i] }
+            else       { af[j*n+i] * ab[j*n+i] }
+        }).fold(0.0f32, f32::max)
+    }).collect()
+}
+
+fn row_ppr_max(a: &[f32], m: usize, m_mat: &[f32], ex_docs: &[Vec<u64>],
+               q_ex: &[u64], n: usize) -> Vec<f32> {
     let mut agg = vec![0.0f32; n];
     for j in 0..m {
         let v0: Vec<f32> = (0..n).map(|i| a[j*n+i]).collect();
         let pv = ppr(&v0, m_mat, n, LAMBDA, STEPS);
-        if use_max {
-            for i in 0..n { if pv[i] > agg[i] { agg[i] = pv[i]; } }
-        } else {
-            for i in 0..n { agg[i] += pv[i] / m as f32; }
-        }
+        for i in 0..n { if pv[i] > agg[i] { agg[i] = pv[i]; } }
     }
-    ppr_rerank(&agg, m_mat, ex_docs, q_ex, n)
+    exact_rerank(&agg, ex_docs, q_ex, n)
 }
 
-fn ppr_rerank(v0: &[f32], m_mat: &[f32], ex_docs: &[Vec<u64>], q_ex: &[u64], n: usize) -> Vec<f32> {
-    let s = ppr(v0, m_mat, n, LAMBDA, STEPS);
+fn exact_rerank(sv: &[f32], ex_docs: &[Vec<u64>], q_ex: &[u64], n: usize) -> Vec<f32> {
     let mut out = vec![0.0f32; n];
-    for &i in &top_k_idx(&s, K_RERANK) { out[i] = jacc(q_ex, &ex_docs[i]) as f32; }
+    for &i in &top_k_idx(sv, K_RERANK) { out[i] = jacc(q_ex, &ex_docs[i]) as f32; }
     out
 }
 
-// ── A 行列 ────────────────────────────────────────────────────────────────
+fn ppr_rerank(v0: &[f32], m_mat: &[f32], ex_docs: &[Vec<u64>], q_ex: &[u64], n: usize) -> Vec<f32> {
+    exact_rerank(&ppr(v0, m_mat, n, LAMBDA, STEPS), ex_docs, q_ex, n)
+}
 
 fn build_a(qb: &[u64], anchors: &[usize], bdocs: &[Vec<u64>], n: usize) -> Vec<f32> {
     let m = anchors.len();
