@@ -70,6 +70,7 @@ src/
 | 21 | Shift+popcount高速化 | BTreeSet→Bitset 11x高速 |
 | 22 | 語彙空間シフト畳み込み | K=1,d=0.3が最良 |
 | 23 | 相互相関関数 | xcorr peak集中度で類似度測定 |
+| 34 | LLM応答精度評価 | Plain vs Fiction RAG、LLM-as-Judge採点 |
 
 ### 数学的核心
 ```
@@ -86,6 +87,12 @@ M²[q][j] = Σ_i M¹[q][i] × M_doc[i][j]  (OOV2ホップ伝播)
 高速精度: IDF² shift+pop + PPR λ=0.50   → Gini=0.81
 近似OOV: xcorr K=1, decay=0.3            → 語彙隣接補完
 ```
+
+### E34: 虚構挿入LLM評価システム
+- **Rust binary**: `artifacts/bitrag/experiment-34/rust/` — Plain RAG & Fiction-inserted RAG (α=0.70) コンテキスト生成
+- **API endpoint**: `POST /api/e34/evaluate` — Rust→Claude応答×2→LLM-as-Judge採点
+- **UI page**: `artifacts/bitrag/src/pages/E34Page.tsx` — 左右比較・集計チャート付き
+- **Integration**: `lib/integrations-anthropic-ai/` (Replit AI proxy, claude-haiku-4-5)
 
 ### 次の問い
 1. α* の解析式 (普遍性)
