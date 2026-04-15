@@ -36,21 +36,24 @@ struct Vocab {
 ///
 /// `pseudo = true` のとき2種の疑似gramを追加する:
 ///
-/// 案A — トークン由来スロット + 直交8bitカウンタ
-///   slot = (char as u32) % 8  ← 位置ではなくトークン自身がスロットを決める
-///   スロットと出現順は独立: 同じ文字は常に同じスロットにマップされる
+/// 案A — bigram hash スロット + 直交8bitカウンタ  (順序敏感)
+///   slot = (prev_char XOR curr_char) % 8
+///   ← 直前文字との XOR でスロットを決める → 遷移ペアがスロットを支配
+///   同じ文字でも前後関係が違えば別スロット → 案A にも順序情報が入る
+///
+///   先頭文字は prev=0 (番兵) として XOR
 ///
 ///   ① 初回 (slot_count[slot] == 0):
-///       §p{slot}  … presence bit  (「このスロット種のトークンが存在する」)
+///       §p{slot}  … presence bit
 ///
 ///   ② 2回目以降 (slot 既占):
 ///       §c{slot}_{n}  … 直交8bitカウンタ (n = 1〜255 で飽和)
 ///       presence層と counter層は語彙上の別ビット → 完全直交
 ///
 ///   効果:
-///     - 文書長に依存しない (位置ではなく頻度をカウント)
-///     - 同じ文字種の分布が違う文書は counter プロファイルが異なる
-///     - 漢字・ひらがな・記号は Unicode 帯が異なる → 自然にスロットが分離
+///     - "孤独に" ≠ "独に孤"  → XOR パターンが変わり Jaccard が下がる
+///     - 文書長に依存しない
+///     - 案B (遷移トークン) と組み合わせて二重の順序敏感化
 ///
 /// 案B — gram 遷移トークン `§{bg1}→{bg2}`
 ///   連続bigram間のエッジを語彙化 → 順序敏感化
@@ -61,6 +64,7 @@ fn gram_set(text: &str, pseudo: bool) -> BTreeSet<String> {
 
     // 案A 用: スロットごとの衝突カウンタ (8bit → 0〜255で飽和)
     let mut slot_count = [0u8; 8];
+    let mut prev_cp = 0u32; // 番兵: 先頭文字は 0 XOR curr
 
     for i in 0..n {
         // 通常 n-gram (1〜3文字)
@@ -69,7 +73,8 @@ fn gram_set(text: &str, pseudo: bool) -> BTreeSet<String> {
         }
 
         if pseudo {
-            let slot = (chars[i] as u32 % 8) as usize;  // トークン由来スロット
+            let curr_cp = chars[i] as u32;
+            let slot = ((prev_cp ^ curr_cp) % 8) as usize; // bigram XOR スロット
             if slot_count[slot] == 0 {
                 // ① presence bit (初回)
                 s.insert(format!("§p{slot}"));
@@ -78,6 +83,7 @@ fn gram_set(text: &str, pseudo: bool) -> BTreeSet<String> {
                 s.insert(format!("§c{slot}_{}", slot_count[slot]));
             }
             slot_count[slot] = slot_count[slot].saturating_add(1);
+            prev_cp = curr_cp; // 次のステップの prev に引き継ぐ
 
             // 案B: 連続 bigram 遷移トークン
             if i + 3 <= n {
