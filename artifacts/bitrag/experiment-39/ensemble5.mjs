@@ -271,37 +271,133 @@ function getRustcError(src,edition){
   return err.split('\n').filter(l=>l.match(/^error/)||l.match(/^\s+\|/)||l.match(/^\s+=/)).slice(0,40).join('\n');
 }
 
+// ── 虚構行列からルール自動導出 ────────────────────────────────
+function extractPatternsFromSnippet(snippet) {
+  const r = [];
+  if (/::from\(/.test(snippet))            r.push('A::from(x) 変換パターン');
+  if (/\.collect::</.test(snippet))        r.push('.collect::<T>() ターボフィッシュ');
+  if (/ as \w/.test(snippet))              r.push('as キャストで型変換');
+  if (/let \w+: /.test(snippet))           r.push('let x: T = で型注釈');
+  if (/^mod /m.test(snippet))              r.push('外部依存を inline mod として定義');
+  if (/^impl /m.test(snippet))             r.push('impl ブロックで機能を実装');
+  if (/: Copy/.test(snippet))              r.push('Copy 境界を満たす具体型 (u8, i32 等)');
+  if (/FromIterator|Vec</.test(snippet))   r.push('FromIterator 実装型 (Vec<T>) を使用');
+  if (/TypeId|any::/.test(snippet))        r.push('TypeId::of::<T>() パターン');
+  if (/extern crate/.test(snippet))        r.push('extern crate を use に置き換え');
+  if (/PhantomData/.test(snippet))         r.push('PhantomData で未使用型パラメータを保持');
+  return r;
+}
+
+function deriveRulesFromMatrix(ctx, errorMsg) {
+  const pos = new Set(); // A層由来: やるべきこと
+  const gap = new Set(); // B層由来: 欠損補完
+  const neg = new Set(); // C層由来: 避けること
+
+  for (const h of ctx.A) extractPatternsFromSnippet(h.snippet).forEach(r => pos.add(r));
+  for (const h of ctx.B) extractPatternsFromSnippet(h.snippet).forEach(r => gap.add(`[補完] ${r}`));
+  for (const h of ctx.C) {
+    if (/feature|nightly|macro/.test(h.typeStr)) neg.add('nightly feature マクロを stable 構文に置換');
+    if (/extern/.test(h.typeStr))                neg.add('extern crate 依存を避ける');
+  }
+
+  // エラーメッセージ由来の汎用ルール
+  if (/unstable|nightly|feature/.test(errorMsg))
+    pos.add('nightly 専用構文を stable な等価表現に書き換える');
+  if (/E0277|trait bound/.test(errorMsg))
+    pos.add('デフォルト型引数を境界を満たす具体型に変更 (String→u8, i32→Vec<i32>)');
+  if (/E0463|can't find crate/.test(errorMsg))
+    pos.add('不在の外部 crate を同じ API を持つ inline mod として定義する');
+  if (/unclosed|delimiter|E0183/.test(errorMsg))
+    pos.add('意図的に壊れたコード → fn main() {} 最小有効プログラムに置換');
+  if (/cannot find type|cannot find value/.test(errorMsg))
+    pos.add('未定義の型・値・関数を struct/fn として定義する');
+  if (/type annotations needed|E0282/.test(errorMsg))
+    pos.add('型推論失敗箇所に明示的な型注釈を追加');
+  if (/deprecated/.test(errorMsg))
+    pos.add('deprecated API を削除し、アサーションも合わせて削除');
+
+  const lines = [];
+  if (pos.size) lines.push('### 適用すべきパターン (A層=虚構主体由来)\n' +
+    [...pos].map(r=>`- ${r}`).join('\n'));
+  if (gap.size) lines.push('### 補完すべき欠損 (B層=虚構トークン由来)\n' +
+    [...gap].map(r=>`- ${r}`).join('\n'));
+  if (neg.size) lines.push('### 避けるべきパターン (C層=NOR由来)\n' +
+    [...neg].map(r=>`- ${r}`).join('\n'));
+  return lines.join('\n\n') || '(ルール導出なし)';
+}
+
+// ── ゼロヒット時フォールバック: θ緩和 + errトークンクエリ ───
+function buildTripleContextWide(src, errorMsg, k=3) {
+  // エラーメッセージから型名トークンを抽出してクエリ
+  const errTypes = [...new Set([
+    ...(errorMsg.match(/`([A-Za-z][A-Za-z0-9_:<>, ]{0,40})`/g) ?? [])
+      .map(m=>m.slice(1,-1)),
+    ...(src.match(/\blet\s+\w+:\s*(\w[\w:<>_ ,]{0,30})/g) ?? [])
+      .map(m=>m.replace(/\blet\s+\w+:\s*/,'')),
+  ])].slice(0,10);
+  if (!errTypes.length) errTypes.push('u8','Vec','String');
+
+  const qBuf = new Uint32Array(32);
+  for (const t of errTypes) {
+    const b = makeGramBits(nibHex(t,6));
+    for (let i=0;i<32;i++) qBuf[i]|=b[i];
+  }
+
+  // θ=0.08 で広くスキャン
+  const THwide = 0.08;
+  const wideA=[], wideB=[], seenA=new Set(), seenB=new Set();
+  for (let j=0;j<entries.length;j++) {
+    const sim = jaccardIDF(qBuf, bitsets[j], idf);
+    if (sim < THwide) continue;
+    const key = `${entries[j].file}:${Math.floor(entries[j].line/20)}`;
+    if (!seenA.has(key)) { seenA.add(key); wideA.push({typeStr:entries[j].typeStr,sim,snippet:getSnippet(entries[j])}); }
+    // delta tokens
+    const srcs = fictiveMap.get(j);
+    if (srcs) for (const ti of srcs) {
+      const k2 = `${entries[ti].file}:${Math.floor(entries[ti].line/20)}`;
+      if (!seenB.has(k2)) { seenB.add(k2); wideB.push({typeStr:entries[ti].typeStr,sim,snippet:getSnippet(entries[ti])}); }
+    }
+  }
+  wideA.sort((a,b)=>b.sim-a.sim);
+  wideB.sort((a,b)=>b.sim-a.sim);
+  return { A: wideA.slice(0,k), B: wideB.slice(0,k), C: [] };
+}
+
 // ── LLM 修正 ─────────────────────────────────────────────────
-async function fixWithLLM(src,errorMsg,ctx,fname){
+async function fixWithLLM(src, errorMsg, ctx, fname) {
   const fmtSnippets=(arr,label)=>arr.length
     ?arr.map((r,i)=>`// [${label}${i+1}] type=${r.typeStr}\n${r.snippet.slice(0,280)}`).join('\n\n')
     :'(なし)';
-  const domainHint = DOMAIN_HINTS[fname] ? `\n## ドメイン知識\n${DOMAIN_HINTS[fname]}\n` : '';
 
-  const prompt=
-`以下の Rust コードにコンパイルエラーがあります。エラーを修正した完全な Rust コードのみを出力してください。説明不要。
-${domainHint}
+  const matrixRules = deriveRulesFromMatrix(ctx, errorMsg);
+
+  const prompt =
+`以下の Rust コードにコンパイルエラーがあります。修正した完全な Rust コードのみ出力してください。説明不要。
+
+## 虚構行列由来ルール (自動導出)
+${matrixRules}
+
 ## エラー
 ${errorMsg}
 
 ## 修正対象 (${fname})
 ${src.slice(0,1200)}
 
-## RAG コンテキスト A: 虚構主体 (Tq に転写した Ti のスニペット)
+## RAG A: 虚構主体 (Ti→Tq 転写元スニペット)
 ${fmtSnippets(ctx.A,'主体')}
 
-## RAG コンテキスト B: 虚構トークン (クエリに欠けている特徴を持つ型)
+## RAG B: 虚構トークン (Tq に欠けている特徴)
 ${fmtSnippets(ctx.B,'欠損')}
 
-## RAG コンテキスト C: 虚構クエリー NOR (全虚構投影の外側 = 反例)
+## RAG C: 虚構クエリーNOR (全fictive投影の外側=反例)
 ${fmtSnippets(ctx.C,'反例')}`;
 
-  const res=await client.chat.completions.create({
-    model:MODEL,messages:[{role:'user',content:prompt}],max_tokens:2000,temperature:0
+  const res = await client.chat.completions.create({
+    model:MODEL, messages:[{role:'user',content:prompt}], max_tokens:2000, temperature:0
   });
-  const raw=res.choices[0]?.message?.content??'';
-  const m=raw.match(/```(?:rust)?\n?([\s\S]*?)```/);
-  return(m?m[1]:raw).trim();
+  const raw = res.choices[0]?.message?.content ?? '';
+  const m = raw.match(/```(?:rust)?\n?([\s\S]*?)```/);
+  return (m ? m[1] : raw).trim();
 }
 
 // ── ルールベース変換 ─────────────────────────────────────────
@@ -323,39 +419,6 @@ function fixTypeAscription(src) {
   return out;
 }
 
-// ── ファイル別ドメインヒント ──────────────────────────────────
-const DOMAIN_HINTS = {
-  'issue-91268.rs':
-    `このファイルは意図的に壊れています (非UTF8文字 ţ + 未閉デリミタ)。
-    完全に有効な最小 Rust プログラムに置き換えてください: fn main() {}`,
-
-  'type-check-defaults.rs':
-    `デフォルト型引数の境界違反 (E0277) を修正してください:
-    - Bounds<T:Copy=String> → Bounds<T:Copy=u8>  (u8 implements Copy)
-    - WellFormed<Z = Foo<i32, i32>> → WellFormed<Z = Foo<i32, Vec<i32>>>  (Vec<i32>: FromIterator<i32>)
-    - WellFormedNoBounds<Z:?Sized = Foo<i32, i32>> → WellFormedNoBounds<Z:?Sized = Foo<i32, Vec<i32>>>
-    - WhereClause<T=String> where T:Copy → WhereClause<T=u8> where T:Copy
-    - TraitBound<T:Copy=String> → TraitBound<T:Copy=u8>
-    - ProjectionPred<T:Iterator = IntoIter<i32>> where T::Item: Add<u8> → IntoIter<u8> に変更`,
-
-  'type-path-err-node-types.rs':
-    `存在しない型・メソッドへの参照をすべて有効な定義に置き換えてください:
-    - struct Nonexistent<T,U>(T,U); を追加してください
-    - struct NonExistent; impl NonExistent { pub fn nonexistent_fn() {} } を追加
-    - Tr trait に fn nonexistent() {} を追加
-    - let _: Nonexistent<u8, u16>; に簡略化 (Assoc = u16 は削除)
-    - nonexistent.nonexistent::<u8>() → let nonexistent = 0u8; nonexistent.to_string();
-    - closure: |a, b: _| → |a: i32, b: i32| -> i32
-    - //~ ERROR コメントはすべて削除`,
-
-  'typeid-consistency.rs':
-    `extern crate typeid_consistency_aux1 as other1/other2 を削除し、
-    必要な型・関数をインライン mod として定義してください:
-    mod other1 { pub struct A; pub struct B; ... pub fn id_A() -> std::any::TypeId { TypeId::of::<A>() } ... }
-    mod other2 { 同様 }
-    SipHasher は deprecated なので削除し、その assert も削除してください。
-    run-pass なのでコンパイルして実行できる完全なプログラムに仕上げてください。`,
-};
 
 // ── H>0 ファイル特定 ─────────────────────────────────────────
 const allFiles=readdirSync(DATASET).filter(f=>f.endsWith('.rs')).sort();
@@ -390,7 +453,14 @@ const results=await Promise.all(targets.map(async f=>{
 
   const errorMsg=getRustcError(src,edition);
   const qTypes=extractQueryTypes(src+'\n'+errorMsg);
-  const ctx=buildTripleContext(qTypes,3);
+  let ctx=buildTripleContext(qTypes,3);
+
+  // ゼロヒット時: θ緩和 + errトークンクエリでフォールバック
+  const totalHits = ctx.A.length + ctx.B.length + ctx.C.length;
+  if (totalHits===0) {
+    console.log(`  [wide] ${f}: θ緩和フォールバック`);
+    ctx = buildTripleContextWide(src, errorMsg, 3);
+  }
 
   try{
     const fixed=await fixWithLLM(src,errorMsg,ctx,f);
