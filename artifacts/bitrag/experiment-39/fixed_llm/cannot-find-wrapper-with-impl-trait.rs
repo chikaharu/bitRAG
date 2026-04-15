@@ -1,20 +1,27 @@
-use std::fmt::Debug;
-
-pub struct Wrapper<T> {
-    pub inner: T,
+pub trait A {
+    fn add(&self, b: i32) -> i32;
 }
 
-impl<T> Wrapper<T> {
-    pub fn new(inner: T) -> Self {
-        Self { inner }
+struct Wrapper<T>(T);
+
+impl<T: A> A for Wrapper<T> {
+    fn add(&self, b: i32) -> i32 {
+        self.0.add(b)
     }
 }
 
-fn use_wrapper() {
-    let w = Wrapper::new(5);
-    println!("Wrapper contains: {:?}", w.inner);
+fn addition() -> Wrapper<impl A> {
+    Wrapper(ConcreteA)
+}
+
+struct ConcreteA;
+
+impl A for ConcreteA {
+    fn add(&self, b: i32) -> i32 {
+        0 + b
+    }
 }
 
 fn main() {
-    use_wrapper();
+    let res = addition();
 }

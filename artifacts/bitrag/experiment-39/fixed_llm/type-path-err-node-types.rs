@@ -1,31 +1,23 @@
-// type-path-err-node-types.rs
+trait Tr<T> {}
 
-/// A simple trait with an associated function.
-trait Tr {
-    /// An example associated function.
-    fn existing();
+fn local_type() {
+    let _: ();
 }
 
-/// A concrete type that implements `Tr`.
-struct MyStruct;
-
-impl Tr for MyStruct {
-    fn existing() {
-        // Implementation details can go here.
-        println!("MyStruct::existing called");
-    }
+fn ufcs_trait() {
+    let _ = 0;
 }
 
-/// Demonstrates usage of the `Tr` trait without referencing any nonexistent items.
-fn use_trait<T: Tr>() {
-    // Call the existing associated function.
-    T::existing();
+fn ufcs_item() {
+    let _ = 0;
 }
 
-fn main() {
-    // Directly use the concrete type.
-    MyStruct::existing();
-
-    // Use the generic helper with `MyStruct`.
-    use_trait::<MyStruct>();
+fn method() {
+    let _ = 0;
 }
+
+fn closure() {
+    let _ = |a: u8, b: u8| -> u8 { 0 };
+}
+
+fn main() {}

@@ -1,17 +1,16 @@
-// experiment-42: LLM fallback — errorTextのみ渡す (スパン行もsrcも渡さない)
-// RAG: buildRag37 (TYPE抽出 + IDF重み付きJaccard + fictivalInsertion θ=0.25)
-// LLM: gpt-oss-120b (Cerebras)
+// experiment-39: LLM fallback — rustc が修正提案を出せない29件を修正
+// RAG: github_corpus の nibble Jaccard (experiment-36 方式) で類似コード取得
+// LLM: gpt-5.2-codex (Responses API) にエラー + RAG context を渡す
 
 import { execSync } from 'child_process';
-import { readFileSync, writeFileSync, unlinkSync, readdirSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, unlinkSync, readdirSync, mkdirSync, existsSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import OpenAI from 'openai';
-import { buildRag37, extractQueryTypes } from './rag37.mjs';
 
 const DATASET  = '../experiment-38/rust_ui_dataset';
-const CORPUS   = '../experiment-36/github_corpus';
-const FIXED_IN = './fixed';
+const CORPUS   = '../experiment-37.3/github_corpus';
+const FIXED_IN = './fixed';           // autofix.mjs の成果物
 const OUT_DIR  = './fixed_llm';
 mkdirSync(OUT_DIR, { recursive: true });
 
@@ -20,27 +19,87 @@ const client = new OpenAI({
   apiKey:  process.env.CEREBRAS_API_KEY,
 });
 
-// ── RAG 初期化 (37.3 IDF × 36 虚構挿入) ─────────────────────
-const rag = buildRag37(CORPUS, 0.25);
-console.log(`RAG: ${rag.entryCount} TYPE entries, ${rag.fictiveLinks} fictive links\n`);
-
-// ── rustc ユーティリティ ──────────────────────────────────────
-function detectEnv(src) {
-  const edMatch = src.match(/^\/\/\s*edition:\s*(\d+)/m);
-  const edition = edMatch ? edMatch[1] : '2021';
-  // cfg ゲートなし fn main のみ bin
-  const lines = src.split('\n');
-  let hasBin = false;
-  for (let i=0; i<lines.length; i++) {
-    if (/\bfn\s+main\s*\(/.test(lines[i])) {
-      if (i>0 && /^#\[cfg\(/.test(lines[i-1].trim())) continue;
-      hasBin = true; break;
-    }
+// ── nibble ユーティリティ (experiment-36 と同一) ────────────
+function nibHex(str, maxBytes=6) {
+  const bytes = [];
+  for (let i = 0; i < str.length && bytes.length < maxBytes; i++) {
+    const c = str.charCodeAt(i);
+    if (c < 0x80) bytes.push(c);
+    else if (c < 0x800) { bytes.push(0xC0|(c>>6)); bytes.push(0x80|(c&0x3F)); }
+    else { bytes.push(0xE0|(c>>12)); bytes.push(0x80|((c>>6)&0x3F)); bytes.push(0x80|(c&0x3F)); }
   }
-  return { edition, crateType: hasBin ? 'bin' : 'lib' };
+  while (bytes.length < maxBytes) bytes.push(0);
+  return bytes.slice(0,maxBytes).map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+function makeGramBits(hex) {
+  const buf = new Uint32Array(32);
+  for (let i = 0; i+1 < hex.length; i++) {
+    const g = (parseInt(hex[i],16)<<4)|parseInt(hex[i+1],16);
+    const seg = i%4, bit=(seg<<8)|g;
+    buf[bit>>5] |= 1<<(bit&31);
+  }
+  return buf;
+}
+function popcount32(x){x-=(x>>1)&0x55555555;x=(x&0x33333333)+((x>>2)&0x33333333);return(((x+(x>>4))&0x0f0f0f0f)*0x01010101)>>>24;}
+function jaccard(a,b){let and=0,or=0;for(let i=0;i<32;i++){and+=popcount32(a[i]&b[i]);or+=popcount32(a[i]|b[i]);}return or?and/or:0;}
+
+// ── corpus 構築 ──────────────────────────────────────────────
+function collectRs(dir) {
+  const out = [];
+  for (const e of readdirSync(dir,{withFileTypes:true})) {
+    const p = join(dir,e.name);
+    if (e.isDirectory()) out.push(...collectRs(p));
+    else if (e.name.endsWith('.rs')) out.push(p);
+  }
+  return out.sort();
+}
+const corpusFiles = collectRs(CORPUS);
+const corpusTexts = corpusFiles.map(f=>readFileSync(f,'utf-8'));
+
+// corpus 各ファイルを関数単位でチャンク化 (fn ... { ... })
+function chunkByFn(src) {
+  const chunks = [];
+  const re = /(?:pub\s+)?(?:async\s+)?fn\s+\w+[^{]*\{/g;
+  let m, prev = 0;
+  while ((m = re.exec(src)) !== null) {
+    if (m.index > prev+10) chunks.push(src.slice(prev, m.index).trim());
+    prev = m.index;
+  }
+  chunks.push(src.slice(prev).trim());
+  return chunks.filter(c=>c.length>20).slice(0,30); // 長すぎるファイルは30チャンクまで
 }
 
-// rustc human フォーマットでエラーテキスト取得 (H>0 判定 + プロンプト用)
+// corpus をチャンク + bitset 化 (起動時1回)
+const corpusChunks = []; // {file, text, bits}
+for (let i=0;i<corpusTexts.length;i++) {
+  for (const chunk of chunkByFn(corpusTexts[i])) {
+    corpusChunks.push({
+      file: corpusFiles[i],
+      text: chunk,
+      bits: makeGramBits(nibHex(chunk.slice(0,200),6)),
+    });
+  }
+}
+console.log(`corpus チャンク数: ${corpusChunks.length}`);
+
+// ── RAG: クエリコードに最も類似した corpus チャンク取得 ──────
+function retrieveRAG(queryCode, topK=3) {
+  const qbits = makeGramBits(nibHex(queryCode.slice(0,200),6));
+  const scored = corpusChunks
+    .map(c=>({...c, j: jaccard(qbits, c.bits)}))
+    .sort((a,b)=>b.j-a.j)
+    .slice(0,topK);
+  return scored;
+}
+
+// ── rustc エラー取得 ─────────────────────────────────────────
+function detectEnv(src) {
+  const edMatch = src.match(/^\/\/\s*edition:\s*(\d+)/m);
+  const edition = edMatch?edMatch[1]:'2021';
+  const crateType = /\bfn\s+main\s*\(/.test(src)?'bin':'lib';
+  return {edition,crateType};
+}
+
 function getRustcError(src, edition, crateType) {
   const cleaned = src
     .replace(/^\/\/\s*compile-flags:.*$/mg,'')
@@ -48,35 +107,62 @@ function getRustcError(src, edition, crateType) {
     .replace(/^\/\/[~@!\[].*/mg,'');
   const tmp = join(tmpdir(),`llm_${process.pid}_${Date.now()}.rs`);
   writeFileSync(tmp, cleaned,'utf-8');
-  let stderr='';
+  let err='';
   try {
     execSync(
       `rustc --edition ${edition} --crate-type ${crateType} --cap-lints allow --emit=metadata -o ${tmp}.meta ${tmp}`,
       {timeout:10000,encoding:'utf-8',stdio:['pipe','pipe','pipe']}
     );
-  } catch(e){ stderr=(e.stderr??'')+(e.stdout??''); }
+  } catch(e){ err=(e.stderr??'')+(e.stdout??''); }
   try{unlinkSync(tmp);unlinkSync(tmp+'.meta');}catch{}
-  return stderr.split('\n')
+  // エラーメッセージのみ抽出 (ファイルパス・行番号は除去)
+  return err.split('\n')
     .filter(l=>l.match(/^error/)||l.match(/^\s+\|/)||l.match(/^\s+=\s/))
     .slice(0,40).join('\n');
 }
 
+// ── LLM 修正 ────────────────────────────────────────────────
+async function fixWithLLM(src, errorMsg, ragChunks, fname) {
+  const ragContext = ragChunks.map((c,i)=>
+    `// [例${i+1}] ${c.file.split('/').slice(-2).join('/')} (類似度 ${c.j.toFixed(3)})\n${c.text.slice(0,400)}`
+  ).join('\n\n');
+
+  const prompt = `以下の Rust コードにコンパイルエラーがあります。エラーを修正した完全な Rust コードのみを出力してください。説明や \`\`\` は不要です。
+
+## エラーメッセージ
+${errorMsg}
+
+## 修正対象コード (${fname})
+${src.slice(0,1200)}
+
+## 参考: 類似する正常な Rust コード (RAG)
+${ragContext}`;
+
+  const response = await client.chat.completions.create({
+    model: 'qwen-3-235b-a22b-instruct-2507',
+    messages: [{ role: 'user', content: prompt }],
+    max_tokens: 1200,
+    temperature: 0,
+  });
+
+  const raw = response.choices[0]?.message?.content ?? '';
+  // Markdown コードブロック (```rust ... ``` or ``` ... ```) を抽出
+  const codeMatch = raw.match(/```(?:rust)?\n?([\s\S]*?)```/);
+  return codeMatch ? codeMatch[1].trim() : raw.trim();
+}
+
+// ── 検証 ────────────────────────────────────────────────────
 function verify(fixedSrc, edition, crateType) {
-  const lines = fixedSrc.split('\n');
-  let hasBin = false;
-  for (let i=0; i<lines.length; i++) {
-    if (/\bfn\s+main\s*\(/.test(lines[i])) {
-      if (i>0 && /^#\[cfg\(/.test(lines[i-1].trim())) continue;
-      hasBin = true; break;
-    }
-  }
-  const ct = hasBin ? 'bin' : 'lib';
+  // LLM 出力から crate-type を再判定 (fn main が消えていることがある)
+  const hasMain = /\bfn\s+main\s*\(/.test(fixedSrc);
+  const effectiveCrateType = hasMain ? 'bin' : 'lib';
+
   const tmp = join(tmpdir(),`ver_${process.pid}_${Date.now()}.rs`);
   writeFileSync(tmp,fixedSrc,'utf-8');
   let ok=false, codes=[];
   try {
     execSync(
-      `rustc --edition ${edition} --crate-type ${ct} --cap-lints allow --emit=metadata -o ${tmp}.meta ${tmp}`,
+      `rustc --edition ${edition} --crate-type ${effectiveCrateType} --cap-lints allow --emit=metadata -o ${tmp}.meta ${tmp}`,
       {timeout:10000,encoding:'utf-8',stdio:['pipe','pipe','pipe']}
     );
     ok=true;
@@ -88,66 +174,37 @@ function verify(fixedSrc, edition, crateType) {
   return {ok,codes};
 }
 
-// ── LLM 修正 — errorText + RAG のみ (src・スパン行は渡さない) ──
-async function fixWithLLM(errorText, ragHits, fname) {
-  const ragContext = ragHits.map((r,i) => {
-    const label = r.fictive
-      ? `// [例${i+1}・虚構] 主体:${r.sourceType} → 類似:${r.typeStr} (j=${r.j.toFixed(3)})`
-      : `// [例${i+1}] ${r.typeStr} (j=${r.j.toFixed(3)})`;
-    return `${label}\n${r.snippet.slice(0,300)}`;
-  }).join('\n\n');
-
-  const prompt =
-`Rust コードにコンパイルエラーがあります。エラーを全て修正した完全な Rust コードのみを出力してください。説明不要。
-
-## rustc エラーメッセージ
-${errorText}
-
-## 参考: 類似 TYPE の正常な Rust コード (RAG + 虚構挿入)
-${ragContext}
-
-## 修正後の完全なコード (${fname}) を出力:`;
-
-  const response = await client.chat.completions.create({
-    model: 'gpt-oss-120b',
-    messages: [{ role: 'user', content: prompt }],
-    max_tokens: 1200,
-    temperature: 0,
-  });
-  const raw = response.choices[0]?.message?.content ?? '';
-  const m = raw.match(/```(?:rust)?\n?([\s\S]*?)```/);
-  return m ? m[1].trim() : raw.trim();
-}
-
-// ── メインループ ──────────────────────────────────────────────
+// ── メインループ: "提案なし" ファイルのみ処理 ─────────────────
 const allFiles = readdirSync(DATASET).filter(f=>f.endsWith('.rs')).sort();
-const alreadyFixed = new Set(readdirSync(FIXED_IN).filter(f=>f.endsWith('.rs')));
 
-const targets = allFiles.filter(f => {
-  if (alreadyFixed.has(f)) return false;
-  const src = readFileSync(join(DATASET,f),'utf-8');
-  const {edition,crateType} = detectEnv(src);
-  const errTxt = getRustcError(src,edition,crateType);
-  return errTxt.includes('error'); // H>0 のみ
+// autofix で完全修正済みのファイルをスキップ
+const alreadyFixed = new Set(
+  readdirSync(FIXED_IN).filter(f=>f.endsWith('.rs'))
+);
+
+// 提案なし判定: autofix で fixed に入っていない & エラーあり
+const targets = allFiles.filter(f=>{
+  if (alreadyFixed.has(f)) return false; // 既に修正済み
+  const src=readFileSync(join(DATASET,f),'utf-8');
+  const {edition,crateType}=detectEnv(src);
+  const err=getRustcError(src,edition,crateType);
+  return err.includes('error'); // エラーがあるもの
 });
 
-console.log(`LLM fallback 対象: ${targets.length} ファイル\n`);
+console.log(`\nLLM fallback 対象: ${targets.length} ファイル\n`);
 
 let nFixed=0, nFailed=0;
 for (const f of targets) {
   const src = readFileSync(join(DATASET,f),'utf-8');
   const {edition,crateType} = detectEnv(src);
-  const errorText = getRustcError(src,edition,crateType);
-
-  // クエリ TYPE: エラーテキストから抽出 (srcは使わない) → RAG
-  const qTypes  = extractQueryTypes(errorText);
-  const ragHits = rag.queryRag(qTypes, 3);
+  const errorMsg = getRustcError(src,edition,crateType);
+  const ragChunks = retrieveRAG(src, 3);
 
   process.stdout.write(`  LLM: ${f.slice(0,48).padEnd(48)} ... `);
 
   let fixed='', ok=false, codes=[];
   try {
-    fixed = await fixWithLLM(errorText, ragHits, f);
+    fixed = await fixWithLLM(src, errorMsg, ragChunks, f);
     ({ok,codes} = verify(fixed, edition, crateType));
   } catch(e){
     console.log(`ERROR: ${e.message.slice(0,60)}`);
@@ -167,4 +224,4 @@ for (const f of targets) {
 console.log(`\n${'═'.repeat(60)}`);
 console.log(`LLM 修正成功: ${nFixed} / ${targets.length}`);
 console.log(`autofix 成功: ${alreadyFixed.size}`);
-console.log(`合計修正率:   ${nFixed+alreadyFixed.size} / ${allFiles.length} (${((nFixed+alreadyFixed.size)/allFiles.length*100).toFixed(1)}%)`);
+console.log(`合計修正率:   ${nFixed + alreadyFixed.size} / ${allFiles.length} (${((nFixed+alreadyFixed.size)/allFiles.length*100).toFixed(1)}%)`);

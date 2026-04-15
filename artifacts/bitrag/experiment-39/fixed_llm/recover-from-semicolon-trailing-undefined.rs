@@ -1,4 +1,6 @@
 fn main() {
-    // 正しいマクロ呼び出しに修正
-    println!("Hello, world!");
+    let x_str = {
+        "x"
+    };
+    println!("{}", x_str);
 }
