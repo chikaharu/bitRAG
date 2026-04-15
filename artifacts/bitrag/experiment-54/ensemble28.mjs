@@ -193,39 +193,6 @@ function buildCS(R, C, unique, RC_mat, n, m) {
   return { CS, S };
 }
 
-// RC_f² スコア: rem が位置 p にある場合の add の 2ホップ親和性
-// add の nibble bits と unique トークンの nibble 類似度を使って投影
-function rcf2Score(rcf2, remIdx, unique, addBits, n) {
-  if (!rcf2.length) return 0;
-  let score = 0;
-  for (let j = 0; j < n; j++) {
-    const w = rcf2[remIdx * n + j];
-    if (w === 0) continue;
-    const ub = tokBits(unique[j % unique.length]);
-    let sim = 0;
-    for(let wi=0;wi<32;wi++){let x=addBits[wi]&ub[wi];x-=(x>>>1)&0x55555555;x=(x&0x33333333)+((x>>>2)&0x33333333);sim+=(((x+(x>>>4))&0x0f0f0f0f)*0x01010101)>>>24;}
-    score += w * sim;
-  }
-  return score;
-}
-
-// CS スコア: rem 位置の CS 行と add の nibble bits の内積
-function csScore(csInfo, remIdx, unique, addBits) {
-  if (!csInfo) return 0;
-  const { CS } = csInfo;
-  const m = unique.length;
-  let score = 0;
-  for (let k = 0; k < m; k++) {
-    const w = Math.abs(CS[remIdx * m + k]);
-    if (w === 0) continue;
-    const ub = tokBits(unique[k]);
-    let sim = 0;
-    for(let wi=0;wi<32;wi++){let x=addBits[wi]&ub[wi];x-=(x>>>1)&0x55555555;x=(x&0x33333333)+((x>>>2)&0x33333333);sim+=(((x+(x>>>4))&0x0f0f0f0f)*0x01010101)>>>24;}
-    score += w * sim;
-  }
-  return score;
-}
-
 // ── 宇宙トークン (2〜3文字 identifier) ─────────────────────────────────────
 const FIRST_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_';
 const CONT_CHARS  = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_';
