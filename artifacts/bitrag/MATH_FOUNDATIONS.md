@@ -179,9 +179,9 @@ $\rho^* \approx 9.2\%$ すなわち $|P^*|_1 \approx 94$ ビットで飽和。�
 > - (E1) $\rho_s \approx 9.2\%$ ($|P^*|_1 \approx 94$ ビット) で飽和後, 25 ステップ (MAX\_STEPS) を完走しても $H=2$ が維持される
 > - (E2) 同一の変異タイプが繰り返し採用される (tie-break による水平移動の反復, 本質的な探索進展なし)
 
-**証明状況 (E68 実験後 — 更新済).** 実験 E68 (187 変異候補 × 5種変異の exhaustive 探索, `experiment-68/results/result.md`) により以下が判明:
+**証明状況 (E68 実験後 — 更新済).** 実験 E68 (rustc エラースパン自動取得 × 21 候補トークン × 30 語彙 × 全出現 × 5種変異, 1537 件 exhaustive 探索, `experiment-68/results/result.md`) により以下が判明:
 
-- **C4.1 の強い命題は反証**: $H < H_{\text{buggy}}$ を達成する単一変異 $\mu^*$ は候補空間に存在する。SNV (String→i32 等) で $H_{\text{buggy}}=7$ から $H=6$ への真の意味論的改善が 15 件確認された。
+- **C4.1 の強い命題は反証**: $H < H_{\text{buggy}}$ を達成する単一変異 $\mu^*$ は候補空間に存在する。21 候補トークン × 30 語彙 × 全出現の exhaustive 探索 (1537 件, 重複除去済) で H<H_buggy が 681 件, $H=H_{\text{buggy}}-1=6$ への SNV が 40 件確認された (String→i32/bool/u32/u64/usize/isize/f64 等の Copy 実装型置換でトレイト制約エラーが解消)。
 - **C4.1' (修正命題) は実験的に確定**: penMask 飽和状態の ensemble29 アルゴリズムは修正変異を発見できない。修正に必要なトークン (i32, String, Vec, Copy, IntoIter 等) は $P(\text{被ブロック}) \approx 0.62\text{--}0.65$ で penMask にブロックされる。
 - **nibble ビット独立性**: $|\varphi(\texttt{i32}) \cap \varphi(\texttt{String})| = 0$ bits — 両トークンは nibble 空間で完全に独立。penMask への蓄積は使用履歴由来。
 
