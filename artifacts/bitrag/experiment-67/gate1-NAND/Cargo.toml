@@ -1,0 +1,13 @@
+[package]
+name = "experiment-67-gate1-nand"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "experiment67_nand"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
