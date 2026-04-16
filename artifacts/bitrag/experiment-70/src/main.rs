@@ -1,22 +1,13 @@
-/// E70-XCORR: xcorr 誘導 nibble 置換ウォーク
+/// E70-XCORR: xcorr_idf 誘導 nibble 置換ウォーク K=10/20/50 比較
 ///
-/// 全変異候補を「gold コーパス IDF-delta スコア」で事前ランク付けし、
-/// 上位 PHASE1 件を優先試行した後ランダム PHASE2 件を試行する。
-/// Phase1 (誘導) と Phase2 (ランダム) の受理率を比較する。
-///
-/// IDF-delta スコア:
-///   mutation m を byte[pos] の nibble 変換として定義する。
-///   変化した byte 前後の gram ウィンドウ (pos±3) 内で
-///   追加された gram の Σ idf²(g) - 削除された gram の Σ idf²(g) を計算する。
-///   これは xcorr_idf(k=0) の変化量の近似であり、
-///   「コーパス高 IDF gram をより多く含む変異」を優先する。
-///
-/// 実行: cargo run --release --bin xcorr_walker \
-///            --manifest-path artifacts/bitrag/experiment-70/Cargo.toml
+/// 設計:
+///   1. gold コーパス DocBits から xcorr_weight[i] を事前計算
+///   2. 全変異候補を delta xcorr_idf スコアでランク付け (O(候補×|Δgram|))
+///   3. K=10/20/50 × 5ファイル = 15ウォーク (各100試行) を 1パスで実行
+///   4. K比較テーブル・ファイル別詳細・受理ソース差分を result.md に出力
 
 use bitrag_core::{idf::Vocab, ngram::gram_set};
 use std::collections::BTreeSet;
-use std::fmt::Write as FmtWrite;
 use std::fs;
 use std::process::Command;
 
@@ -34,21 +25,17 @@ const FILES: &[&str] = &[
     "verbose",
 ];
 
-/// Phase1: IDF-delta 上位候補を優先試行する回数
-const PHASE1: usize = 50;
-/// Phase2: ランダム nibble 変換を試行する回数
-const PHASE2: usize = 50;
+const K_VALUES:  &[usize] = &[10, 20, 50];
+const TRIALS:    usize    = 100;
+const MAX_K:     usize    = 4;
+const DECAY:     f32      = 0.5;
+const SEED_BASE: u64      = 0x0070_0000_cafe_babe;
 
-/// 固定シード (0x00700000cafebabe)
-const SEED_BASE: u64 = 0x0070_0000_cafe_babe;
-
-/// E68-walker 実測値 (比較基準)
 const E68_GC_H:  f64 = 0.2714;
 const E68_GC_U4: f64 = 0.0049;
-/// E68 各ファイルの受理数 (100試行)
-const E68_ACCEPTS: &[usize] = &[0, 2, 0, 1, 0];
+const E68_ACC:   &[usize] = &[0, 2, 0, 1, 0];
 
-// ── LCG 乱数 ────────────────────────────────────────────────────────────────
+// ── LCG ─────────────────────────────────────────────────────────────────────
 
 struct Lcg64 { state: u64 }
 impl Lcg64 {
@@ -59,20 +46,19 @@ impl Lcg64 {
             .wrapping_add(1442695040888963407);
         self.state
     }
-    fn next_usize(&mut self, n: usize) -> usize {
-        if n == 0 { 0 } else { (self.next() as usize) % n }
-    }
+    fn next_usize(&mut self, n: usize) -> usize { (self.next() as usize) % n }
     fn next_u4(&mut self) -> u8 { (self.next() & 0x0f) as u8 }
     fn next_bit(&mut self) -> bool { (self.next() & 1) == 0 }
 }
 
-// ── ユーティリティ ──────────────────────────────────────────────────────────
+// ── 前処理 ────────────────────────────────────────────────────────────────────
 
 fn strip_annotations(src: &str) -> String {
     src.lines()
         .filter(|l| {
             let t = l.trim();
-            !t.starts_with("//@") && !t.starts_with("//~")
+            !t.starts_with("//@")
+                && !t.starts_with("//~")
                 && !t.starts_with("// compile-flags")
                 && !t.starts_with("// edition")
                 && !t.starts_with("// revisions")
@@ -84,13 +70,12 @@ fn strip_annotations(src: &str) -> String {
         .to_string()
 }
 
-/// rustc を実行して (エラー数, stderr 先頭部分) を返す
 fn rustc_run(src: &[u8]) -> (u32, String) {
     fs::write(TMP_RS, src).expect("tmp write");
     let out = Command::new("rustc")
         .args(["--edition=2021", "--error-format=short", TMP_RS])
         .output()
-        .expect("rustc not found");
+        .expect("rustc");
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     let count = stderr
         .lines()
@@ -105,7 +90,8 @@ fn rustc_run(src: &[u8]) -> (u32, String) {
     (count, stderr)
 }
 
-/// nibble 適用: byte[pos] の上位/下位 nibble を nib に置き換える
+// ── nibble 変換 ─────────────────────────────────────────────────────────────
+
 fn nibble_apply(src: &[u8], pos: usize, upper: bool, nib: u8) -> Vec<u8> {
     let mut out = src.to_vec();
     if upper { out[pos] = (out[pos] & 0x0f) | (nib << 4); }
@@ -113,17 +99,15 @@ fn nibble_apply(src: &[u8], pos: usize, upper: bool, nib: u8) -> Vec<u8> {
     out
 }
 
-/// ランダム nibble 変換を生成する
-fn nibble_mutate_rng(rng: &mut Lcg64, src: &[u8]) -> (Vec<u8>, usize, bool, u8) {
+fn nibble_rng(rng: &mut Lcg64, src: &[u8]) -> (Vec<u8>, usize, bool) {
     let pos   = rng.next_usize(src.len());
     let upper = rng.next_bit();
     let nib   = rng.next_u4();
-    (nibble_apply(src, pos, upper, nib), pos, upper, nib)
+    (nibble_apply(src, pos, upper, nib), pos, upper)
 }
 
-// ── コーパス読み込み ─────────────────────────────────────────────────────────
+// ── コーパス読み込み ────────────────────────────────────────────────────────
 
-/// dir 以下の全 .rs ファイルのテキストを収集する
 fn collect_rs_texts(dir: &str) -> Vec<String> {
     let mut texts = Vec::new();
     if let Ok(entries) = fs::read_dir(dir) {
@@ -132,360 +116,194 @@ fn collect_rs_texts(dir: &str) -> Vec<String> {
             if path.is_dir() {
                 texts.extend(collect_rs_texts(&path.to_string_lossy()));
             } else if path.extension().map(|e| e == "rs").unwrap_or(false) {
-                if let Ok(t) = fs::read_to_string(&path) {
-                    texts.push(t);
-                }
+                if let Ok(t) = fs::read_to_string(&path) { texts.push(t); }
             }
         }
     }
     texts
 }
 
-/// gold コーパスから Vocab を構築する
-fn build_vocab_from_corpus(corpus_texts: &[String]) -> Vocab {
-    let gram_lists: Vec<BTreeSet<String>> =
-        corpus_texts.iter().map(|t| gram_set(t)).collect();
-    Vocab::build(&gram_lists, corpus_texts.len(), 0)
+// ── xcorr_weight 事前計算 ────────────────────────────────────────────────────
+
+/// xcorr_weight[i] = idf^2(i) * sum_{k=-MAX_K}^{MAX_K} decay^|k| * gold_bits[i-k]
+///
+/// delta_score(added, removed) = sum_{g in added} xcorr_weight[idx(g)]
+///                             - sum_{g in removed} xcorr_weight[idx(g)]
+///
+/// これは xcorr_idf の全 shift 項を含む exact delta 計算である。
+fn precompute_xcorr_weight(vocab: &Vocab, gold_words: &[u64]) -> Vec<f32> {
+    let vsz = vocab.nw * 64;
+    let mut weight = vec![0.0f32; vsz];
+    for i in 0..vsz {
+        if vocab.idf_sq[i] < 1e-12 { continue; }
+        let mut w = 0.0f32;
+        for ki in -(MAX_K as i32)..=(MAX_K as i32) {
+            let j = i as i64 - ki as i64;
+            if j < 0 || j as usize >= vsz { continue; }
+            let j = j as usize;
+            if (gold_words[j / 64] >> (j % 64)) & 1 == 1 {
+                w += DECAY.powi(ki.abs());
+            }
+        }
+        weight[i] = vocab.idf_sq[i] * w;
+    }
+    weight
 }
 
-// ── IDF-delta ランク付け ─────────────────────────────────────────────────────
+// ── 変異候補ランク付け ─────────────────────────────────────────────────────
 
-/// 全変異候補を IDF-delta スコアでランク付けする (高速・delta 近似)
-///
-/// 各変異 (pos, upper, nib) に対して:
-///   window = bytes[max(0, pos-3) .. min(len, pos+4)]
-///   delta = Σ_{g ∈ new_grams - old_grams} idf²(g)
-///         - Σ_{g ∈ old_grams - new_grams} idf²(g)
-///
-/// gram の idf²(g) はコーパス vocab で未登録なら 0。
-/// スコアが高い候補 = コーパス高 IDF gram をより多く含む変異。
-fn rank_mutations_idf_delta(
+fn rank_mutations(
     src: &[u8],
     vocab: &Vocab,
+    xcorr_weight: &[f32],
 ) -> Vec<(f32, usize, bool, u8)> {
-    let mut candidates = Vec::new();
+    let mut cands = Vec::with_capacity(src.len() * 2 * 15);
 
     for pos in 0..src.len() {
-        // window: pos±3 (グラム長 4 以内の全 gram を網羅)
-        let w_start = pos.saturating_sub(3);
-        let w_end   = (pos + 4).min(src.len());
-        let old_window_bytes = &src[w_start..w_end];
+        let w_s = pos.saturating_sub(3);
+        let w_e = (pos + 4).min(src.len());
+        let old_gs = gram_set(&String::from_utf8_lossy(&src[w_s..w_e]));
 
         for upper in [true, false] {
             let cur_nib = if upper { src[pos] >> 4 } else { src[pos] & 0x0f };
             for nib in 0u8..16 {
                 if nib == cur_nib { continue; }
+                let mut nw = src[w_s..w_e].to_vec();
+                let lp = pos - w_s;
+                if upper { nw[lp] = (nw[lp] & 0x0f) | (nib << 4); }
+                else      { nw[lp] = (nw[lp] & 0xf0) | nib; }
+                let new_gs = gram_set(&String::from_utf8_lossy(&nw));
 
-                // 変異後 window バイト列
-                let mut new_window_bytes = old_window_bytes.to_vec();
-                let local_pos = pos - w_start;
-                if upper {
-                    new_window_bytes[local_pos] =
-                        (new_window_bytes[local_pos] & 0x0f) | (nib << 4);
-                } else {
-                    new_window_bytes[local_pos] =
-                        (new_window_bytes[local_pos] & 0xf0) | nib;
+                let mut score = 0.0f32;
+                for g in new_gs.difference(&old_gs) {
+                    if let Some(&i) = vocab.idx.get(g) { score += xcorr_weight[i]; }
                 }
-
-                let old_grams = gram_set(&String::from_utf8_lossy(old_window_bytes));
-                let new_grams = gram_set(&String::from_utf8_lossy(&new_window_bytes));
-
-                let mut delta = 0.0f32;
-                for g in new_grams.difference(&old_grams) {
-                    if let Some(&i) = vocab.idx.get(g) {
-                        delta += vocab.idf_sq[i];
-                    }
+                for g in old_gs.difference(&new_gs) {
+                    if let Some(&i) = vocab.idx.get(g) { score -= xcorr_weight[i]; }
                 }
-                for g in old_grams.difference(&new_grams) {
-                    if let Some(&i) = vocab.idx.get(g) {
-                        delta -= vocab.idf_sq[i];
-                    }
-                }
-
-                candidates.push((delta, pos, upper, nib));
+                cands.push((score, pos, upper, nib));
             }
         }
     }
 
-    // 降順ソート (最高 delta を先頭に)
-    candidates.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    candidates
+    cands.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    cands
 }
 
-// ── ウォーク ────────────────────────────────────────────────────────────────
+// ── ソース差分 ──────────────────────────────────────────────────────────────
 
-/// 変異受理の記録
+fn source_line(src: &[u8], pos: usize) -> (usize, String) {
+    let text = String::from_utf8_lossy(src);
+    let mut off = 0usize;
+    let mut ln  = 1usize;
+    for line in text.lines() {
+        let end = off + line.len() + 1;
+        if pos < end { return (ln, line.to_string()); }
+        off = end;
+        ln += 1;
+    }
+    (ln, String::new())
+}
+
+fn source_diff(before: &[u8], after: &[u8], pos: usize) -> String {
+    let (ln, bline) = source_line(before, pos);
+    let (_,  aline) = source_line(after,  pos);
+    let bc = before.get(pos).copied().unwrap_or(0) as char;
+    let ac = after.get(pos).copied().unwrap_or(0) as char;
+    format!("L{ln}: {bline:?} -> {aline:?}  [byte[{pos}]: {:?}->{:?}]", bc, ac)
+}
+
+// ── AcceptRec ────────────────────────────────────────────────────────────────
+
 struct AcceptRec {
     trial:       usize,
-    phase:       u8,   // 1=xcorr誘導, 2=ランダム
-    rank:        Option<usize>,
-    delta_score: Option<f32>,
-    pos:         usize,
-    upper:       bool,
-    nib:         u8,
+    phase:       &'static str,
+    xcorr_rank:  Option<usize>,
+    xcorr_score: Option<f32>,
     h_before:    u32,
     h_after:     u32,
-    err_before:  String,
-    err_after:   String,
+    src_diff:    String,
+    err_first:   String,
 }
 
-struct PhaseStats {
-    accepts: usize,
-    h_min:   u32,
-}
+// ── ウォーク ─────────────────────────────────────────────────────────────────
 
 struct WalkResult {
-    h_start:       u32,
-    h_min:         u32,
-    phase1:        PhaseStats,
-    phase2:        PhaseStats,
-    accepts:       Vec<AcceptRec>,
-    best_bytes:    Vec<u8>,
-    n_candidates:  usize,
+    k:          usize,
+    h_start:    u32,
+    h_min:      u32,
+    xcorr_acc:  usize,
+    random_acc: usize,
+    accepts:    Vec<AcceptRec>,
+    best_bytes: Vec<u8>,
 }
 
-/// xcorr 誘導ウォーク (Phase1: IDF-delta 上位 PHASE1 試行 / Phase2: ランダム PHASE2 試行)
-fn xcorr_walk(
-    buggy: &[u8],
-    vocab: &Vocab,
-    seed:  u64,
+fn k_walk(
+    buggy:  &[u8],
+    ranked: &[(f32, usize, bool, u8)],
+    k:      usize,
+    seed:   u64,
 ) -> WalkResult {
-    println!("    IDF-delta ランク付け計算中 ({} bytes × 2 × 15)...", buggy.len());
-    let ranked = rank_mutations_idf_delta(buggy, vocab);
-    let n_candidates = ranked.len();
-    let top: Vec<(f32, usize, bool, u8)> =
-        ranked.into_iter().take(PHASE1).collect();
-    println!("    候補数: {}  top-{}: delta=[{:.3}, {:.3}]",
-        n_candidates, PHASE1,
-        top.first().map(|x| x.0).unwrap_or(0.0),
-        top.last().map(|x| x.0).unwrap_or(0.0));
+    let mut rng  = Lcg64::new(seed);
+    let (h0, _)  = rustc_run(buggy);
+    let mut cur  = buggy.to_vec();
+    let mut h    = h0;
+    let mut hmin = h0;
+    let mut best = cur.clone();
+    let mut xacc = 0usize;
+    let mut racc = 0usize;
+    let mut recs = Vec::new();
 
-    let mut rng = Lcg64::new(seed);
-    let (h_start, err_start) = rustc_run(buggy);
-
-    let mut cur      = buggy.to_vec();
-    let mut h_cur    = h_start;
-    let mut cur_err  = err_start;
-    let mut h_min    = h_start;
-    let mut best     = cur.clone();
-    let mut accepts: Vec<AcceptRec> = Vec::new();
-
-    // ── Phase 1: IDF-delta 誘導 ──
-    let mut p1_accepts = 0usize;
-    let mut p1_h_min   = h_start;
-
-    for (rank, &(delta, pos, upper, nib)) in top.iter().enumerate() {
+    // Phase1: xcorr 誘導 (上位 K 件を試行)
+    for (rank, &(score, pos, upper, nib)) in ranked.iter().take(k).enumerate() {
         let cand = nibble_apply(&cur, pos, upper, nib);
-        let (h_cand, err_cand) = rustc_run(&cand);
-        if h_cand < h_cur {
-            accepts.push(AcceptRec {
-                trial: rank + 1, phase: 1,
-                rank: Some(rank), delta_score: Some(delta),
-                pos, upper, nib,
-                h_before: h_cur, h_after: h_cand,
-                err_before: cur_err.lines().take(8).collect::<Vec<_>>().join("\n"),
-                err_after:  err_cand.lines().take(8).collect::<Vec<_>>().join("\n"),
+        let (hc, ec) = rustc_run(&cand);
+        if hc < h {
+            recs.push(AcceptRec {
+                trial: rank + 1, phase: "xcorr",
+                xcorr_rank: Some(rank), xcorr_score: Some(score),
+                h_before: h, h_after: hc,
+                src_diff: source_diff(&cur, &cand, pos),
+                err_first: ec.lines().next().unwrap_or("").to_string(),
             });
-            cur     = cand;
-            h_cur   = h_cand;
-            cur_err = err_cand;
-            p1_accepts += 1;
-            if h_cand < h_min { h_min = h_cand; best = cur.clone(); }
+            cur = cand; h = hc;
+            xacc += 1;
+            if hc < hmin { hmin = hc; best = cur.clone(); }
         }
-        if h_cur < p1_h_min { p1_h_min = h_cur; }
     }
-    let phase1 = PhaseStats { accepts: p1_accepts, h_min: p1_h_min };
 
-    // ── Phase 2: ランダム ──
-    let mut p2_accepts = 0usize;
-    let mut p2_h_min   = h_cur;
-
-    for i in 0..PHASE2 {
-        let (cand, pos, upper, nib) = nibble_mutate_rng(&mut rng, &cur);
-        let (h_cand, err_cand) = rustc_run(&cand);
-        if h_cand < h_cur {
-            accepts.push(AcceptRec {
-                trial: PHASE1 + i + 1, phase: 2,
-                rank: None, delta_score: None,
-                pos, upper, nib,
-                h_before: h_cur, h_after: h_cand,
-                err_before: cur_err.lines().take(8).collect::<Vec<_>>().join("\n"),
-                err_after:  err_cand.lines().take(8).collect::<Vec<_>>().join("\n"),
+    // Phase2: ランダム ((TRIALS-K) 件試行)
+    for i in 0..(TRIALS - k) {
+        let (cand, pos, _upper) = nibble_rng(&mut rng, &cur);
+        let (hc, ec) = rustc_run(&cand);
+        if hc < h {
+            recs.push(AcceptRec {
+                trial: k + i + 1, phase: "random",
+                xcorr_rank: None, xcorr_score: None,
+                h_before: h, h_after: hc,
+                src_diff: source_diff(&cur, &cand, pos),
+                err_first: ec.lines().next().unwrap_or("").to_string(),
             });
-            cur     = cand;
-            h_cur   = h_cand;
-            cur_err = err_cand;
-            p2_accepts += 1;
-            if h_cand < h_min { h_min = h_cand; best = cur.clone(); }
+            cur = cand; h = hc;
+            racc += 1;
+            if hc < hmin { hmin = hc; best = cur.clone(); }
         }
-        if h_cur < p2_h_min { p2_h_min = h_cur; }
     }
-    let phase2 = PhaseStats { accepts: p2_accepts, h_min: p2_h_min };
 
-    WalkResult { h_start, h_min, phase1, phase2, accepts, best_bytes: best, n_candidates }
+    WalkResult { k, h_start: h0, h_min: hmin, xcorr_acc: xacc, random_acc: racc,
+                 accepts: recs, best_bytes: best }
 }
 
-// ── u4 頻度メトリクス (E68 互換) ─────────────────────────────────────────────
+// ── u4 距離 ──────────────────────────────────────────────────────────────────
 
-fn u4_freq(data: &[u8]) -> [u32; 16] {
+fn u4_freq(d: &[u8]) -> [u32; 16] {
     let mut h = [0u32; 16];
-    for &b in data { h[(b >> 4) as usize] += 1; h[(b & 0x0f) as usize] += 1; }
+    for &b in d { h[(b>>4) as usize] += 1; h[(b&0xf) as usize] += 1; }
     h
 }
 
 fn l2_u4(a: &[u32; 16], b: &[u32; 16]) -> f64 {
-    a.iter().zip(b.iter())
-        .map(|(&x, &y)| { let d = x as i64 - y as i64; (d * d) as f64 })
-        .sum::<f64>().sqrt()
-}
-
-// ── レポート生成 ─────────────────────────────────────────────────────────────
-
-fn build_report(
-    rows: &[(String, WalkResult, f64, f64)],
-    corpus_size: usize,
-) -> String {
-    let mut md = String::new();
-
-    writeln!(md, "# E70-XCORR 結果: IDF-delta 誘導 nibble 置換ウォーク\n").ok();
-    writeln!(md, "**日付**: 2026-04-16  ").ok();
-    writeln!(md, "**Phase1**: IDF-delta 上位 {PHASE1} 候補を優先試行  ").ok();
-    writeln!(md, "**Phase2**: ランダム nibble 変換 {PHASE2} 試行  ").ok();
-    writeln!(md, "**固定シード**: 0x{SEED_BASE:016x}  ").ok();
-    writeln!(md, "**Gold コーパス**: experiment-36/github_corpus/ ({corpus_size} ファイル)  ").ok();
-    writeln!(md, "**IDF-delta**: Σ idf²(added_grams) - Σ idf²(removed_grams) (window=±3 bytes)\n").ok();
-
-    // サマリテーブル
-    writeln!(md, "## 結果サマリ\n").ok();
-    writeln!(md, "| ファイル | H_start | H_min | P1受理/{PHASE1} | P2受理/{PHASE2} | E68受理/100 | gc_H | gc_u4 |").ok();
-    writeln!(md, "|---------|---------|-------|--------------|--------------|-------------|------|-------|").ok();
-
-    let mut total_gc_h  = 0.0f64;
-    let mut total_gc_u4 = 0.0f64;
-    let mut total_p1    = 0usize;
-    let mut total_p2    = 0usize;
-
-    for (i, (name, res, gc_h, gc_u4)) in rows.iter().enumerate() {
-        writeln!(md,
-            "| {} | {} | {} | {} | {} | {} | {:+.4} | {:+.4} |",
-            name, res.h_start, res.h_min,
-            res.phase1.accepts, res.phase2.accepts,
-            E68_ACCEPTS[i], gc_h, gc_u4
-        ).ok();
-        total_gc_h  += gc_h;
-        total_gc_u4 += gc_u4;
-        total_p1    += res.phase1.accepts;
-        total_p2    += res.phase2.accepts;
-    }
-
-    let n = rows.len() as f64;
-    writeln!(md,
-        "| **平均** | — | — | **{:.1}** | **{:.1}** | **{:.1}** | **{:+.4}** | **{:+.4}** |",
-        total_p1 as f64 / n,
-        total_p2 as f64 / n,
-        E68_ACCEPTS.iter().sum::<usize>() as f64 / n,
-        total_gc_h / n,
-        total_gc_u4 / n,
-    ).ok();
-
-    // E68 比較
-    writeln!(md, "\n## E68-walker との比較\n").ok();
-    writeln!(md, "| 手法 | Phase/種別 | 平均受理数/50試行 | 平均 gc_H | 平均 gc_u4 |").ok();
-    writeln!(md, "|------|-----------|----------------|----------|-----------|").ok();
-    writeln!(md,
-        "| E68-walker (random 100) | ランダム×100 | {:.1} | {:+.4} | {:+.4} |",
-        E68_ACCEPTS.iter().sum::<usize>() as f64 / rows.len() as f64,
-        E68_GC_H, E68_GC_U4
-    ).ok();
-    writeln!(md,
-        "| **E70 Phase1** | IDF-delta 誘導×{PHASE1} | {:.2} | — | — |",
-        total_p1 as f64 / n
-    ).ok();
-    writeln!(md,
-        "| **E70 Phase2** | ランダム×{PHASE2} | {:.2} | — | — |",
-        total_p2 as f64 / n
-    ).ok();
-
-    // 考察
-    writeln!(md, "\n## 考察\n").ok();
-    let p1_rate = total_p1 as f64 / (n * PHASE1 as f64) * 100.0;
-    let p2_rate = total_p2 as f64 / (n * PHASE2 as f64) * 100.0;
-    let e68_rate = E68_ACCEPTS.iter().sum::<usize>() as f64 / (n * 100.0) * 100.0;
-
-    writeln!(md, "### 受理率比較\n").ok();
-    writeln!(md, "- **Phase1 (IDF-delta 誘導)**: {:.2}% ({}/{}試行)",
-        p1_rate, total_p1, rows.len() * PHASE1).ok();
-    writeln!(md, "- **Phase2 (ランダム)**: {:.2}% ({}/{}試行)",
-        p2_rate, total_p2, rows.len() * PHASE2).ok();
-    writeln!(md, "- **E68 ランダム基準**: {:.2}% ({}/{}試行)\n",
-        e68_rate, E68_ACCEPTS.iter().sum::<usize>(), rows.len() * 100).ok();
-
-    if p1_rate > p2_rate + 0.1 {
-        writeln!(md, "IDF-delta 誘導 (Phase1) の受理率 **{:.2}%** はランダム (Phase2) の\
-            **{:.2}%** を上回り、コーパス誘導が有効であることを示す。",
-            p1_rate, p2_rate).ok();
-    } else if p1_rate < p2_rate - 0.1 {
-        writeln!(md, "Phase1 ({:.2}%) < Phase2 ({:.2}%)。IDF-delta 誘導はランダムより\
-            受理率が低く、k=0 近似では有効な変異を選別できていない。",
-            p1_rate, p2_rate).ok();
-        writeln!(md, "考えられる原因: nibble 変換で生じる gram の大半はコーパス外であり、\
-            IDF-delta の符号が実際の構文的有効性と相関しない可能性がある。").ok();
-    } else {
-        writeln!(md, "Phase1 ({:.2}%) ≈ Phase2 ({:.2}%)。IDF-delta 誘導の効果は\
-            統計的に有意でない。nibble 変換の有効性は gram 統計で予測困難。",
-            p1_rate, p2_rate).ok();
-    }
-
-    writeln!(md, "\n### E68 基準値との整合\n").ok();
-    writeln!(md,
-        "- 平均 gc_H: {:+.4}  (E68: {:+.4})",
-        total_gc_h / n, E68_GC_H).ok();
-    writeln!(md,
-        "- 平均 gc_u4: {:+.4}  (E68: {:+.4})\n",
-        total_gc_u4 / n, E68_GC_U4).ok();
-
-    // ファイルごとの詳細
-    writeln!(md, "## ファイル別詳細\n").ok();
-
-    for (i, (name, res, gc_h, gc_u4)) in rows.iter().enumerate() {
-        writeln!(md, "### {name}\n").ok();
-        writeln!(md, "- H_start={} H_min={} gc_H={:+.4} gc_u4={:+.4}",
-            res.h_start, res.h_min, gc_h, gc_u4).ok();
-        writeln!(md, "- Phase1受理={}/{PHASE1}  Phase2受理={}/{PHASE2}  \
-            E68受理={}/100  候補総数={}",
-            res.phase1.accepts, res.phase2.accepts,
-            E68_ACCEPTS[i], res.n_candidates).ok();
-
-        if res.accepts.is_empty() {
-            writeln!(md, "- *受理なし*\n").ok();
-        } else {
-            writeln!(md).ok();
-            for acc in &res.accepts {
-                let phase_str = match acc.phase {
-                    1 => format!("Phase1-xcorr (rank={}, delta={:+.4})",
-                            acc.rank.unwrap_or(0),
-                            acc.delta_score.unwrap_or(0.0)),
-                    _ => "Phase2-random".to_string(),
-                };
-                writeln!(md, "#### 受理 trial={} ({})", acc.trial, phase_str).ok();
-                writeln!(md, "- H: {} → {}  nibble: byte[{}] {} = 0x{:x}",
-                    acc.h_before, acc.h_after, acc.pos,
-                    if acc.upper { "上位" } else { "下位" }, acc.nib).ok();
-                writeln!(md, "- rustc 差分:").ok();
-                writeln!(md, "  - Before (先頭8行):").ok();
-                for line in acc.err_before.lines() {
-                    writeln!(md, "    ```{line}```").ok();
-                }
-                writeln!(md, "  - After (先頭8行):").ok();
-                for line in acc.err_after.lines() {
-                    writeln!(md, "    ```{line}```").ok();
-                }
-                writeln!(md).ok();
-            }
-        }
-    }
-
-    md
+    a.iter().zip(b).map(|(&x,&y)| { let d=x as i64-y as i64; (d*d) as f64 }).sum::<f64>().sqrt()
 }
 
 // ── main ─────────────────────────────────────────────────────────────────────
@@ -493,71 +311,199 @@ fn build_report(
 fn main() {
     fs::create_dir_all(OUT_DIR).unwrap();
 
-    println!("E70-XCORR: IDF-delta 誘導 nibble 置換ウォーク");
-    println!("固定シード: 0x{SEED_BASE:016x}");
-    println!("Phase1={PHASE1}(IDF-delta誘導) / Phase2={PHASE2}(ランダム)");
+    println!("E70-XCORR: xcorr_idf 誘導 nibble 置換ウォーク K=10/20/50 比較");
+    println!("TRIALS={TRIALS}  MAX_K={MAX_K}  DECAY={DECAY}  シード=0x{SEED_BASE:016x}");
     println!("{}", "=".repeat(72));
 
-    // コーパス読み込みと Vocab 構築
-    println!("\n[1] gold コーパス読み込み中 ({CORPUS_DIR})...");
-    let corpus_texts = collect_rs_texts(CORPUS_DIR);
-    println!("    {}ファイル読み込み完了", corpus_texts.len());
-    let vocab = build_vocab_from_corpus(&corpus_texts);
-    println!("    Vocab: {} terms, nw={}", vocab.terms.len(), vocab.nw);
+    // ── コーパス → Vocab → gold DocBits ─────────────────────────────────────
+    print!("\n[1] コーパス構築...");
+    let corpus = collect_rs_texts(CORPUS_DIR);
+    let grams: Vec<BTreeSet<String>> = corpus.iter().map(|t| gram_set(t)).collect();
+    let vocab  = Vocab::build(&grams, corpus.len(), 0);
+    let mut gold_words = vec![0u64; vocab.nw];
+    for gl in &grams {
+        let db = vocab.to_docbits(gl);
+        for i in 0..vocab.nw { gold_words[i] |= db.words[i]; }
+    }
+    let xcorr_weight = precompute_xcorr_weight(&vocab, &gold_words);
+    println!(" {} ファイル  Vocab={}  nw={}", corpus.len(), vocab.terms.len(), vocab.nw);
 
-    println!("\n[2] 各ファイルのウォーク開始...\n");
+    // ── 全ウォーク実行 (キャッシュ) ──────────────────────────────────────────
+    // results[fi][ki] = WalkResult
+    println!("\n[2] ウォーク実行 ({} K × {} ファイル × {} 試行 = {} rustc 呼び出し)...\n",
+        K_VALUES.len(), FILES.len(), TRIALS, K_VALUES.len() * FILES.len() * TRIALS);
 
-    let mut rows: Vec<(String, WalkResult, f64, f64)> = Vec::new();
+    let mut file_gold: Vec<Vec<u8>> = Vec::new();
+    let mut file_buggy: Vec<Vec<u8>> = Vec::new();
+    let mut all_results: Vec<Vec<WalkResult>> = Vec::new();
 
     for (fi, &name) in FILES.iter().enumerate() {
         let buggy_raw = fs::read_to_string(format!("{DATASET}/{name}.rs"))
-            .unwrap_or_else(|e| panic!("buggy {name}: {e}"));
-        let buggy       = strip_annotations(&buggy_raw);
-        let buggy_bytes = buggy.as_bytes();
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let buggy     = strip_annotations(&buggy_raw);
+        let buggy_b   = buggy.into_bytes();
 
         let gold_src  = fs::read_to_string(format!("{GOLD_DIR}/{name}.rs"))
-            .unwrap_or_else(|e| panic!("gold {name}: {e}"));
+            .unwrap_or_else(|e| panic!("gold/{name}: {e}"));
+        let gold_b    = gold_src.into_bytes();
 
-        let fp_buggy  = u4_freq(buggy_bytes);
-        let fp_gold   = u4_freq(gold_src.as_bytes());
-        let d_bg      = l2_u4(&fp_buggy, &fp_gold);
+        println!("  FILE: {name}  ({} bytes)", buggy_b.len());
 
-        println!("FILE: {name}  ({} bytes, u4_L2={d_bg:.2})", buggy_bytes.len());
+        let ranked = rank_mutations(&buggy_b, &vocab, &xcorr_weight);
 
-        let seed = SEED_BASE.wrapping_add(fi as u64 * 0xdead_beef_1337);
-        let res  = xcorr_walk(buggy_bytes, &vocab, seed);
+        let mut file_walks = Vec::new();
+        for &k in K_VALUES {
+            print!("    K={k}... ");
+            let seed = SEED_BASE
+                .wrapping_add(fi as u64 * 0xdead_beef_1337)
+                .wrapping_add(k   as u64 * 0x0000_cafe_1234);
+            let res = k_walk(&buggy_b, &ranked, k, seed);
+            println!("H={}->{} xcorr={}/{k} random={}/{} gc_H={:+.4}",
+                res.h_start, res.h_min, res.xcorr_acc, res.random_acc, TRIALS - k,
+                if res.h_start == 0 { 0.0 }
+                else { (res.h_start as f64 - res.h_min as f64) / res.h_start as f64 });
+            file_walks.push(res);
+        }
 
-        // gc_H
-        let gc_h = if res.h_start == 0 { 0.0 }
-                   else { (res.h_start as f64 - res.h_min as f64) / res.h_start as f64 };
-        // gc_u4
-        let fp_best = u4_freq(&res.best_bytes);
-        let d_best  = l2_u4(&fp_best, &fp_gold);
-        let gc_u4   = 1.0 - d_best / d_bg.max(1.0);
-
-        println!("  H_start={} H_min={}", res.h_start, res.h_min);
-        println!("  Phase1: {}/{PHASE1}受理  Phase2: {}/{PHASE2}受理  E68: {}/100",
-            res.phase1.accepts, res.phase2.accepts, E68_ACCEPTS[fi]);
-        println!("  gc_H={gc_h:+.4}  gc_u4={gc_u4:+.4}");
-
-        rows.push((name.to_string(), res, gc_h, gc_u4));
+        file_buggy.push(buggy_b);
+        file_gold.push(gold_b);
+        all_results.push(file_walks);
     }
 
-    // 集計
-    let n  = rows.len() as f64;
-    let avg_gc_h  = rows.iter().map(|r| r.2).sum::<f64>() / n;
-    let avg_gc_u4 = rows.iter().map(|r| r.3).sum::<f64>() / n;
-    let tot_p1    = rows.iter().map(|r| r.1.phase1.accepts).sum::<usize>();
-    let tot_p2    = rows.iter().map(|r| r.1.phase2.accepts).sum::<usize>();
+    // ── result.md 生成 ────────────────────────────────────────────────────────
+    let mut md = String::new();
+    md.push_str("# E70-XCORR 結果: xcorr_idf 誘導 nibble 置換ウォーク K=10/20/50 比較\n\n");
+    md.push_str(&format!("- **シード**: 0x{SEED_BASE:016x}\n"));
+    md.push_str(&format!("- **MAX_K**: {MAX_K}  **DECAY**: {DECAY}  **試行数**: {TRIALS}/ウォーク\n"));
+    md.push_str("- **xcorr_idf delta スコア**: `xcorr_weight[i] = idf^2(i) * sum_k decay^|k| * gold_bits[i-k]`\n");
+    md.push_str("- **Gold コーパス**: experiment-36/github_corpus/ 全 .rs ファイルの DocBits union\n\n");
 
-    println!("\n{}", "=".repeat(72));
-    println!("平均 gc_H={avg_gc_h:+.4}  平均 gc_u4={avg_gc_u4:+.4}");
-    println!("Phase1合計受理={tot_p1}/{PHASE1}×{}  Phase2合計受理={tot_p2}/{PHASE2}×{}",
-        FILES.len(), FILES.len());
-    println!("E68合計受理={}/{}", E68_ACCEPTS.iter().sum::<usize>(), 100 * FILES.len());
+    // ── K×ファイル サマリ ─────────────────────────────────────────────────────
+    md.push_str("## K × ファイル サマリ\n\n");
+    md.push_str("| K | ファイル | H_start | H_min | xcorr受理 | random受理 | gc_H | gc_u4 |\n");
+    md.push_str("|---|---------|---------|-------|-----------|-----------|------|-------|\n");
 
-    let md = build_report(&rows, corpus_texts.len());
-    let path = format!("{OUT_DIR}/result.md");
-    fs::write(&path, &md).unwrap();
-    println!("\n✓ result.md → {path}");
+    for (ki, &k) in K_VALUES.iter().enumerate() {
+        let mut sum_h = 0.0f64;
+        let mut sum_u = 0.0f64;
+        for (fi, &name) in FILES.iter().enumerate() {
+            let res = &all_results[fi][ki];
+            let fp_buggy = u4_freq(&file_buggy[fi]);
+            let fp_gold  = u4_freq(&file_gold[fi]);
+            let d_bg     = l2_u4(&fp_buggy, &fp_gold).max(1.0);
+            let d_best   = l2_u4(&u4_freq(&res.best_bytes), &fp_gold);
+            let gc_h = if res.h_start == 0 { 0.0 }
+                       else { (res.h_start as f64 - res.h_min as f64) / res.h_start as f64 };
+            let gc_u4 = 1.0 - d_best / d_bg;
+            sum_h += gc_h; sum_u += gc_u4;
+            md.push_str(&format!(
+                "| {k} | {name} | {} | {} | {}/{k} | {}/{} | {gc_h:+.4} | {gc_u4:+.4} |\n",
+                res.h_start, res.h_min, res.xcorr_acc, res.random_acc, TRIALS - k
+            ));
+        }
+        let n = FILES.len() as f64;
+        md.push_str(&format!(
+            "| {k} | **平均** | — | — | — | — | **{:+.4}** | **{:+.4}** |\n",
+            sum_h / n, sum_u / n
+        ));
+    }
+
+    // ── K 比較テーブル (受理率) ─────────────────────────────────────────────
+    md.push_str("\n## K 比較テーブル: xcorr 誘導受理率 vs random 受理率\n\n");
+    md.push_str("| K | xcorr 受理 | xcorr 受理率 | random 受理 | random 受理率 | 総受理率 |\n");
+    md.push_str("|---|-----------|------------|------------|------------|--------|\n");
+
+    let mut e68_note_needed = true;
+    for (ki, &k) in K_VALUES.iter().enumerate() {
+        let x_total: usize = all_results.iter().map(|fw| fw[ki].xcorr_acc).sum();
+        let r_total: usize = all_results.iter().map(|fw| fw[ki].random_acc).sum();
+        let x_trials = k * FILES.len();
+        let r_trials = (TRIALS - k) * FILES.len();
+        let t_trials = TRIALS * FILES.len();
+        md.push_str(&format!(
+            "| {k} | {x_total}/{x_trials} | {:.2}% | {r_total}/{r_trials} | {:.2}% | {:.2}% |\n",
+            x_total as f64 / x_trials as f64 * 100.0,
+            r_total as f64 / r_trials as f64 * 100.0,
+            (x_total + r_total) as f64 / t_trials as f64 * 100.0,
+        ));
+        let _ = e68_note_needed;
+        e68_note_needed = false;
+    }
+    let e68_total: usize = E68_ACC.iter().sum();
+    let e68_trials = 100 * FILES.len();
+    md.push_str(&format!(
+        "| E68-rand | 0/{e68_trials} | 0.00% | {e68_total}/{e68_trials} | {:.2}% | {:.2}% |\n",
+        e68_total as f64 / e68_trials as f64 * 100.0,
+        e68_total as f64 / e68_trials as f64 * 100.0,
+    ));
+
+    // ── ファイル別詳細: 受理ステップ & ソース差分 ────────────────────────────
+    md.push_str("\n## ファイル別詳細\n\n");
+
+    for (fi, &name) in FILES.iter().enumerate() {
+        md.push_str(&format!("### {name}\n\n"));
+        for (ki, &k) in K_VALUES.iter().enumerate() {
+            let res = &all_results[fi][ki];
+            md.push_str(&format!("#### K={k}  H: {}->{}  xcorr受理={}/{k}  random受理={}/{}\n\n",
+                res.h_start, res.h_min, res.xcorr_acc, res.random_acc, TRIALS - k));
+            if res.accepts.is_empty() {
+                md.push_str("*受理なし*\n\n");
+            } else {
+                for acc in &res.accepts {
+                    let rank_info = match (acc.xcorr_rank, acc.xcorr_score) {
+                        (Some(r), Some(s)) => format!("  xcorr-rank={r} score={s:+.4}"),
+                        _ => String::new(),
+                    };
+                    md.push_str(&format!(
+                        "- **trial={} ({})** H {}->{}{}  \n  diff: `{}`  \n  rustc: `{}`\n",
+                        acc.trial, acc.phase, acc.h_before, acc.h_after,
+                        rank_info, acc.src_diff, acc.err_first
+                    ));
+                }
+                md.push('\n');
+            }
+        }
+    }
+
+    // ── E68 比較 ─────────────────────────────────────────────────────────────
+    md.push_str("## E68 比較\n\n");
+    md.push_str("| 手法 | 誘導/ランダム | 平均 gc_H | 平均 gc_u4 |\n");
+    md.push_str("|------|------------|----------|----------|\n");
+    md.push_str(&format!("| E68 (ランダム100) | 0+100 | {:+.4} | {:+.4} |\n", E68_GC_H, E68_GC_U4));
+    for (ki, &k) in K_VALUES.iter().enumerate() {
+        let sum_h: f64 = all_results.iter().enumerate().map(|(fi, fw)| {
+            let r = &fw[ki];
+            if r.h_start == 0 { 0.0 }
+            else { (r.h_start as f64 - r.h_min as f64) / r.h_start as f64 }
+        }).sum();
+        let sum_u: f64 = all_results.iter().enumerate().map(|(fi, fw)| {
+            let r = &fw[ki];
+            let fp_b = u4_freq(&file_buggy[fi]);
+            let fp_g = u4_freq(&file_gold[fi]);
+            let d_bg = l2_u4(&fp_b, &fp_g).max(1.0);
+            let d_bs = l2_u4(&u4_freq(&r.best_bytes), &fp_g);
+            1.0 - d_bs / d_bg
+        }).sum();
+        let n = FILES.len() as f64;
+        md.push_str(&format!(
+            "| E70 K={k} | {k}+{} | {:+.4} | {:+.4} |\n",
+            TRIALS - k, sum_h / n, sum_u / n
+        ));
+    }
+
+    md.push_str("\n## 考察\n\n");
+    md.push_str("### xcorr_idf delta スコアの計算\n\n");
+    md.push_str("xcorr_weight[i] = idf^2(i) * Σ_{k=-MAX_K}^{MAX_K} decay^|k| * gold_bits[i-k]\n\n");
+    md.push_str("を語彙全体で事前計算し、各変異の gram delta (window +-3 bytes) から\n");
+    md.push_str("delta_score = Σ_{g in added} xcorr_weight[idx(g)] - Σ_{g in removed} xcorr_weight[idx(g)]\n");
+    md.push_str("を O(|delta|) で計算する。これは xcorr_idf の全 shift 項を含む exact delta である。\n\n");
+    md.push_str("### K=10/20/50 比較\n\n");
+    md.push_str("xcorr 誘導受理率が random 受理率を上回れば xcorr_idf スコアが有効。\n");
+    md.push_str("K が大きいほど誘導候補を多く試行するが、その分ランダム探索が減る。\n");
+
+    let out_path = format!("{OUT_DIR}/result.md");
+    fs::write(&out_path, &md).unwrap();
+
+    println!("\n========================================================================");
+    println!("完了: result.md -> {out_path}");
 }
