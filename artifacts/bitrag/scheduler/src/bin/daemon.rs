@@ -2,9 +2,10 @@
 //
 // プロトコル (Unix domain socket, テキスト行):
 //   SUBMIT [--owner <scope>] [--after <id1> <id2>...] <cmd>  → OK <id>
-//   STATUS [--owner <scope>]  → <id> <state> <cmd>\n ... \n.\n
+//   STATUS [--owner <scope>]  → <id> <state> <cmd> <workdir>\n ... \n.\n
 //   LOG <id>      → <log content>\n.\n
 //   KILL <id>     → OK or ERR <msg>
+//   WORKDIR <id>  → <workdir_path> or ERR <msg>
 //   OWNER CREATE <name> [--max-parallel N] → OK
 //   OWNER LIST    → <name> [max=N]\n ... \n.\n
 //   OWNER DROP <name> → OK or ERR
@@ -24,8 +25,10 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-const SOCKET_PATH: &str = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
-const LOG_DIR: &str = "/home/runner/workspace/artifacts/bitrag/scheduler/logs";
+const SOCKET_PATH: &str  = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
+const LOG_DIR:     &str  = "/home/runner/workspace/artifacts/bitrag/scheduler/logs";
+const WORKDIR_BASE: &str = "/home/runner/workspace/artifacts/bitrag/scheduler";
+const SERIAL_PATH: &str  = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.serial";
 const MAX_PARALLEL: usize = 5;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +64,7 @@ struct Job {
     child:      Option<Child>,
     depends_on: Vec<u64>,
     owner:      Option<String>,
+    work_dir:   String,
 }
 
 #[derive(Clone, Debug)]
@@ -72,15 +76,96 @@ struct Owner {
 type Queue  = Arc<Mutex<Vec<Job>>>;
 type Owners = Arc<Mutex<HashMap<String, Owner>>>;
 
+/// scheduler.serial を読み込んでインクリメント（u8 wrapping）し保存、新しい値を返す
+fn load_and_increment_serial() -> u8 {
+    let current: u8 = fs::read_to_string(SERIAL_PATH)
+        .ok()
+        .and_then(|s| s.trim().parse::<u8>().ok())
+        .unwrap_or(0);
+    let next = current.wrapping_add(1);
+    let _ = fs::write(SERIAL_PATH, format!("{}", next));
+    next
+}
+
+/// オーナー名がパス安全かどうか検証する
+/// 許可: [A-Za-z0-9._-]+ (空文字・'@'始まり・'/'・'\'・'..'を拒否)
+fn is_valid_owner_name(name: &str) -> bool {
+    if name.is_empty() { return false; }
+    if name.starts_with('@') { return false; }
+    if name.contains('/') || name.contains('\\') { return false; }
+    if name == ".." || name.starts_with("../") || name.ends_with("/..") || name.contains("/../") {
+        return false;
+    }
+    name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+}
+
+/// ジョブIDと所有者からワークディレクトリ名を生成し、衝突を解決して作成する
+/// base_dir: workdir を作成するベースディレクトリ（通常はクライアントのCWD）
+/// 返り値: Ok(フルパス) または Err(エラーメッセージ)
+fn create_work_dir(serial: u8, owner: Option<&str>, job_id: u64, base_dir: &str) -> Result<String, String> {
+    let owner_part = match owner {
+        Some(o) => o.to_string(),
+        None    => {
+            let hex16 = format!("{:016x}", job_id);
+            format!("@{}", &hex16[..8])
+        }
+    };
+    let base_name = format!("._qsched{:03}-{}-{:016x}", serial, owner_part, job_id);
+
+    let mut collision = 1usize;
+    loop {
+        let dir_name = format!("{}-{}", base_name, collision);
+        let full_path = format!("{}/{}", base_dir, dir_name);
+        if !std::path::Path::new(&full_path).exists() {
+            fs::create_dir_all(&full_path)
+                .map_err(|e| format!("workdir 作成失敗 {}: {}", full_path, e))?;
+            let execute_path = format!("{}/execute", full_path);
+            fs::write(&execute_path, "")
+                .map_err(|e| format!("execute ファイル初期化失敗 {}: {}", execute_path, e))?;
+            return Ok(full_path);
+        }
+        collision += 1;
+    }
+}
+
+/// execute ファイルを完了状態に応じて更新する
+fn update_execute_file(work_dir: &str, exit_code: Option<i32>, failed: bool) {
+    let execute_path = format!("{}/execute", work_dir);
+    if failed {
+        let _ = fs::write(&execute_path, "-1");
+        return;
+    }
+    match exit_code {
+        Some(0) => {
+            let current: i32 = fs::read_to_string(&execute_path)
+                .ok()
+                .and_then(|s| s.trim().parse::<i32>().ok())
+                .unwrap_or(0);
+            let next = if current > 0 { current + 1 } else { 1 };
+            let _ = fs::write(&execute_path, format!("{}", next));
+        }
+        Some(n) => {
+            let _ = fs::write(&execute_path, format!("{}", -n));
+        }
+        None => {
+            let _ = fs::write(&execute_path, "-1");
+        }
+    }
+}
+
 fn main() {
     let _guard = CascadeGuard::new();
 
     let _ = fs::remove_file(SOCKET_PATH);
     fs::create_dir_all(LOG_DIR).unwrap();
 
-    let queue:  Queue  = Arc::new(Mutex::new(Vec::new()));
-    let owners: Owners = Arc::new(Mutex::new(HashMap::new()));
-    let counter        = Arc::new(Mutex::new(0u64));
+    let serial = load_and_increment_serial();
+    eprintln!("[bitrag-sched] セッションシリアル: {:03}", serial);
+
+    let queue:   Queue  = Arc::new(Mutex::new(Vec::new()));
+    let owners:  Owners = Arc::new(Mutex::new(HashMap::new()));
+    let counter         = Arc::new(Mutex::new(0u64));
+    let serial_arc      = Arc::new(serial);
 
     // ── ワーカースレッド ────────────────────────────────────────────────────
     let q_worker = Arc::clone(&queue);
@@ -113,7 +198,6 @@ fn main() {
                 if running_total >= MAX_PARALLEL {
                     None
                 } else {
-                    // owner 並列数を考慮して起動可能な最初の Pending ジョブを探す
                     q.iter().find(|j| {
                         if j.state != JobState::Pending { return false; }
                         if let Some(ref owner_name) = j.owner {
@@ -139,15 +223,16 @@ fn main() {
             match next_id {
                 None => break,
                 Some(id) => {
-                    let (cmd, log_path) = {
+                    let (cmd, log_path, work_dir) = {
                         let q = q_worker.lock().unwrap();
                         let j = q.iter().find(|j| j.id == id).unwrap();
-                        (j.cmd.clone(), j.log_path.clone())
+                        (j.cmd.clone(), j.log_path.clone(), j.work_dir.clone())
                     };
 
                     let log_file = fs::File::create(&log_path).unwrap();
                     let child = Command::new("sh")
                         .args(["-c", &cmd])
+                        .env("QSCHED_WORKDIR", &work_dir)
                         .stdout(Stdio::from(log_file.try_clone().unwrap()))
                         .stderr(Stdio::from(log_file))
                         .spawn();
@@ -162,6 +247,7 @@ fn main() {
                         }
                         Err(e) => {
                             job.state = JobState::Failed(e.to_string());
+                            update_execute_file(&work_dir, None, true);
                         }
                     }
                 }
@@ -175,9 +261,12 @@ fn main() {
                 if job.state == JobState::Running {
                     if let Some(child) = &mut job.child {
                         if let Ok(Some(status)) = child.try_wait() {
-                            let code = status.code().unwrap_or(-1);
-                            eprintln!("[bitrag-sched] JOB {:04} 完了: exit={}", job.id, code);
-                            job.state = JobState::Done(code);
+                            let code_opt = status.code(); // None if killed by signal
+                            let display_code = code_opt.unwrap_or(-1);
+                            eprintln!("[bitrag-sched] JOB {:04} 完了: exit={}", job.id, display_code);
+                            // signal termination (code_opt=None) is treated as failure
+                            update_execute_file(&job.work_dir, code_opt, code_opt.is_none());
+                            job.state = JobState::Done(display_code);
                             job.child = None;
                         }
                     }
@@ -194,17 +283,18 @@ fn main() {
     // ── ソケット受付（別スレッドで待機） ────────────────────────────────────
     let listener = UnixListener::bind(SOCKET_PATH).expect("socket bind 失敗");
     println!("[bitrag-sched] 起動 socket={SOCKET_PATH}  logs={LOG_DIR}");
-    println!("[bitrag-sched] 並列数={MAX_PARALLEL}  qsub / qstat / qlog で操作");
+    println!("[bitrag-sched] 並列数={MAX_PARALLEL}  serial={:03}  qsub / qstat / qlog で操作", serial);
 
     thread::spawn(move || {
         for stream in listener.incoming() {
             match stream {
                 Ok(s) => {
-                    let q  = Arc::clone(&queue);
-                    let ow = Arc::clone(&owners);
+                    let q   = Arc::clone(&queue);
+                    let ow  = Arc::clone(&owners);
                     let ctr = Arc::clone(&counter);
                     let tx  = quit_tx.clone();
-                    thread::spawn(move || handle_client(s, q, ow, ctr, tx));
+                    let ser = Arc::clone(&serial_arc);
+                    thread::spawn(move || handle_client(s, q, ow, ctr, tx, *ser));
                 }
                 Err(e) => eprintln!("[bitrag-sched] accept error: {e}"),
             }
@@ -217,12 +307,18 @@ fn main() {
     std::process::exit(0);
 }
 
-/// SUBMIT [--owner <name>] [--after <id>...] <cmd> をパース（順序非依存）
-/// 戻り値: (owner, deps, cmd_string)
-fn parse_submit(rest: &str) -> (Option<String>, Vec<u64>, String) {
+/// パーセントエンコードされたパスをデコードする（%20→space, %25→%）
+fn decode_path(s: &str) -> String {
+    s.replace("%20", " ").replace("%25", "%")
+}
+
+/// SUBMIT [--owner <name>] [--after <id>...] [--cwd <encoded_path>] <cmd> をパース（順序非依存）
+/// 戻り値: (owner, deps, cwd, cmd_string)
+fn parse_submit(rest: &str) -> (Option<String>, Vec<u64>, Option<String>, String) {
     let tokens: Vec<&str> = rest.split_whitespace().collect();
     let mut owner: Option<String> = None;
     let mut deps: Vec<u64> = Vec::new();
+    let mut cwd: Option<String> = None;
     let mut cmd_tokens: Vec<&str> = Vec::new();
     let mut i = 0;
 
@@ -246,15 +342,21 @@ fn parse_submit(rest: &str) -> (Option<String>, Vec<u64>, String) {
                     }
                 }
             }
+            "--cwd" => {
+                i += 1;
+                if i < tokens.len() {
+                    cwd = Some(decode_path(tokens[i]));
+                    i += 1;
+                }
+            }
             _ => {
-                // フラグ解釈の終わり: 残りを全てコマンドとして扱う
                 cmd_tokens.extend_from_slice(&tokens[i..]);
                 break;
             }
         }
     }
 
-    (owner, deps, cmd_tokens.join(" "))
+    (owner, deps, cwd, cmd_tokens.join(" "))
 }
 
 fn handle_client(
@@ -263,6 +365,7 @@ fn handle_client(
     owners:  Owners,
     counter: Arc<Mutex<u64>>,
     quit_tx: mpsc::Sender<()>,
+    serial:  u8,
 ) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut writer = stream;
@@ -277,7 +380,15 @@ fn handle_client(
         let trimmed = line.trim();
 
         if let Some(rest) = trimmed.strip_prefix("SUBMIT ") {
-            let (owner, deps, cmd) = parse_submit(rest);
+            let (owner, deps, cwd, cmd) = parse_submit(rest);
+
+            // owner 名の安全性検証（パストラバーサル防止）
+            if let Some(ref ow_name) = owner {
+                if !is_valid_owner_name(ow_name) {
+                    let _ = writeln!(writer, "ERR invalid owner name '{}': only [A-Za-z0-9._-] allowed, must not start with '@'", ow_name);
+                    continue;
+                }
+            }
 
             // owner 存在確認
             if let Some(ref ow_name) = owner {
@@ -288,12 +399,33 @@ fn handle_client(
                 }
             }
 
+            // CWD 検証: 絶対パスであること
+            let base_dir = match cwd.as_deref() {
+                Some(p) if p.starts_with('/') => p.to_string(),
+                Some(p) => {
+                    let _ = writeln!(writer, "ERR invalid --cwd '{}': must be an absolute path", p);
+                    continue;
+                }
+                None => WORKDIR_BASE.to_string(),
+            };
+
             let id = {
                 let mut c = counter.lock().unwrap();
                 *c += 1;
                 *c
             };
             let log_path = format!("{LOG_DIR}/job-{id:04}.log");
+
+            let work_dir = match create_work_dir(serial, owner.as_deref(), id, &base_dir) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("[bitrag-sched] JOB workdir 作成失敗: {}", e);
+                    let _ = writeln!(writer, "ERR workdir creation failed: {}", e);
+                    // counter は使用済みのためデクリメントしない（ID はスキップ）
+                    continue;
+                }
+            };
+            eprintln!("[bitrag-sched] JOB {:04} workdir: {}", id, work_dir);
 
             let init_state = {
                 let q = queue.lock().unwrap();
@@ -311,6 +443,7 @@ fn handle_client(
                 child: None,
                 depends_on: deps.clone(),
                 owner: owner.clone(),
+                work_dir,
             });
             let _ = writeln!(writer, "OK {id}");
             if deps.is_empty() {
@@ -322,7 +455,6 @@ fn handle_client(
             }
 
         } else if trimmed == "STATUS" || trimmed.starts_with("STATUS ") {
-            // STATUS [--owner <name>]
             let owner_filter = if trimmed == "STATUS" {
                 None
             } else if let Some(rest) = trimmed.strip_prefix("STATUS --owner ") {
@@ -356,8 +488,8 @@ fn handle_client(
                 let owner_str = job.owner.as_deref()
                     .map(|s| format!(" [owner:{}]", s))
                     .unwrap_or_default();
-                let _ = writeln!(writer, "{:04}  {:22}  {}{}{}",
-                    job.id, job.state.label(), job.cmd, dep_str, owner_str);
+                let _ = writeln!(writer, "{:04}  {:22}  {}{}{}  {}",
+                    job.id, job.state.label(), job.cmd, dep_str, owner_str, job.work_dir);
             }
             let _ = writeln!(writer, ".");
 
@@ -376,6 +508,17 @@ fn handle_client(
             }
             let _ = writeln!(writer, ".");
 
+        } else if let Some(rest) = trimmed.strip_prefix("WORKDIR ") {
+            let id: u64 = rest.trim().parse().unwrap_or(0);
+            let work_dir = queue.lock().unwrap()
+                .iter()
+                .find(|j| j.id == id)
+                .map(|j| j.work_dir.clone());
+            match work_dir {
+                Some(p) => { let _ = writeln!(writer, "{}", p); }
+                None    => { let _ = writeln!(writer, "ERR job {id} not found"); }
+            }
+
         } else if let Some(rest) = trimmed.strip_prefix("KILL ") {
             let id: u64 = rest.trim().parse().unwrap_or(0);
             let mut q = queue.lock().unwrap();
@@ -384,6 +527,7 @@ fn handle_client(
                     if let Some(child) = &mut job.child {
                         let _ = child.kill();
                     }
+                    update_execute_file(&job.work_dir, None, true);
                     job.state = JobState::Failed("killed".into());
                     job.child = None;
                     let _ = writeln!(writer, "OK killed {id}");
@@ -415,12 +559,15 @@ fn handle_owner(
     owners: &Owners,
 ) {
     if let Some(args) = rest.strip_prefix("CREATE ") {
-        // OWNER CREATE <name> [--max-parallel N]
         let mut parts = args.split_whitespace();
         let name = match parts.next() {
             Some(n) => n.to_string(),
             None => { let _ = writeln!(writer, "ERR usage: OWNER CREATE <name> [--max-parallel N]"); return; }
         };
+        if !is_valid_owner_name(&name) {
+            let _ = writeln!(writer, "ERR invalid owner name '{}': only [A-Za-z0-9._-] allowed, must not start with '@'", name);
+            return;
+        }
         let mut max_parallel: Option<usize> = None;
         while let Some(tok) = parts.next() {
             if tok == "--max-parallel" {
@@ -448,9 +595,6 @@ fn handle_owner(
         let _ = writeln!(writer, ".");
 
     } else if let Some(name) = rest.strip_prefix("DROP ") {
-        // 設計上の決定: DROP はオーナー設定（max-parallel 制約）を削除するが、
-        // 既存ジョブの owner ラベルはそのまま残る。以降の job dispatch では
-        // 制約がなくなる（detach constraints）。ジョブ自体のキャンセルは KILL で行う。
         let name = name.trim();
         let mut ow = owners.lock().unwrap();
         if ow.remove(name).is_some() {
@@ -478,6 +622,7 @@ fn handle_owner(
                     if let Some(child) = &mut job.child {
                         let _ = child.kill();
                     }
+                    update_execute_file(&job.work_dir, None, true);
                     job.state = JobState::Failed("killed".into());
                     job.child = None;
                     killed += 1;

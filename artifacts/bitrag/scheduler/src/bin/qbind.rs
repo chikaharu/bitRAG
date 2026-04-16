@@ -8,6 +8,10 @@ use std::os::unix::net::UnixStream;
 
 const SOCKET_PATH: &str = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
 
+fn encode_path(path: &str) -> String {
+    path.replace('%', "%25").replace(' ', "%20")
+}
+
 fn connect() -> UnixStream {
     UnixStream::connect(SOCKET_PATH).unwrap_or_else(|_| {
         eprintln!("エラー: デーモンに接続できません (socket={SOCKET_PATH})");
@@ -22,6 +26,10 @@ fn main() {
         print_usage();
         std::process::exit(1);
     }
+
+    let cwd = std::env::current_dir()
+        .map(|p| encode_path(&p.to_string_lossy()))
+        .unwrap_or_else(|_| encode_path("/tmp"));
 
     let mut owner: Option<String> = None;
     let mut dep_ids: Vec<u64> = Vec::new();
@@ -69,8 +77,9 @@ fn main() {
 
     let cmd = cmd_parts.join(" ");
 
-    // SUBMIT [--owner <name>] --after <ids...> <cmd>
+    // SUBMIT --cwd <cwd> [--owner <name>] --after <ids...> <cmd>
     let mut msg = String::from("SUBMIT");
+    msg.push_str(&format!(" --cwd {}", cwd));
     if let Some(ref ow) = owner {
         msg.push_str(&format!(" --owner {}", ow));
     }

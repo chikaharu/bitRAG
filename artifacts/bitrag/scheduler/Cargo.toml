@@ -34,3 +34,7 @@ path = "src/bin/qmap.rs"
 [[bin]]
 name = "qbind"
 path = "src/bin/qbind.rs"
+
+[[bin]]
+name = "qworkdir"
+path = "src/bin/qworkdir.rs"

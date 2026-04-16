@@ -43,11 +43,11 @@ fn main() {
         "bitRAG ジョブキュー".to_string()
     };
 
-    println!("┌──────────────────────────────────────────────────────────────┐");
-    println!("│  {:<60}│", title);
-    println!("├──────┬──────────────────────┬────────────────────────────────┤");
-    println!("│  ID  │  状態                │  コマンド                      │");
-    println!("├──────┼──────────────────────┼────────────────────────────────┤");
+    println!("┌──────────────────────────────────────────────────────────────────────────────────┐");
+    println!("│  {:<78}│", title);
+    println!("├──────┬──────────────────────┬──────────────────────────────────────────────────┤");
+    println!("│  ID  │  状態                │  コマンド / ワークディレクトリ                   │");
+    println!("├──────┼──────────────────────┼──────────────────────────────────────────────────┤");
 
     let mut any = false;
     loop {
@@ -56,14 +56,37 @@ fn main() {
         let trimmed = line.trim();
         if trimmed == "." { break; }
         if trimmed.starts_with('(') {
-            println!("│  (キューが空です)                                            │");
+            println!("│  {:<78}│", "(キューが空です)");
         } else {
             any = true;
-            println!("│  {:<60}│", trimmed);
+            // ステータス行フォーマット: id  state  cmd...  workdir
+            // 先頭4桁がID、次のフィールドがstate、残りをまとめて表示
+            let mut fields = trimmed.splitn(3, "  ");
+            let id_s    = fields.next().unwrap_or("").trim();
+            let state_s = fields.next().unwrap_or("").trim();
+            let rest_s  = fields.next().unwrap_or("").trim();
+
+            // workdir は rest の末尾フィールド（最後の "  " 区切り）
+            let (cmd_s, workdir_s) = if let Some(idx) = rest_s.rfind("  ") {
+                (rest_s[..idx].trim(), rest_s[idx..].trim())
+            } else {
+                (rest_s, "")
+            };
+
+            // workdir の末尾ディレクトリ名のみ表示
+            let workdir_short = std::path::Path::new(workdir_s)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(workdir_s);
+
+            println!("│  {:<4}  │  {:<20}  │  {:<48}  │", id_s, state_s, cmd_s);
+            if !workdir_short.is_empty() {
+                println!("│        │                      │  wd: {:<44}  │", workdir_short);
+            }
         }
     }
     if !any {
-        println!("│  (キューが空です)                                            │");
+        println!("│  {:<78}│", "(キューが空です)");
     }
-    println!("└──────────────────────────────────────────────────────────────┘");
+    println!("└──────────────────────────────────────────────────────────────────────────────────┘");
 }
