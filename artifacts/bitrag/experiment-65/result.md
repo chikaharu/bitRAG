@@ -1,4 +1,5 @@
-# E65 結果: NOT(補集合) 虚構挿入理論
+## !(!!!!!!!!!!!!!///////////////-/
+ E65 結果: NOT(補集合) 虚構挿入理論
 
 ## 実験設計
 
@@ -11,7 +12,7 @@ E65b gold_vocab:   gold_vocab                          = E64 ∪ E65a の合成
 ```
 
 Leave-one-out: 対象ファイルの gold は vocab から除外
-
+->
 ## 4方式 gap closure 全比較
 
 | ファイル | E63(rustc) | E64(compl) | E65a(NOT) | E65b(vocab) |
