@@ -18,3 +18,7 @@ path = "src/bin/qstat.rs"
 [[bin]]
 name = "qlog"
 path = "src/bin/qlog.rs"
+
+[[bin]]
+name = "qwait"
+path = "src/bin/qwait.rs"

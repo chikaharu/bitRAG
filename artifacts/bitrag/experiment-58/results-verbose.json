@@ -1,0 +1,204 @@
+{
+  "experiment": "E58",
+  "start_time": "2026-04-16T02:59:43.037Z",
+  "models": [
+    {
+      "key": "llama",
+      "name": "llama3.1-8b"
+    },
+    {
+      "key": "qwen",
+      "name": "qwen-3-235b-a22b-instruct-2507"
+    },
+    {
+      "key": "gpt_oss",
+      "name": "gpt-oss-120b"
+    }
+  ],
+  "max_iters": 8,
+  "icl_examples": [
+    "issue-101866.rs",
+    "issue-103271.rs",
+    "missing-let-in-binding-2.rs"
+  ],
+  "files": {
+    "verbose": {
+      "orig_compile_ok": false,
+      "orig_error_summary": "error[E0308]: mismatched types --> /tmp/e58_5328_1776308383037.rs:5:28 | 5 | let _: Foo<u32, i32> = Foo::<i32, i32> { x: 0, y: 0 }; | ------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Foo<u32, i32>`, found `Foo<i32, i32>` | | | expected due to this | = note: expected struct `Foo<u32, _>` found ",
+      "patterns": {
+        "zero_shot": [
+          {
+            "iter": 0,
+            "timestamp": "2026-04-16T02:59:43.091Z",
+            "models": {
+              "llama": {
+                "key": "llama",
+                "model_name": "llama3.1-8b",
+                "ok": true,
+                "score": 286.4698937061275,
+                "score_raw": 286.4698937061275,
+                "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\n\nfn bar() {\n    let _: Foo<u32, i32> = Foo { x: 0, y: 0 };\n}",
+                "compile_error": "",
+                "api_error": null
+              },
+              "qwen": {
+                "key": "qwen",
+                "model_name": "qwen-3-235b-a22b-instruct-2507",
+                "ok": false,
+                "score": null,
+                "score_raw": 340.9076121180048,
+                "code": "struct Foo<T, U> { x: T, y: U }\n\nfn bar() {\n    let _: Foo<u32, i32> = Foo::<i32, i32> { x: 0, y: 0 };\n    //~^ ERROR mismatched types\n    //~| NOTE expected struct `Foo<u32, i32>`\n    //~| NOTE found struct `Foo<i32, i32>`\n    //~| NOTE expected `Foo<u32, i32>`\n    //~| NOTE expected due to this\n}",
+                "compile_error": "error[E0308]: mismatched types --> /tmp/e58_5328_1776308383791.rs:4:28 | 4 | let _: Foo<u32, i32> = Foo::<i32, i32> { x: 0, y: 0 }; | ------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Foo<u32, i32>`, found `Foo<i32, i32>` | | | expected due to this | = note: expected struct `Foo<u32, _>` found struct `Foo<i32, _>` error: aborting due to 1 previous error For more information about this error, try `rustc --explain E0308`. ",
+                "api_error": null
+              },
+              "gpt_oss": {
+                "key": "gpt_oss",
+                "model_name": "gpt-oss-120b",
+                "ok": true,
+                "score": 384.71547928306705,
+                "score_raw": 384.71547928306705,
+                "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\n\nfn bar() {\n    let _: Foo<u32, i32> = Foo::<u32, i32> { x: 0, y: 0 };\n    //~^ ERROR mismatched types\n    //[verbose]~| NOTE expected struct `Foo<u32, i32>`\n    //[normal]~| NOTE expected struct `Foo<u32, _>`\n    //~| NOTE expected `Foo<u32, i32>`\n    //~| NOTE expected due to this\n}",
+                "compile_error": "",
+                "api_error": null
+              }
+            },
+            "best": {
+              "key": "llama",
+              "score": 286.4698937061275,
+              "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\n\nfn bar() {\n    let _: Foo<u32, i32> = Foo { x: 0, y: 0 };\n}"
+            }
+          },
+          {
+            "iter": 1,
+            "timestamp": "2026-04-16T02:59:44.383Z",
+            "models": {
+              "llama": {
+                "key": "llama",
+                "model_name": "llama3.1-8b",
+                "ok": true,
+                "score": 286.4698937061275,
+                "score_raw": 286.4698937061275,
+                "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\n\nfn bar() {\n    let _: Foo<u32, i32> = Foo { x: 0, y: 0 };\n}",
+                "compile_error": "",
+                "api_error": null
+              },
+              "qwen": {
+                "key": "qwen",
+                "model_name": "qwen-3-235b-a22b-instruct-2507",
+                "ok": false,
+                "score": null,
+                "score_raw": 372.0779488225552,
+                "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\n\nfn bar() {\n    let _: Foo<u32, i32> = Foo::<i32, i32> { x: 0, y: 0 };\n    //~^ ERROR mismatched types\n    //~| NOTE expected struct `Foo<u32, i32>`\n    //~| NOTE found struct `Foo<i32, i32>`\n    //~| NOTE expected `Foo<u32, i32>`\n    //~| NOTE expected due to this\n}",
+                "compile_error": "error[E0308]: mismatched types --> /tmp/e58_5328_1776308384843.rs:6:28 | 6 | let _: Foo<u32, i32> = Foo::<i32, i32> { x: 0, y: 0 }; | ------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Foo<u32, i32>`, found `Foo<i32, i32>` | | | expected due to this | = note: expected struct `Foo<u32, _>` found struct `Foo<i32, _>` error: aborting due to 1 previous error For more information about this error, try `rustc --explain E0308`. ",
+                "api_error": null
+              },
+              "gpt_oss": {
+                "key": "gpt_oss",
+                "model_name": "gpt-oss-120b",
+                "ok": true,
+                "score": 384.71547928306705,
+                "score_raw": 384.71547928306705,
+                "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\n\nfn bar() {\n    let _: Foo<u32, i32> = Foo::<u32, i32> { x: 0, y: 0 };\n    //~^ ERROR mismatched types\n    //[verbose]~| NOTE expected struct `Foo<u32, i32>`\n    //[normal]~| NOTE expected struct `Foo<u32, _>`\n    //~| NOTE expected `Foo<u32, i32>`\n    //~| NOTE expected due to this\n}",
+                "compile_error": "",
+                "api_error": null
+              }
+            },
+            "best": {
+              "key": "llama",
+              "score": 286.4698937061275,
+              "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\n\nfn bar() {\n    let _: Foo<u32, i32> = Foo { x: 0, y: 0 };\n}"
+            }
+          },
+          {
+            "iter": 2,
+            "timestamp": "2026-04-16T02:59:45.350Z",
+            "models": {
+              "llama": {
+                "key": "llama",
+                "model_name": "llama3.1-8b",
+                "ok": true,
+                "score": 286.4698937061275,
+                "score_raw": 286.4698937061275,
+                "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\n\nfn bar() {\n    let _: Foo<u32, i32> = Foo { x: 0, y: 0 };\n}",
+                "compile_error": "",
+                "api_error": null
+              },
+              "qwen": {
+                "key": "qwen",
+                "model_name": "qwen-3-235b-a22b-instruct-2507",
+                "ok": true,
+                "score": 378.458716374719,
+                "score_raw": 378.458716374719,
+                "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\n\nfn bar() {\n    let _: Foo<u32, i32> = Foo { x: 0u32, y: 0i32 };\n    //~^ ERROR mismatched types\n    //[verbose]~| NOTE expected struct `Foo<u32, i32>`\n    //[normal]~| NOTE expected struct `Foo<u32, _>`\n    //~| NOTE expected `Foo<u32, i32>`\n    //~| NOTE expected due to this\n}",
+                "compile_error": "",
+                "api_error": null
+              },
+              "gpt_oss": {
+                "key": "gpt_oss",
+                "model_name": "gpt-oss-120b",
+                "ok": true,
+                "score": 384.71547928306705,
+                "score_raw": 384.71547928306705,
+                "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\n\nfn bar() {\n    let _: Foo<u32, i32> = Foo::<u32, i32> { x: 0, y: 0 };\n    //~^ ERROR mismatched types\n    //[verbose]~| NOTE expected struct `Foo<u32, i32>`\n    //[normal]~| NOTE expected struct `Foo<u32, _>`\n    //~| NOTE expected `Foo<u32, i32>`\n    //~| NOTE expected due to this\n}",
+                "compile_error": "",
+                "api_error": null
+              }
+            },
+            "best": {
+              "key": "llama",
+              "score": 286.4698937061275,
+              "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\n\nfn bar() {\n    let _: Foo<u32, i32> = Foo { x: 0, y: 0 };\n}"
+            },
+            "_done": true
+          }
+        ],
+        "icl": [
+          {
+            "iter": 0,
+            "timestamp": "2026-04-16T02:59:46.701Z",
+            "models": {
+              "llama": {
+                "key": "llama",
+                "model_name": "llama3.1-8b",
+                "ok": true,
+                "score": 357.9231761146517,
+                "score_raw": 357.9231761146517,
+                "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\nfn bar() {\n    let _: Foo<u32, i32> = Foo { x: 0, y: 0 };\n    //~^ ERROR mismatched types\n    //[verbose]~| NOTE expected struct `Foo<u32, i32>`\n    //[normal]~| NOTE expected struct `Foo<u32, _>`\n    //~| NOTE expected `Foo<u32, i32>`\n    //~| NOTE expected due to this\n}",
+                "compile_error": "",
+                "api_error": null
+              },
+              "qwen": {
+                "key": "qwen",
+                "model_name": "qwen-3-235b-a22b-instruct-2507",
+                "ok": true,
+                "score": 270.69355367278325,
+                "score_raw": 270.69355367278325,
+                "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\nfn bar() {\n    let _: Foo<u32, i32> = Foo { x: 0u32, y: 0i32 };\n}",
+                "compile_error": "",
+                "api_error": null
+              },
+              "gpt_oss": {
+                "key": "gpt_oss",
+                "model_name": "gpt-oss-120b",
+                "ok": true,
+                "score": 368.8495628301598,
+                "score_raw": 368.8495628301598,
+                "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\nfn bar() {\n    let _: Foo<u32, i32> = Foo::<u32, i32> { x: 0, y: 0 };\n    //~^ ERROR mismatched types\n    //[verbose]~| NOTE expected struct `Foo<u32, i32>`\n    //[normal]~| NOTE expected struct `Foo<u32, _>`\n    //~| NOTE expected `Foo<u32, i32>`\n    //~| NOTE expected due to this\n}",
+                "compile_error": "",
+                "api_error": null
+              }
+            },
+            "best": {
+              "key": "qwen",
+              "score": 270.69355367278325,
+              "code": "#![crate_type = \"lib\"]\n\nstruct Foo<T, U> { x: T, y: U }\nfn bar() {\n    let _: Foo<u32, i32> = Foo { x: 0u32, y: 0i32 };\n}"
+            },
+            "_done": true
+          }
+        ]
+      }
+    }
+  },
+  "updated_time": "2026-04-16T02:59:47.629Z",
+  "end_time": "2026-04-16T02:59:47.629Z"
+}

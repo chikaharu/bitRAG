@@ -3,6 +3,7 @@
 // 使い方:
 //   qsub "node artifacts/bitrag/experiment-49/ensemble23.mjs"
 //   qsub bash -c "cd /some/dir && node foo.mjs"
+//   qsub --after 1 2 node foo.mjs          ← ジョブ1,2完了後に実行
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -12,10 +13,12 @@ const SOCKET_PATH: &str = "/home/runner/workspace/artifacts/bitrag/scheduler/sch
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        eprintln!("使い方: qsub <コマンド> [引数...]");
+        eprintln!("使い方: qsub [--after <id>...] <コマンド> [引数...]");
         eprintln!("  例:   qsub node artifacts/bitrag/experiment-49/ensemble23.mjs");
+        eprintln!("  例:   qsub --after 1 2 node foo.mjs");
         std::process::exit(1);
     }
+    // --after を含めてそのままデーモンに渡す
     let cmd = args.join(" ");
 
     let mut stream = UnixStream::connect(SOCKET_PATH).unwrap_or_else(|_| {

@@ -1,7 +1,7 @@
 // bitrag-sched: ジョブキューデーモン
 //
 // プロトコル (Unix domain socket, テキスト行):
-//   SUBMIT <cmd>  → OK <id>
+//   SUBMIT [--after <id1> <id2>...] <cmd>  → OK <id>
 //   STATUS        → <id> <state> <cmd>\n ... \n.\n
 //   LOG <id>      → <log content>\n.\n
 //   KILL <id>     → OK or ERR <msg>
@@ -21,10 +21,12 @@ use std::time::Duration;
 
 const SOCKET_PATH: &str = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
 const LOG_DIR: &str = "/home/runner/workspace/artifacts/bitrag/scheduler/logs";
+const MAX_PARALLEL: usize = 5;
 
 #[derive(Clone, Debug, PartialEq)]
 enum JobState {
-    Pending,
+    Waiting,   // 依存ジョブ未完了
+    Pending,   // 実行待ち
     Running,
     Done(i32),
     Failed(String),
@@ -33,21 +35,29 @@ enum JobState {
 impl JobState {
     fn label(&self) -> String {
         match self {
+            JobState::Waiting     => "WAITING".into(),
             JobState::Pending     => "PENDING".into(),
             JobState::Running     => "RUNNING".into(),
             JobState::Done(c)     => format!("DONE({})", c),
             JobState::Failed(e)   => format!("FAILED({})", e),
         }
     }
+    fn is_done(&self) -> bool {
+        matches!(self, JobState::Done(_))
+    }
+    fn is_finished(&self) -> bool {
+        matches!(self, JobState::Done(_) | JobState::Failed(_))
+    }
 }
 
 #[derive(Debug)]
 struct Job {
-    id:       u64,
-    cmd:      String,
-    state:    JobState,
-    log_path: String,
-    child:    Option<Child>,
+    id:          u64,
+    cmd:         String,
+    state:       JobState,
+    log_path:    String,
+    child:       Option<Child>,
+    depends_on:  Vec<u64>,
 }
 
 type Queue = Arc<Mutex<Vec<Job>>>;
@@ -64,53 +74,78 @@ fn main() {
     // ── ワーカースレッド ────────────────────────────────────────────────────
     let q_worker = Arc::clone(&queue);
     thread::spawn(move || loop {
-        let next_id = {
-            let q = q_worker.lock().unwrap();
-            // 実行中ジョブがなければ次の Pending を選ぶ
-            let has_running = q.iter().any(|j| j.state == JobState::Running);
-            if has_running {
-                None
-            } else {
-                q.iter().find(|j| j.state == JobState::Pending).map(|j| j.id)
-            }
-        };
-
-        if let Some(id) = next_id {
-            // Pending → Running に遷移 & プロセス起動
-            let (cmd, log_path) = {
-                let q = q_worker.lock().unwrap();
-                let j = q.iter().find(|j| j.id == id).unwrap();
-                (j.cmd.clone(), j.log_path.clone())
-            };
-
-            let log_file = fs::File::create(&log_path).unwrap();
-            let child = Command::new("sh")
-                .args(["-c", &cmd])
-                .stdout(Stdio::from(log_file.try_clone().unwrap()))
-                .stderr(Stdio::from(log_file))
-                .spawn();
-
+        // ① 依存解決: Waiting → Pending への昇格
+        {
             let mut q = q_worker.lock().unwrap();
-            let job = q.iter_mut().find(|j| j.id == id).unwrap();
-            match child {
-                Ok(c) => {
-                    job.state = JobState::Running;
-                    job.child = Some(c);
-                }
-                Err(e) => {
-                    job.state = JobState::Failed(e.to_string());
+            let done_ids: Vec<u64> = q.iter()
+                .filter(|j| j.state.is_done())
+                .map(|j| j.id)
+                .collect();
+            for job in q.iter_mut() {
+                if job.state == JobState::Waiting {
+                    let all_done = job.depends_on.iter().all(|dep| done_ids.contains(dep));
+                    if all_done {
+                        job.state = JobState::Pending;
+                        eprintln!("[bitrag-sched] JOB {:04} 依存解決 → PENDING", job.id);
+                    }
                 }
             }
         }
 
-        // 実行中ジョブの完了チェック
+        // ② スロット空きがあれば Pending ジョブを起動
+        loop {
+            let next_id = {
+                let q = q_worker.lock().unwrap();
+                let running = q.iter().filter(|j| j.state == JobState::Running).count();
+                if running >= MAX_PARALLEL {
+                    None
+                } else {
+                    q.iter().find(|j| j.state == JobState::Pending).map(|j| j.id)
+                }
+            };
+
+            match next_id {
+                None => break,
+                Some(id) => {
+                    let (cmd, log_path) = {
+                        let q = q_worker.lock().unwrap();
+                        let j = q.iter().find(|j| j.id == id).unwrap();
+                        (j.cmd.clone(), j.log_path.clone())
+                    };
+
+                    let log_file = fs::File::create(&log_path).unwrap();
+                    let child = Command::new("sh")
+                        .args(["-c", &cmd])
+                        .stdout(Stdio::from(log_file.try_clone().unwrap()))
+                        .stderr(Stdio::from(log_file))
+                        .spawn();
+
+                    let mut q = q_worker.lock().unwrap();
+                    let job = q.iter_mut().find(|j| j.id == id).unwrap();
+                    match child {
+                        Ok(c) => {
+                            job.state = JobState::Running;
+                            job.child = Some(c);
+                            eprintln!("[bitrag-sched] JOB {:04} 起動: {}", id, job.cmd);
+                        }
+                        Err(e) => {
+                            job.state = JobState::Failed(e.to_string());
+                        }
+                    }
+                }
+            }
+        }
+
+        // ③ 実行中ジョブの完了チェック
         {
             let mut q = q_worker.lock().unwrap();
             for job in q.iter_mut() {
                 if job.state == JobState::Running {
                     if let Some(child) = &mut job.child {
                         if let Ok(Some(status)) = child.try_wait() {
-                            job.state = JobState::Done(status.code().unwrap_or(-1));
+                            let code = status.code().unwrap_or(-1);
+                            eprintln!("[bitrag-sched] JOB {:04} 完了: exit={}", job.id, code);
+                            job.state = JobState::Done(code);
                             job.child = None;
                         }
                     }
@@ -127,7 +162,7 @@ fn main() {
     // ── ソケット受付（別スレッドで待機） ────────────────────────────────────
     let listener = UnixListener::bind(SOCKET_PATH).expect("socket bind 失敗");
     println!("[bitrag-sched] 起動 socket={SOCKET_PATH}  logs={LOG_DIR}");
-    println!("[bitrag-sched] qsub / qstat / qlog で操作できます");
+    println!("[bitrag-sched] 並列数={MAX_PARALLEL}  qsub / qstat / qlog で操作");
 
     thread::spawn(move || {
         for stream in listener.incoming() {
@@ -149,6 +184,26 @@ fn main() {
     std::process::exit(0);
 }
 
+/// SUBMIT [--after <id>...] <cmd> をパース
+/// 戻り値: (deps, cmd_string)
+fn parse_submit(rest: &str) -> (Vec<u64>, String) {
+    let mut parts = rest.split_whitespace().peekable();
+    let mut deps: Vec<u64> = Vec::new();
+
+    if parts.peek().map_or(false, |s| *s == "--after") {
+        parts.next(); // "--after" を消費
+        while let Some(tok) = parts.peek() {
+            match tok.parse::<u64>() {
+                Ok(id) => { deps.push(id); parts.next(); }
+                Err(_) => break,
+            }
+        }
+    }
+
+    let cmd: Vec<&str> = parts.collect();
+    (deps, cmd.join(" "))
+}
+
 fn handle_client(
     stream:   UnixStream,
     queue:    Queue,
@@ -167,22 +222,38 @@ fn handle_client(
         }
         let trimmed = line.trim();
 
-        if let Some(cmd) = trimmed.strip_prefix("SUBMIT ") {
+        if let Some(rest) = trimmed.strip_prefix("SUBMIT ") {
+            let (deps, cmd) = parse_submit(rest);
             let id = {
                 let mut c = counter.lock().unwrap();
                 *c += 1;
                 *c
             };
             let log_path = format!("{LOG_DIR}/job-{id:04}.log");
+
+            // 依存が全て完了済みなら即 Pending
+            let init_state = {
+                let q = queue.lock().unwrap();
+                let all_done = deps.iter().all(|dep| {
+                    q.iter().find(|j| j.id == *dep).map_or(true, |j| j.state.is_done())
+                });
+                if deps.is_empty() || all_done { JobState::Pending } else { JobState::Waiting }
+            };
+
             queue.lock().unwrap().push(Job {
                 id,
-                cmd: cmd.to_string(),
-                state: JobState::Pending,
+                cmd: cmd.clone(),
+                state: init_state,
                 log_path,
                 child: None,
+                depends_on: deps.clone(),
             });
             let _ = writeln!(writer, "OK {id}");
-            eprintln!("[bitrag-sched] JOB {id:04} queued: {cmd}");
+            if deps.is_empty() {
+                eprintln!("[bitrag-sched] JOB {id:04} queued: {cmd}");
+            } else {
+                eprintln!("[bitrag-sched] JOB {id:04} queued (after {:?}): {cmd}", deps);
+            }
 
         } else if trimmed == "STATUS" {
             let q = queue.lock().unwrap();
@@ -190,7 +261,13 @@ fn handle_client(
                 let _ = writeln!(writer, "(キューが空です)");
             }
             for job in q.iter() {
-                let _ = writeln!(writer, "{:04}  {:20}  {}", job.id, job.state.label(), job.cmd);
+                let dep_str = if job.depends_on.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [after:{:?}]", job.depends_on)
+                };
+                let _ = writeln!(writer, "{:04}  {:22}  {}{}",
+                    job.id, job.state.label(), job.cmd, dep_str);
             }
             let _ = writeln!(writer, ".");
 
