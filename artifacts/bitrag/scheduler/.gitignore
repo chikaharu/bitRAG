@@ -1,0 +1,5 @@
+target/
+scheduler.sock
+logs/
+scheduler.serial
+._qsched*/
