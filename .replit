@@ -1,4 +1,4 @@
-modules = ["nodejs-24", "rust-stable"]
+modules = ["nodejs-24", "rust-stable", "postgresql-16"]
 
 [deployment]
 router = "application"
@@ -66,3 +66,14 @@ externalPort = 3003
 [[ports]]
 localPort = 19797
 externalPort = 5173
+
+[[ports]]
+localPort = 23864
+externalPort = 3002
+
+[[ports]]
+localPort = 23865
+externalPort = 6000
+
+[nix]
+channel = "stable-25_05"

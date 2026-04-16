@@ -44,6 +44,17 @@ See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and pa
 
 ### API Server (`artifacts/api-server`)
 - Express 5 + TypeScript backend
+- Routes: `/api/health`, `/api/auth/*`, `/api/chat/*` (auth required), `/api/e34/*`, `/api/planner/*`
+- Auth: WebAuthn/FIDO2 パスキー (`@simplewebauthn/server` v13)、HTTPOnly Cookieセッション
+- Chat: Cerebrasバックエンド (`llama3.1-8b` / `qwen-3-235b-a22b-instruct-2507` / `gpt-oss-120b` / `zai-glm-4.7`)、bitRAG 10%圧縮
+
+### Cerebras Chat (`artifacts/cerebras-chat`)
+- **Type**: React + Vite SPA
+- **Preview path**: `/cerebras-chat/`
+- **Purpose**: Cerebras LLMバックエンドを使った永続チャットアプリ。ChatGPT iOS風ダークテーマUI、セッション管理、WebAuthnパスキー認証
+- **Auth**: `PasskeyLogin`コンポーネント → `@simplewebauthn/browser` → `/api/auth/*`
+- **DB tables**: `chat_sessions`, `chat_messages`, `passkey_credentials`
+- **bitRAG圧縮**: バックエンドで10%コンテキスト圧縮（Rustバイナリ使用可能時）
 
 ---
 
