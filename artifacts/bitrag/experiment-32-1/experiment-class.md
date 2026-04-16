@@ -14,9 +14,9 @@ nibble-gram のハッシュ衝突率を SEEDS=4 多重ハッシュ（4096bit）�
 
 ```
 goal:    goal:hash-design  goal:struct-checker
-status:  status:planned
-method:  method:nibble-gram  method:multi-hash  method:plotters
-result:  （実験後に記入）
+status:  status:done
+method:  method:nibble-gram  method:multi-hash  method:plotters  method:image-crate
+result:  result:rejected
 ```
 
 ---
@@ -41,5 +41,5 @@ result:  （実験後に記入）
 - [x] 目標を1文で書いた
 - [x] `goal:` タグを1つ以上つけた
 - [x] `仮説.md` を書いた
-- [ ] `conditions.md` を書いた
+- [x] `conditions.md` を書いた
 - [x] 関連実験を確認した
