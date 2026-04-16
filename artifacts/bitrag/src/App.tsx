@@ -7,11 +7,12 @@ import HypothesisGraphPage from "@/pages/HypothesisGraphPage";
 import ExperimentMapPage from "@/pages/ExperimentMapPage";
 import RustCodePage from "@/pages/RustCodePage";
 import E34Page from "@/pages/E34Page";
-import { GitBranch, Cpu, Moon, Sun, Map, Code2, FlaskConical } from "lucide-react";
+import E57Page from "@/pages/E57Page";
+import { GitBranch, Cpu, Moon, Sun, Map, Code2, FlaskConical, Hash } from "lucide-react";
 
 const queryClient = new QueryClient();
 
-type Page = "bitrag" | "hypothesis" | "experiments" | "rust" | "e34";
+type Page = "bitrag" | "hypothesis" | "experiments" | "rust" | "e34" | "e57";
 
 function AppShell() {
   const [page, setPage] = useState<Page>("bitrag");
@@ -104,6 +105,18 @@ function AppShell() {
                 <FlaskConical size={12} />
                 E34
               </button>
+              <button
+                onClick={() => setPage("e57")}
+                data-testid="tab-e57"
+                className={`flex items-center gap-1.5 px-3 py-1.5 transition-colors ${
+                  page === "e57"
+                    ? "bg-cyan-600 text-white"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Hash size={12} />
+                E57
+              </button>
             </div>
 
             <button
@@ -122,6 +135,7 @@ function AppShell() {
       {page === "experiments" && <ExperimentMapPage />}
       {page === "rust" && <RustCodePage />}
       {page === "e34" && <E34Page />}
+      {page === "e57" && <E57Page />}
     </div>
   );
 }

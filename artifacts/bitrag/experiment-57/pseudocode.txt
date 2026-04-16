@@ -1,0 +1,264 @@
+================================================================
+E57: ビットハッシュ関数 疑似コード集
+Perlライク Rust風記法 (sub, my, ->, let mut 混在)
+================================================================
+
+----------------------------------------------------------------
+§1. 基礎演算カタログ
+----------------------------------------------------------------
+
+# XOR (排他的論理和): 差異検出
+sub xor_bits(a: u8, b: u8) -> u8 {
+    a ^ b   # 同一bit→0, 異bit→1
+}
+
+# AND (論理積): 共通部分
+sub and_bits(a: u8, b: u8) -> u8 {
+    a & b   # 両方1のbitのみ1
+}
+
+# OR (論理和): 合成
+sub or_bits(a: u8, b: u8) -> u8 {
+    a | b   # どちらか1なら1
+}
+
+# NOT (bitwise NOT): 反転
+sub not_bits(a: u8) -> u8 {
+    !a & 0xFF   # 全bit反転
+}
+
+# ROL (左ローテート, 8bit):
+sub rol8(v: u8, n: u8) -> u8 {
+    my $n = n % 8;
+    ((v << $n) | (v >> (8 - $n))) & 0xFF
+}
+
+# ROR (右ローテート, 8bit):
+sub ror8(v: u8, n: u8) -> u8 {
+    my $n = n % 8;
+    ((v >> $n) | (v << (8 - $n))) & 0xFF
+}
+
+# popcount (1-bitカウント): ハミング重み
+sub popcount(x: u32) -> u32 {
+    let mut x = x;
+    x = x - ((x >> 1) & 0x55555555);
+    x = (x & 0x33333333) + ((x >> 2) & 0x33333333);
+    ((x + (x >> 4)) & 0x0f0f0f0f).wrapping_mul(0x01010101) >> 24
+}
+
+----------------------------------------------------------------
+§2. ハッシュ構成 — 雪崩効果 (Avalanche Effect)
+----------------------------------------------------------------
+
+# ADD→ROL→XOR 1ラウンド混合
+sub mix_round(acc: u8, byte: u8, rot: u8) -> u8 {
+    my $a = (acc + byte) & 0xFF;  # ADD: 差分伝播
+    my $a = rol8($a, rot);        # ROL: bit位置の拡散
+    $a ^ byte                     # XOR: 非線形化
+}
+
+# Avalanche テスト: bit i を反転させたとき出力が何bit変化するか
+sub avalanche_test(input: &[u8]) -> f64 {
+    let ref_hash = nibble_hash_matrix(input);
+    let mut total_flips = 0u32;
+    let n_bits = input.len() * 8;
+
+    for byte_i in 0..input.len() {
+        for bit_j in 0..8 {
+            my $mut_input = input.to_vec();
+            $mut_input[byte_i] ^= (1 << bit_j);  # 1bit反転
+            let mut_hash = nibble_hash_matrix(&$mut_input);
+
+            # 出力の変化bit数を計算
+            let delta_hi = popcount((ref_hash.hi ^ mut_hash.hi) as u32);
+            let delta_lo = popcount((ref_hash.lo ^ mut_hash.lo) as u32);
+            total_flips += delta_hi + delta_lo;
+        }
+    }
+
+    # 平均変化bit数 / 出力bit数(16bit)
+    total_flips as f64 / (n_bits as f64 * 16.0)
+    # 理想: 0.5 (8/16 bit が平均変化)
+}
+
+----------------------------------------------------------------
+§3. Nibble Hash 行列 (C11 アルゴリズム)
+----------------------------------------------------------------
+
+# 2×4行列ハッシュ (E56 実装の精密版)
+sub nibble_hash_matrix(s: &str) -> (hi: u8, lo: u8) {
+    let data = s->encode_utf8();
+    let len  = data.len() & 0xFF;
+
+    # 初期化: 長さ依存の定数で行列を埋める
+    let mut mat = [
+        [len, (len*3)&0xFF, (len*7)&0xFF,  (len*11)&0xFF],  # 行0 (lo)
+        [(len*5)&0xFF, (len*13)&0xFF, (len*17)&0xFF, (len*19)&0xFF],  # 行1 (hi)
+    ];
+
+    # メインループ: 各バイトを列方向に混合
+    for (i, b) in data.iter().enumerate() {
+        let col  = i % 4;
+        let rot0 = col + 1;              # 行0の回転量: 1,2,3,4
+        let rot1 = (col + 2) % 4 + 1;   # 行1の回転量: 3,4,1,2
+
+        # 行0 (lo): ADD → ROL → XOR
+        mat[0][col] = (mat[0][col] + b) & 0xFF;
+        mat[0][col] = rol8(mat[0][col], rot0);
+        mat[0][col] ^= b;
+
+        # 行1 (hi): XOR → ADD → ROL (行0の更新後の値を参照)
+        mat[1][col] ^= b;
+        mat[1][col] = (mat[1][col] + mat[0][col]) & 0xFF;
+        mat[1][col] = rol8(mat[1][col], rot1);
+    }
+
+    # ファイナライザ: 2段クロスミキシング
+    for _round in 0..2 {
+        for col in 0..4 {
+            let nc  = (col + 1) % 4;
+            let nc2 = (col + 2) % 4;
+            # 重要: mat[0][col] を先に更新し、mat[1][col] が新値を使う
+            mat[0][col] = rol8((mat[0][col] + mat[0][nc]) & 0xFF, col+1) ^ mat[1][nc2];
+            mat[1][col] = rol8((mat[1][col] + mat[0][col]) & 0xFF, (col+2)%4+1) ^ mat[0][nc];
+        }
+    }
+
+    # 圧縮: 各行の4要素をXORで畳み込む
+    let lo = mat[0][0] ^ mat[0][1] ^ mat[0][2] ^ mat[0][3];
+    let hi = mat[1][0] ^ mat[1][1] ^ mat[1][2] ^ mat[1][3];
+    (hi, lo)
+}
+
+# ビット空間へのマッピング (tokBits 相当)
+sub tok_bits(tok: &str) -> [u32; 32] {
+    let hex = nib_hex(tok, 6);  # 6バイト→12hex文字
+    let mut buf = [0u32; 32];   # 1024bit
+
+    # 11オーバーラップペア: i=0..10
+    for i in 0..=10 {
+        let hi_nib = hex_digit(hex[i]);
+        let lo_nib = hex_digit(hex[i+1]);
+        let g   = (hi_nib << 4) | lo_nib;  # nibble-pair byte ∈ [256]
+        let bit = ((i % 4) << 8) | g;      # bit位置 ∈ [1024]
+        buf[bit >> 5] |= 1 << (bit & 31);
+    }
+    buf
+    # |buf|_1 ≤ 11 (11ペア、各ペアが高々1bitを立てる)
+}
+
+----------------------------------------------------------------
+§4. ユニバーサルハッシュ族
+----------------------------------------------------------------
+
+# (p, a, b) パラメータによる線形ハッシュ族
+# h_{a,b}(x) = ((a*x + b) mod p) mod m
+sub linear_hash(x: u64, a: u64, b: u64, p: u64, m: u64) -> u64 {
+    ((a.wrapping_mul(x).wrapping_add(b)) % p) % m
+}
+
+# ビット演算ベースの (ε,δ)-ユニバーサルハッシュ構成
+# 入力: n-gram 文字列, 出力: [0, m-1] の一様分布ハッシュ値
+sub bit_universal_hash(gram: &str, seed_a: u64, seed_b: u64, m: u64) -> u64 {
+    let (hi, lo) = nibble_hash_matrix(gram);  # C11ハッシュ
+    let raw = ((hi as u64) << 8) | (lo as u64);  # [0, 65535]
+    linear_hash(raw, seed_a, seed_b, 65537, m)   # p=65537(素数)
+}
+
+# 衝突確率: Pr[h(x) = h(y)] ≤ 1/m (x≠y)
+# ε-ユニバーサル: ε = 1/m
+
+# ε-δ ユニバーサル族: k 個の独立ハッシュの積
+sub k_hash_family(gram: &str, k: usize, m: u64) -> Vec<u64> {
+    (0..k).map(|i| {
+        let seed_a = 0x9e3779b97f4a7c15u64.wrapping_add(i as u64 * 0x6c62272e07bb0142);
+        let seed_b = 0xbf58476d1ce4e5b9u64.wrapping_add(i as u64 * 0x94d049bb133111eb);
+        bit_universal_hash(gram, seed_a, seed_b, m)
+    }).collect()
+}
+
+----------------------------------------------------------------
+§5. nibble gram ビット埋め込みの AND/OR Jaccard 近似
+----------------------------------------------------------------
+
+# Bloom filter 型 Jaccard 近似
+sub nibble_jaccard(tok_a: &str, tok_b: &str) -> f64 {
+    let bits_a = tok_bits(tok_a);
+    let bits_b = tok_bits(tok_b);
+
+    let mut inter = 0u32;
+    let mut union_ = 0u32;
+    for i in 0..32 {
+        inter  += popcount(bits_a[i] & bits_b[i]);
+        union_ += popcount(bits_a[i] | bits_b[i]);
+    }
+
+    if union_ == 0 { 0.0 } else { inter as f64 / union_ as f64 }
+    # ≈ J(tok_a, tok_b) + バイアス (nibble衝突率依存)
+    # バイアス ≈ 0 (|φ|_1 ≤ 11, m=1024 で衝突率低)
+}
+
+# ペナルティマスク付きスコア
+sub pen_score(tok: &str, pen_mask: &[u32; 32]) -> f64 {
+    let bits = tok_bits(tok);
+    let mut overlap = 0u32;
+    let mut total  = 0u32;
+    for i in 0..32 {
+        overlap += popcount(bits[i] & pen_mask[i]);
+        total   += popcount(bits[i]);
+    }
+    if total == 0 { 0.0 } else { overlap as f64 / total as f64 }
+    # ∈ [0, 1]: 0=ペナルティなし, 1=完全にペナルティビット上
+}
+
+# penMask 蓄積 (失敗評価候補全件)
+sub update_pen_mask(pen_mask: &mut [u32; 32], candidate_bits: &[u32; 32], h: u32) {
+    if h > 0 {  # コンパイル失敗 (H > 0) のみ蓄積
+        for i in 0..32 {
+            pen_mask[i] |= candidate_bits[i];
+        }
+    }
+    # h = 0 (成功) は蓄積しない
+}
+
+----------------------------------------------------------------
+§6. 離散勾配降下法 (oracleStep の核心)
+----------------------------------------------------------------
+
+sub oracle_step(
+    src: &str,
+    candidates: Vec<Candidate>,
+    oracle: fn(&str) -> (u32, Vec<Span>),
+) -> Option<(String, u32)> {
+    let mut best_h   = oracle(src).0;  # 現在のエラー数
+    let mut best_pen = f64::MAX;
+    let mut best_src = None;
+    let mut pen_mask = [0u32; 32];
+
+    for cand in candidates.iter().take(MAX_CANDS=40) {
+        let pen = pen_score(&cand.add_tok, &pen_mask);  # PENスコアを先に計算
+        let new_src = cand->apply(src);
+        let (h, _)  = oracle(&new_src);
+
+        # penMask 更新 (評価後, h>0 のみ)
+        if h > 0 {
+            let bits = tok_bits(&cand.add_tok);
+            update_pen_mask(&mut pen_mask, &bits, h);
+        }
+
+        # 採用ルール: strict改善 OR tie-break
+        if h < best_h || (h == best_h && pen < best_pen) {
+            best_h   = h;
+            best_pen = pen;
+            best_src = Some(new_src);
+        }
+    }
+
+    best_src.map(|s| (s, best_h))
+    # None → 早期終了 (改善候補なし)
+}
+
+================================================================
+EOF
+================================================================
