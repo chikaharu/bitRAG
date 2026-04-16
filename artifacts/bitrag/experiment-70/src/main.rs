@@ -367,6 +367,10 @@ fn main() {
 
         println!("  FILE: {name}  ({} bytes)", buggy_b.len());
 
+        // NOTE: ランク付けは初期 buggy 状態で一度だけ計算する。
+        // 各受理後に再計算する「動的再ランク付け」はより正確だが
+        // 計算コストが増大するため E70 では静的ランク付けを採用する。
+        // TODO(E72以降): 受理ごとに delta_xcorr を更新して再ランク付けを行う。
         let ranked = rank_mutations(&buggy_b, &vocab, &xcorr_weight);
 
         let mut file_walks = Vec::new();
