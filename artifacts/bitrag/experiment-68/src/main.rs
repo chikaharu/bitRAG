@@ -3,11 +3,20 @@
 /// 目的: type-check-defaults.rs に対して全エラースパントークン × 全語彙 × 全出現 × 全5種変異を
 ///       exhaustive 探索し、C4.1 予想「penMask飽和により H=2 から脱出不可能」を検証する。
 ///
-/// 改訂点:
-/// - rustc --error-format json でエラースパンを自動取得 (ハードコード不使用)
+/// 前提:
+/// - リポジトリルート (workspace/) から実行すること (パス定数が相対パスのため)
+///   例: ./artifacts/bitrag/experiment-68/target/release/experiment68
+///
+/// 改訂点 (コードレビュー指摘対応):
+/// - rustc --error-format short でエラースパン行を自動取得 (ハードコード不使用)
+///   ※ JSON format ではなく short format を使用 (行レベルの精度)
 /// - SNV は全出現箇所を探索 (nth=0/1 制限廃止)
 /// - insert_at_line の Box::leak を排除 (owned String で処理)
-/// - 候補語彙はファイルトークン + スパンハイライトトークン + 基本型
+/// - 候補語彙はエラースパントークン + 基本型 (ファイル全体トークンは除外)
+///
+/// 出力:
+/// - artifacts/bitrag/experiment-68/results/result.md   ← 正規パス
+/// - artifacts/bitrag/experiment-68/results/h_distribution.png
 
 use plotters::prelude::*;
 use std::collections::BTreeSet;
@@ -57,7 +66,9 @@ fn run_rustc(src: &str, tag: &str) -> u32 {
     0
 }
 
-// ── rustc JSON でエラースパン行インデックスを取得 ─────────────────────────────
+// ── rustc --error-format short でエラースパン行インデックスを取得 ───────────────
+// short format: "FILE:LINE:COL: error[EXXXX]: message"
+// (JSON format ではなく short format を使用。精度は行レベル。)
 fn get_error_line_indices(src: &str) -> Vec<usize> {
     let path = "/tmp/e68_span_probe.rs";
     fs::write(path, src).expect("write failed");
