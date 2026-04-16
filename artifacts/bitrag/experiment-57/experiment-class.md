@@ -14,9 +14,9 @@ nibble hash演算（XOR/ROL/ADD）が雪崩効果（Avalanche Effect）を持つ
 
 ```
 goal:    goal:hash-design  goal:theory
-status:  status:planned
+status:  status:done
 method:  method:nibble-gram  method:plotters
-result:  （実験後に記入）
+result:  result:success
 ```
 
 ---
@@ -41,5 +41,5 @@ E56でハッシュ行列の均一性・独立性は実験的に確認済み（CV
 - [x] 目標を1文で書いた
 - [x] `goal:` タグを1つ以上つけた
 - [x] `仮説.md` を書いた
-- [ ] `conditions.md` を書いた
+- [x] `conditions.md` を書いた
 - [x] 関連実験を確認した
