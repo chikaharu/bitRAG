@@ -98,13 +98,19 @@ function stripAnnotations(src) {
 // ─────────────────────────────────────────────
 // コンパイル検証
 // ─────────────────────────────────────────────
-function compileCheck(src) {
+function compileCheck(src, auxRlibs = null) {
   const tmp = join(tmpdir(), `e58_${process.pid}_${Date.now()}.rs`);
   writeFileSync(tmp, src, 'utf-8');
   let ok = false, error = '';
   try {
+    let extraFlags = '';
+    if (auxRlibs) {
+      // aux クレートの rlib をリンク
+      extraFlags = auxRlibs.map(a => `--extern ${a.name}=${a.rlib}`).join(' ');
+      extraFlags += ` -L ${auxRlibs[0].dir}`;
+    }
     execSync(
-      `rustc --edition 2021 --crate-type lib --cap-lints allow --emit=metadata -o ${tmp}.meta ${tmp}`,
+      `rustc --edition 2021 --crate-type lib --cap-lints allow --emit=metadata -o ${tmp}.meta ${extraFlags} ${tmp}`,
       { timeout: 15000, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }
     );
     ok = true;
@@ -114,6 +120,35 @@ function compileCheck(src) {
   try { unlinkSync(tmp); } catch {}
   try { unlinkSync(tmp + '.meta'); } catch {}
   return { ok, error };
+}
+
+// ─────────────────────────────────────────────
+// aux クレートの事前ビルド（typeid-consistency 用）
+// ─────────────────────────────────────────────
+function buildAuxRlibs() {
+  const auxDir = join(DATASET, 'auxiliary');
+  const outDir = join(tmpdir(), `e58_aux_${process.pid}`);
+  mkdirSync(outDir, { recursive: true });
+
+  const aux1Src  = join(auxDir, 'typeid-consistency-aux1.rs');
+  const aux1Rlib = join(outDir, 'libtypeid_consistency_aux1.rlib');
+  const aux2Src  = join(auxDir, 'typeid-consistency-aux2.rs');
+  const aux2Rlib = join(outDir, 'libtypeid_consistency_aux2.rlib');
+
+  execSync(
+    `rustc --edition 2021 --crate-type lib --cap-lints allow -o ${aux1Rlib} ${aux1Src}`,
+    { timeout: 15000, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }
+  );
+  execSync(
+    `rustc --edition 2021 --crate-type lib --cap-lints allow -L ${outDir} --extern typeid_consistency_aux1=${aux1Rlib} -o ${aux2Rlib} ${aux2Src}`,
+    { timeout: 15000, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }
+  );
+
+  console.log(`  [aux] built rlibs → ${outDir}`);
+  return [
+    { name: 'typeid_consistency_aux1', rlib: aux1Rlib, dir: outDir },
+    { name: 'typeid_consistency_aux2', rlib: aux2Rlib, dir: outDir },
+  ];
 }
 
 // ─────────────────────────────────────────────
@@ -146,11 +181,31 @@ function loadIclExamples() {
 // ─────────────────────────────────────────────
 // プロンプト構築: ゼロショット
 // ─────────────────────────────────────────────
-function buildZeroShotPrompt(filename, origCode, origError, prevResults) {
+function buildZeroShotPrompt(filename, origCode, origError, prevResults, auxContent = null) {
   const parts = [
     `Fix this Rust file so it compiles with \`rustc --edition 2021\`.`,
     `Preserve the original intent. Remove nightly-only features if necessary. Use stable Rust.`,
     ``,
+  ];
+
+  if (auxContent) {
+    parts.push(
+      `This file depends on two pre-compiled external crates. Their source is shown below for reference only — do NOT inline them. Keep the \`extern crate\` declarations as-is.`,
+      ``,
+      `// === typeid-consistency-aux1.rs (compiled as extern crate) ===`,
+      `\`\`\`rust`,
+      auxContent.aux1,
+      `\`\`\``,
+      ``,
+      `// === typeid-consistency-aux2.rs (compiled as extern crate) ===`,
+      `\`\`\`rust`,
+      auxContent.aux2,
+      `\`\`\``,
+      ``,
+    );
+  }
+
+  parts.push(
     `File: ${filename}.rs`,
     `\`\`\`rust`,
     origCode,
@@ -160,7 +215,7 @@ function buildZeroShotPrompt(filename, origCode, origError, prevResults) {
     `\`\`\``,
     origError || '(no error — check for warnings)',
     `\`\`\``,
-  ];
+  );
 
   if (prevResults && prevResults.length > 0) {
     parts.push(``, `Previous attempts by other models (learn from these):`);
@@ -181,7 +236,7 @@ function buildZeroShotPrompt(filename, origCode, origError, prevResults) {
 // 成功例を「参考コード」として自然文で埋め込む。
 // 形式的にゼロショット（Examples: ラベルなし）
 // ─────────────────────────────────────────────
-function buildIclPrompt(filename, origCode, origError, prevResults, iclExamples) {
+function buildIclPrompt(filename, origCode, origError, prevResults, iclExamples, auxContent = null) {
   const parts = [
     `You are a Rust expert. Here is some Rust code you recently worked with:`,
     ``,
@@ -195,6 +250,26 @@ function buildIclPrompt(filename, origCode, origError, prevResults, iclExamples)
     `Now, fix the following Rust file so it compiles with \`rustc --edition 2021\`.`,
     `Make minimal changes. Remove nightly-only features if necessary. Preserve logic.`,
     ``,
+  );
+
+  if (auxContent) {
+    parts.push(
+      `This file depends on two pre-compiled external crates. Their source is shown below for reference only — do NOT inline them. Keep the \`extern crate\` declarations as-is.`,
+      ``,
+      `// === typeid-consistency-aux1.rs ===`,
+      `\`\`\`rust`,
+      auxContent.aux1,
+      `\`\`\``,
+      ``,
+      `// === typeid-consistency-aux2.rs ===`,
+      `\`\`\`rust`,
+      auxContent.aux2,
+      `\`\`\``,
+      ``,
+    );
+  }
+
+  parts.push(
     `File: ${filename}.rs`,
     `\`\`\`rust`,
     origCode,
@@ -271,7 +346,21 @@ async function main() {
 
     const rsPath = join(DATASET, `${filename}.rs`);
     const origCode = stripAnnotations(readFileSync(rsPath, 'utf-8'));
-    const { ok: origOk, error: origError } = compileCheck(origCode);
+
+    // aux クレートのビルドと内容読み込み（typeid-consistency のみ）
+    let auxRlibs = null;
+    let auxContent = null;
+    if (filename === 'typeid-consistency') {
+      const auxDir = join(DATASET, 'auxiliary');
+      console.log(`  Building aux rlibs for ${filename}...`);
+      auxRlibs = buildAuxRlibs();
+      auxContent = {
+        aux1: readFileSync(join(auxDir, 'typeid-consistency-aux1.rs'), 'utf-8'),
+        aux2: readFileSync(join(auxDir, 'typeid-consistency-aux2.rs'), 'utf-8'),
+      };
+    }
+
+    const { ok: origOk, error: origError } = compileCheck(origCode, auxRlibs);
 
     console.log(`\n${'='.repeat(60)}`);
     console.log(`FILE: ${filename}  (orig compile: ${origOk ? 'OK' : 'FAIL'})`);
@@ -299,8 +388,8 @@ async function main() {
 
         for (const model of MODELS) {
           const prompt = pattern === 'zero_shot'
-            ? buildZeroShotPrompt(filename, origCode, origError, prevResults)
-            : buildIclPrompt(filename, origCode, origError, prevResults, iclExamples);
+            ? buildZeroShotPrompt(filename, origCode, origError, prevResults, auxContent)
+            : buildIclPrompt(filename, origCode, origError, prevResults, iclExamples, auxContent);
 
           let code = origCode;
           let apiError = null;
@@ -319,7 +408,7 @@ async function main() {
             console.error(`  [API ERROR] ${model.key}: ${apiError}`);
           }
 
-          const { ok, error: compError } = compileCheck(code);
+          const { ok, error: compError } = compileCheck(code, auxRlibs);
           const scoreRaw = editDistL2(origCode, code);
           const score = ok ? scoreRaw : null;
 
