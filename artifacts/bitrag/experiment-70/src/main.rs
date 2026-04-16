@@ -215,6 +215,11 @@ fn source_diff(before: &[u8], after: &[u8], pos: usize) -> String {
 
 // ── AcceptRec ────────────────────────────────────────────────────────────────
 
+/// rustc stderr を 3行に要約する
+fn err_summary(s: &str) -> String {
+    s.lines().filter(|l| l.contains("error[")).take(3).collect::<Vec<_>>().join(" | ")
+}
+
 struct AcceptRec {
     trial:       usize,
     phase:       &'static str,
@@ -223,19 +228,22 @@ struct AcceptRec {
     h_before:    u32,
     h_after:     u32,
     src_diff:    String,
-    err_first:   String,
+    err_before:  String, // 変異前 error 要約 (3行)
+    err_after:   String, // 変異後 error 要約 (3行)
 }
 
 // ── ウォーク ─────────────────────────────────────────────────────────────────
 
 struct WalkResult {
-    k:          usize,
-    h_start:    u32,
-    h_min:      u32,
-    xcorr_acc:  usize,
-    random_acc: usize,
-    accepts:    Vec<AcceptRec>,
-    best_bytes: Vec<u8>,
+    k:               usize,
+    h_start:         u32,
+    h_min:           u32,
+    xcorr_acc:       usize,
+    random_acc:      usize,
+    xcorr_trial_sum: usize, // xcorr 受理した trial 番号の合計
+    random_trial_sum: usize,// random 受理した trial 番号の合計
+    accepts:         Vec<AcceptRec>,
+    best_bytes:      Vec<u8>,
 }
 
 fn k_walk(
@@ -245,14 +253,17 @@ fn k_walk(
     seed:   u64,
 ) -> WalkResult {
     let mut rng  = Lcg64::new(seed);
-    let (h0, _)  = rustc_run(buggy);
-    let mut cur  = buggy.to_vec();
-    let mut h    = h0;
-    let mut hmin = h0;
-    let mut best = cur.clone();
-    let mut xacc = 0usize;
-    let mut racc = 0usize;
-    let mut recs = Vec::new();
+    let (h0, e0) = rustc_run(buggy);
+    let mut cur      = buggy.to_vec();
+    let mut h        = h0;
+    let mut cur_err  = e0;
+    let mut hmin     = h0;
+    let mut best     = cur.clone();
+    let mut xacc     = 0usize;
+    let mut racc     = 0usize;
+    let mut xtrials  = 0usize;
+    let mut rtrials  = 0usize;
+    let mut recs     = Vec::new();
 
     // Phase1: xcorr 誘導 (上位 K 件を試行)
     for (rank, &(score, pos, upper, nib)) in ranked.iter().take(k).enumerate() {
@@ -264,10 +275,11 @@ fn k_walk(
                 xcorr_rank: Some(rank), xcorr_score: Some(score),
                 h_before: h, h_after: hc,
                 src_diff: source_diff(&cur, &cand, pos),
-                err_first: ec.lines().next().unwrap_or("").to_string(),
+                err_before: err_summary(&cur_err),
+                err_after:  err_summary(&ec),
             });
-            cur = cand; h = hc;
-            xacc += 1;
+            cur = cand; h = hc; cur_err = ec;
+            xacc += 1; xtrials += rank + 1;
             if hc < hmin { hmin = hc; best = cur.clone(); }
         }
     }
@@ -282,16 +294,21 @@ fn k_walk(
                 xcorr_rank: None, xcorr_score: None,
                 h_before: h, h_after: hc,
                 src_diff: source_diff(&cur, &cand, pos),
-                err_first: ec.lines().next().unwrap_or("").to_string(),
+                err_before: err_summary(&cur_err),
+                err_after:  err_summary(&ec),
             });
-            cur = cand; h = hc;
-            racc += 1;
+            cur = cand; h = hc; cur_err = ec;
+            racc += 1; rtrials += k + i + 1;
             if hc < hmin { hmin = hc; best = cur.clone(); }
         }
     }
 
-    WalkResult { k, h_start: h0, h_min: hmin, xcorr_acc: xacc, random_acc: racc,
-                 accepts: recs, best_bytes: best }
+    WalkResult {
+        k, h_start: h0, h_min: hmin,
+        xcorr_acc: xacc, random_acc: racc,
+        xcorr_trial_sum: xtrials, random_trial_sum: rtrials,
+        accepts: recs, best_bytes: best,
+    }
 }
 
 // ── u4 距離 ──────────────────────────────────────────────────────────────────
@@ -408,31 +425,32 @@ fn main() {
         ));
     }
 
-    // ── K 比較テーブル (受理率) ─────────────────────────────────────────────
+    // ── K 比較テーブル: 受理率 + 平均受理試行数 ──────────────────────────────
     md.push_str("\n## K 比較テーブル: xcorr 誘導受理率 vs random 受理率\n\n");
-    md.push_str("| K | xcorr 受理 | xcorr 受理率 | random 受理 | random 受理率 | 総受理率 |\n");
-    md.push_str("|---|-----------|------------|------------|------------|--------|\n");
+    md.push_str("| K | xcorr受理 | xcorr受理率 | xcorr平均受理trial | random受理 | random受理率 | random平均受理trial | 総受理率 |\n");
+    md.push_str("|---|----------|------------|------------------|----------|------------|------------------|--------|\n");
 
-    let mut e68_note_needed = true;
     for (ki, &k) in K_VALUES.iter().enumerate() {
-        let x_total: usize = all_results.iter().map(|fw| fw[ki].xcorr_acc).sum();
-        let r_total: usize = all_results.iter().map(|fw| fw[ki].random_acc).sum();
-        let x_trials = k * FILES.len();
-        let r_trials = (TRIALS - k) * FILES.len();
-        let t_trials = TRIALS * FILES.len();
+        let x_total:  usize = all_results.iter().map(|fw| fw[ki].xcorr_acc).sum();
+        let r_total:  usize = all_results.iter().map(|fw| fw[ki].random_acc).sum();
+        let x_tsum:   usize = all_results.iter().map(|fw| fw[ki].xcorr_trial_sum).sum();
+        let r_tsum:   usize = all_results.iter().map(|fw| fw[ki].random_trial_sum).sum();
+        let x_trials  = k * FILES.len();
+        let r_trials  = (TRIALS - k) * FILES.len();
+        let t_trials  = TRIALS * FILES.len();
+        let x_avg = if x_total > 0 { format!("{:.1}", x_tsum as f64 / x_total as f64) } else { "—".to_string() };
+        let r_avg = if r_total > 0 { format!("{:.1}", r_tsum as f64 / r_total as f64) } else { "—".to_string() };
         md.push_str(&format!(
-            "| {k} | {x_total}/{x_trials} | {:.2}% | {r_total}/{r_trials} | {:.2}% | {:.2}% |\n",
+            "| {k} | {x_total}/{x_trials} | {:.2}% | {x_avg} | {r_total}/{r_trials} | {:.2}% | {r_avg} | {:.2}% |\n",
             x_total as f64 / x_trials as f64 * 100.0,
             r_total as f64 / r_trials as f64 * 100.0,
             (x_total + r_total) as f64 / t_trials as f64 * 100.0,
         ));
-        let _ = e68_note_needed;
-        e68_note_needed = false;
     }
     let e68_total: usize = E68_ACC.iter().sum();
     let e68_trials = 100 * FILES.len();
     md.push_str(&format!(
-        "| E68-rand | 0/{e68_trials} | 0.00% | {e68_total}/{e68_trials} | {:.2}% | {:.2}% |\n",
+        "| E68-rand | 0/{e68_trials} | 0.00% | — | {e68_total}/{e68_trials} | {:.2}% | — | {:.2}% |\n",
         e68_total as f64 / e68_trials as f64 * 100.0,
         e68_total as f64 / e68_trials as f64 * 100.0,
     ));
@@ -455,9 +473,11 @@ fn main() {
                         _ => String::new(),
                     };
                     md.push_str(&format!(
-                        "- **trial={} ({})** H {}->{}{}  \n  diff: `{}`  \n  rustc: `{}`\n",
+                        "- **trial={} ({})** H {}->{}{}  \n  diff: `{}`\n  err_before: `{}`\n  err_after:  `{}`\n",
                         acc.trial, acc.phase, acc.h_before, acc.h_after,
-                        rank_info, acc.src_diff, acc.err_first
+                        rank_info, acc.src_diff,
+                        acc.err_before.chars().take(120).collect::<String>(),
+                        acc.err_after.chars().take(120).collect::<String>(),
                     ));
                 }
                 md.push('\n');
