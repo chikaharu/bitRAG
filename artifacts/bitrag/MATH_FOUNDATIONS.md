@@ -71,7 +71,7 @@ $$\text{bit}(i, g_i) = \bigl((i \bmod 4) \ll 8\bigr) \,|\, g_i \in [1024]$$
 
 > **補題 L2.1' (ゼロパディングによる重複).** 短いトークン ($|\text{utf8}(t)| = k < 6$) では nibHex の後尾 $6-k$ バイトが 0 となり, 対応する $g_i = 0$ が繰り返す。このとき $i \bmod 4$ の同一値を持つ複数のインデックスが同一ビット位置 $((i \bmod 4) \ll 8) \,|\, 0$ に書き込むため, **実際の $|\varphi(t)|_1$ は 11 未満になることが多い**。
 
-**例.** `'fn'` (2 バイト): nibHex = `"666e000000000"` → 11 ペア中, $i=4,5,6,7,8,9,10$ の 7 ペアは $g_i = 0$ でビット位置 $\{0, 256, 512, 768\}$ に重複書き込み → $|\varphi(\text{'fn'})|_1 = 8$。`'self'` (4 バイト): 全 11 ペアが異なるビット位置 → $|\varphi(\text{'self'})|_1 = 11$ (最大)。
+**例.** `'fn'` (2 バイト): nibHex = `"666e00000000"` (12 hex 文字) → 11 ペア中, $i=4,5,6,7,8,9,10$ の 7 ペアは $g_i = 0$ でビット位置 $\{0, 256, 512, 768\}$ に重複書き込み → $|\varphi(\text{'fn'})|_1 = 8$。`'self'` (4 バイト): nibHex = `"73656c660000"` → 全 11 ペアが異なるビット位置 → $|\varphi(\text{'self'})|_1 = 11$ (最大, 実測)。
 
 > **補題 L2.2 (単射性の欠如).** $\varphi$ は一般に単射でない。すなわち, $t \ne t'$ であっても $\varphi(t) = \varphi(t')$ となることがある。
 
@@ -127,7 +127,7 @@ $$\text{sim}(t, Q) = \langle \varphi(t),\ \Phi(Q) \rangle_{\text{AND}} = \text{p
 > $$J(s, t) \approx \frac{\text{popcount}(a \text{ AND } b)}{\text{popcount}(a \text{ OR } b)}$$
 > は Bloom filter 型の Jaccard 近似 (MinHash に類する) である。バイアスは nibble gram の衝突率に依存する。
 
-**証明のスケッチ.** $a, b$ が独立な Bloom filter と見なせるとき, $\Pr[\text{bit}_k \text{ が } a,b \text{ で共に } 1] \approx (1 - e^{-k_1/m})(1 - e^{-k_2/m})$ だが, 本実装では $|\varphi(t)|_1 \le 5$ と sparse なため衝突が少なく, AND がほぼ集合交差を近似する。$\square$
+**証明のスケッチ.** $a, b$ が独立な Bloom filter と見なせるとき, $\Pr[\text{bit}_k \text{ が } a,b \text{ で共に } 1] \approx (1 - e^{-k_1/m})(1 - e^{-k_2/m})$ だが, 本実装では補題 L2.1 より $|\varphi(t)|_1 \le 11$ と sparse ($m = 1024$ に対して最大 11 bit のみ立つ) なため衝突が少なく, AND がほぼ集合交差を近似する。$\square$
 
 ---
 
@@ -534,7 +534,12 @@ if h == bestH AND penScore < bestPen  →  更新 (tie-break)
 
 **定義 10.4 (離散局所最小).** ソース $s$ が **離散局所最小** であるとは, 全変異候補 $\mu \in \mathcal{C}$ に対して $H(\text{apply}(\mu, s)) \ge H(s)$ となることをいう。
 
-> **定理 T10.2 (局所最小への収束).** 離散 GD は有限ステップ内に停止し, 停止時点のソースは局所最小である (または $H=0$ の大域最小)。
+> **定理 T10.2 (有限ステップ停止).** 離散 GD は最大 MAX\_STEPS $= 25$ ステップ内に必ず停止する。停止理由は次の 3 種:
+> 1. $H(s_t) = 0$ (大域最小 — コンパイル成功)
+> 2. `best = null` (改善候補なし — 探索的局所最小)
+> 3. $t = $ MAX\_STEPS $= 25$ (ステップ上限到達 — 局所最小性は保証されない)
+
+**注意.** 停止理由 3 では, 残りの候補を評価し切れていない可能性があり, 真の局所最小には達していない場合がある。実験上の 51/56 天井は主に停止理由 2 および 3 によるものである。
 
 **証明.** $H$ の値域は $\{0, 1, \ldots, H_0\}$ の有限集合で単調非増加 (定理 T10.1)。したがって高々 $H_0$ ステップで $H$ は安定または $0$ に達する。さらにペナルティ飽和 (定理 T4.1) により候補集合の有効スコアが収束し, 改善候補が存在しなくなる。早期終了条件がこの状態を検出する。$\square$
 
@@ -597,8 +602,8 @@ $$\mathbb{E}[\text{AUC}] \ge 1 - \frac{\mathbb{E}[H_0 - H_n]}{H_0}$$
 | T9.1–T9.2 | 均一性・独立性定理 | `nibble_hash_matrix` | nibble_hash.rs:34–85 |
 | 定義 10.2 | 離散 GD (tie-break 採用含む) | `gdFix` + `oracleStep` | ensemble29.mjs:571–660 |
 | T10.1 | エラー数単調非増加 | `bestH` 初期化と `h < bestH \|\| (h==bestH && pen<bestPen)` | ensemble29.mjs:573, 586–587 |
-| T10.2 | 局所最小収束 | — (理論的結論) | — |
-| 定義 10.5 | AUC | `auc_trap` in gen_auc_svg.mjs | /tmp/gen_auc_svg.mjs:16–22 |
+| T10.2 | 有限ステップ停止 (3種の停止条件) | `gdFix` の制御フロー (MAX\_STEPS 上限 / `best=null` / $H=0$) | ensemble29.mjs:608–660 |
+| 定義 10.5 | AUC (台形則) | `auc_trap` 関数 | experiment-55/ensemble29.mjs 内のインライン計算 |
 
 ---
 
@@ -616,7 +621,7 @@ $$\mathbb{E}[\text{AUC}] \ge 1 - \frac{\mathbb{E}[H_0 - H_n]}{H_0}$$
 | T9.1 | nibble hash 均一性 | distinct $\ge 150/256$ |
 | T9.2 | nibble hash 独立性 | $|r_{\text{Pearson}}| \le 0.05$ |
 | T10.1 | 単調非増加定理 | $H(s_t) \le H(s_{t-1})$ |
-| T10.2 | 局所最小収束定理 | 離散 GD は有限ステップで停止 |
+| T10.2 | 有限ステップ停止定理 | 最大 MAX\_STEPS=25 内に停止; 停止理由3種 (成功/$\text{best}=\text{null}$/ステップ上限) |
 
 ---
 

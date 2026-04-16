@@ -1,0 +1,150 @@
+// ===============================
+// nibble multi-hash (4096 bit)
+// Rust風・Perlライク擬似コード
+// ===============================
+
+// --- 定数 ---
+const BITS: usize = 4096;
+const WORDS: usize = BITS / 32; // 128
+const SEEDS: usize = 4;         // multi-hash数
+
+// --- ユーティリティ ---
+
+fn to_hex6(tok: &str) -> Vec<u8> {
+    // UTF-8 → 最大6バイト → hex(12桁)
+    let mut bytes = tok.as_bytes().to_vec();
+    bytes.resize(6, 0);
+
+    let mut hex = Vec::with_capacity(12);
+    for b in bytes {
+        hex.push((b >> 4) & 0xF);
+        hex.push(b & 0xF);
+    }
+    hex
+}
+
+// --- popcount ---
+fn popcount32(x: u32) -> u32 {
+    x.count_ones()
+}
+
+// --- multi-hash本体 ---
+fn tok_bits(tok: &str) -> Vec<u32> {
+    let mut out = vec![0u32; WORDS];
+    let hex = to_hex6(tok);
+
+    for seed in 0..SEEDS {
+        for i in 0..(hex.len() - 1) {
+            let h1 = hex[i];
+            let h2 = hex[i + 1];
+
+            // nibble gram
+            let mut g = ((h1 << 4) | h2) as u32;
+
+            // ★ hash多重（重要）
+            g = (g.wrapping_mul(2654435761).wrapping_add(seed as u32)) & 255;
+
+            // ★ 16バケット（4096化）
+            let bucket = (i % 16) as u32;
+
+            // 0..4095
+            let bit = (bucket << 8) + g + (seed as u32 * 1024);
+
+            let word = (bit >> 5) as usize;
+            let offset = bit & 31;
+
+            out[word] |= 1 << offset;
+        }
+    }
+
+    out
+}
+
+// --- AND popcount ---
+fn and_count(a: &Vec<u32>, b: &Vec<u32>) -> u32 {
+    let mut s = 0;
+    for i in 0..WORDS {
+        s += popcount32(a[i] & b[i]);
+    }
+    s
+}
+
+// --- OR ---
+fn or_bits(a: &mut Vec<u32>, b: &Vec<u32>) {
+    for i in 0..WORDS {
+        a[i] |= b[i];
+    }
+}
+
+// --- 全popcount ---
+fn popcount_all(a: &Vec<u32>) -> u32 {
+    let mut s = 0;
+    for i in 0..WORDS {
+        s += popcount32(a[i]);
+    }
+    s
+}
+
+// --- weighted penalty用 ---
+struct BitFreq {
+    freq: Vec<f32>, // 4096
+}
+
+impl BitFreq {
+    fn new() -> Self {
+        Self { freq: vec![0.0; BITS] }
+    }
+
+    fn update(&mut self, bits: &Vec<u32>) {
+        for i in 0..WORDS {
+            let mut x = bits[i];
+            while x != 0 {
+                let b = x & (!x + 1); // lowest bit
+                let idx = i * 32 + b.trailing_zeros() as usize;
+                self.freq[idx] += 1.0;
+                x ^= b;
+            }
+        }
+    }
+
+    fn weighted_pen(&self, a: &Vec<u32>, p: &Vec<u32>) -> f32 {
+        let mut s = 0.0;
+
+        for i in 0..WORDS {
+            let mut x = a[i] & p[i];
+
+            while x != 0 {
+                let b = x & (!x + 1);
+                let idx = i * 32 + b.trailing_zeros() as usize;
+
+                // IDF風
+                s += 1.0 / (1.0 + self.freq[idx]);
+
+                x ^= b;
+            }
+        }
+
+        s
+    }
+}
+
+// --- テスト ---
+fn main() {
+    let t1 = tok_bits("Result");
+    let t2 = tok_bits("Results");
+
+    let sim = and_count(&t1, &t2);
+    println!("sim = {}", sim);
+
+    let mut P = vec![0u32; WORDS];
+    or_bits(&mut P, &t1);
+
+    let mut bf = BitFreq::new();
+    bf.update(&t1);
+
+    let pen = bf.weighted_pen(&t2, &P);
+    println!("pen = {}", pen);
+
+    let active = popcount_all(&P);
+    println!("active bits = {}", active);
+}
