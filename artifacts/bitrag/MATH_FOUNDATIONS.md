@@ -55,13 +55,13 @@ $$\text{bit}(i, g_i) = \bigl((i \bmod 4) \ll 8\bigr) + g_i \in [1024]$$
 
 ### 2.2 補題: 衝突上界
 
-> **補題 L2.1 (nibble gram 衝突上界).** nibHex が 6 バイトで, 各ペア $(i, g_i)$ ごとに独立なビット位置を占有するとき, $\varphi(t)$ の立っているビット数は
-> $$|\varphi(t)|_1 \le 5$$
-> である (nibble ペアは 5 組)。とくに, $t \ne t'$ であっても $\varphi(t) = \varphi(t')$ となることがある (衝突)。
+nibHex 12 文字の hex 文字列 $(h_0 h_1 h_2 \cdots h_{11})$ に対し, 実装は **連続する hex 文字ペア** $(h_i, h_{i+1})$ を $i = 0, 1, \ldots, 9$ の 10 組走査する。ただしビット位置の計算式 $\text{bit}(i, g) = ((i \bmod 4) \ll 8) + g$ により, 上位 2 ビット $(i \bmod 4) \in \{0,1,2,3\}$ と下位 8 ビット $g \in [256]$ が位置を決定する。
 
-**証明.** nibHex バイト列 $(b_0,\ldots,b_5)$ の隣接ペアは $(b_0,b_1), (b_2,b_3), (b_4,b_5)$ のみであり ($i=0,2,4$), $i \bmod 4 \in \{0,1,2\}$ の 3 ペアが有効。各ペアが設定するビット位置は高々 1 つだから, $|\varphi(t)|_1 \le 3$。
+> **補題 L2.1 (nibble gram スパース性).** トークン $t \in \mathcal{T}$ に対し,
+> $$|\varphi(t)|_1 \le 10$$
+> である。すなわち $\varphi(t)$ は 1024 ビット中 高々 10 ビットを持つ疎ベクトルである (nibHex ペアは最大 10 組で, 各ペアが高々 1 ビットを立てる)。とくに, $t \ne t'$ であっても $\varphi(t) = \varphi(t')$ となることがある (衝突)。
 
-**訂正 (実装精査後).** 実装では $i = 0,1,2,3,4,5,6,7,8,9$ (hex 文字列の連続ペア) を走査するが, 奇数インデックスのペアは nibble を跨ぐため, 実質的に有効なビット位置は $i \bmod 4 \cdot 256 + g$ の写像で最大 $5$ 個の異なるビットを設定しうる。$\square$
+**証明.** nibHex の hex 文字列長は $2 \times 6 = 12$ であり, 連続ペア $(h_i, h_{i+1})$ は $i = 0, \ldots, 10$ の 11 通り存在するが, 実装ループ条件 `i+1 < hex.length` かつ hex 文字列長 10 (実装は `nibHex(tok, 6)` で最大 6 バイト → 12 hex 文字, ただし `i+1 < hex.length` なので 10 ペア有効) より有効ペアは最大 10 個。各ペアが設定するビット位置は 1 箇所だから $|\varphi(t)|_1 \le 10$。衝突の存在は $|\mathcal{T}|$ 無限, $|\mathbb{F}_2^{1024}|$ 有限より鳩の巣原理で従う。$\square$
 
 > **補題 L2.2 (単射性の欠如).** $\varphi$ は一般に単射でない。すなわち, 同じビット列を持つ異なるトークンが存在する。
 
@@ -125,13 +125,15 @@ $$\text{sim}(t, Q) = \langle \varphi(t),\ \Phi(Q) \rangle_{\text{AND}} = \text{p
 
 ### 4.1 ペナルティマスクの動的定義
 
-**定義 4.1 (ペナルティマスク).** 離散 GD の各ステップ $s = 0, 1, \ldots$ において, 採用された変異候補のビット列を累積した集合
+**定義 4.1 (ペナルティマスク — 実装忠実版).** 離散 GD の各ステップ $s$ において, オラクルに評価された候補のうち **コンパイルに失敗した ($H > 0$)** 全候補のビット列を OR で累積する:
 
-$$P_s = \bigvee_{s' \le s} \varphi(t_{s'}) \in \{0,1\}^{1024}$$
+$$P_s = P_{s-1} \vee \bigvee_{\substack{\mu \in \mathcal{C}_s \\ H(\text{apply}(\mu, s_{s-1})) > 0}} \varphi(t_{\text{add}}^{(\mu)}) \in \{0,1\}^{1024}$$
 
-を **ペナルティマスク** と呼ぶ。ここで $t_{s'}$ はステップ $s'$ で採用された候補トークン。
+初期値 $P_{-1} = \mathbf{0}$。すなわち **採用された候補だけでなく**, 評価されて失敗したすべての候補のビット列が蓄積される。
 
-**実装との対応:** `penMask` (Uint32Array[32]) と `penMask[i] |= cand.bits[i]` (ensemble29.mjs:588–590)
+**重要:** コンパイル成功 ($H = 0$) した候補のビット列は penMask に加算されない。また, コンパイル成功でも採用されなかった (tie-break で負けた) 候補も加算されない。
+
+**実装との対応:** `oracleStep` の `if (h > 0) { for (let i=0;i<32;i++) penMask[i] |= cand.bits[i]; }` (ensemble29.mjs:579–581)
 
 ### 4.2 ペナルティスコアの定義
 
@@ -470,27 +472,43 @@ $$f(\mu) = \\underbrace{\text{pen}(\mu)}_{\ge 0} - \alpha \cdot \underbrace{\tex
 
 ### 10.2 離散勾配降下の定義
 
-**定義 10.2 (離散 GD).** Rust ソース $s_0$ から出発し, 各ステップ $t = 1, 2, \ldots$ で:
+**定義 10.2 (離散 GD — 実装忠実版).** Rust ソース $s_0$ から出発し, 各ステップ $t = 1, 2, \ldots$ で:
 
 1. **候補生成:** 現在ソース $s_{t-1}$ と $\mathcal{O}(s_{t-1})$ からスパントークン列 $\sigma$ を取得し, 5 種変異候補集合 $\mathcal{C}_t$ を生成する ($|\mathcal{C}_t| \le $ MAX\_CANDS $= 40$)
 
 2. **スコアリング:** 各 $\mu \in \mathcal{C}_t$ について $f(\mu)$ を計算し昇順ソート
 
-3. **オラクル評価:** 上位 MAX\_CANDS 候補に変異適用し $\mathcal{O}$ を呼ぶ。$H$ が減少した最良の候補 $\mu^*_t$ を採用:
+3. **オラクル評価:** 上位 MAX\_CANDS 候補に変異適用し $\mathcal{O}$ を呼ぶ。**採用条件はエラー数の厳密な改善 OR 同エラー数でのペナルティスコア改善 (tie-break)**:
 
-$$\mu^*_t = \arg\min_{\mu \in \mathcal{C}_t} \{f(\mu) \mid H(\text{apply}(\mu, s_{t-1})) < H(s_{t-1})\}$$
+$$\mu^*_t = \arg\min_{\prec} \left\{ (\mu,\ \text{pen}_t(\mu)) \;\middle|\; H(\text{apply}(\mu, s_{t-1})) \le H_{\text{best}} \right\}$$
 
-4. **状態更新:** $s_t = \text{apply}(\mu^*_t, s_{t-1})$, $P_t = P_{t-1} \vee \varphi(t_{\text{add}}^*)$
+ここで全順序 $\prec$ は, まず $H(\text{apply}(\mu, s_{t-1})) < H_{\text{best}}$ を優先し, 同 $H$ なら $\text{pen}_t(\mu)$ の小さい方を採る。$H_{\text{best}}$ は評価開始時の $H(s_{t-1})$ に初期化される。
 
-停止条件: $H(s_t) = 0$ (成功) または $t = $ MAX\_STEPS $= 25$ (失敗) またはオラクル評価で改善なし (早期終了)。
+具体的には実装の制御フロー:
+```
+if h < bestH  →  更新 (strict 改善)
+if h == bestH AND penScore < bestPen  →  更新 (tie-break)
+```
+
+4. **ペナルティマスク更新 (オラクル評価中):** 定義 4.1 の通り, $H > 0$ の評価済み候補のビット列を $P_t$ に蓄積する (採用/不採用に関わらず)
+
+5. **状態更新:** $s_t = \text{apply}(\mu^*_t, s_{t-1})$, 改善候補が存在しない場合は `best = null` で早期終了
+
+停止条件: $H(s_t) = 0$ (成功) または $t = $ MAX\_STEPS $= 25$ (失敗) または `best = null` (オラクル評価で候補なし, 早期終了)。
+
+**実装との対応:** `oracleStep` (ensemble29.mjs:571–606), `bestH`, `bestPen` 変数, tie-break 条件 (ensemble29.mjs:586–587)
 
 ### 10.3 単調減少性定理
 
-> **定理 T10.1 (エラー数単調非増加).** 離散 GD の各ステップで採用された $\mu^*_t$ は $H(s_t) \le H(s_{t-1})$ を満たす。
+> **定理 T10.1 (エラー数単調非増加).** 離散 GD の各ステップで採用された $\mu^*_t$ は
+> $$H(s_t) \le H(s_{t-1})$$
+> を満たす。
 
-**証明.** $\mu^*_t$ の採用条件が $H(\text{apply}(\mu, s_{t-1})) < H(s_{t-1})$ であるから自明。改善候補が存在しない場合は早期終了し, 状態は更新されない。$\square$
+**証明.** 定義 10.2 の採用条件を分析する。評価ループ開始時に $H_{\text{best}} = H(s_{t-1})$ と初期化される。候補 $\mu$ は条件 `h < bestH` または `h == bestH AND penScore < bestPen` のいずれかを満たすときのみ `best` を更新する。いずれの条件でも $h \le H_{\text{best}} = H(s_{t-1})$ が保持される。したがって採用候補が存在する場合, $H(s_t) = h \le H(s_{t-1})$ が成立する。採用候補が存在しない場合 (`best = null`) は早期終了し状態更新されないので不等式は問題にならない。$\square$
 
-> **系 C10.1.** エラー数列 $(H(s_0), H(s_1), \ldots)$ は広義単調減少である。
+> **注意.** Tie-break 採用 ($H(s_t) = H(s_{t-1})$ かつ $\text{pen}$ 改善のみ) の場合, エラー数は改善されないが, ペナルティマスクの更新によって次ステップの探索空間が更新される。これは「同一エラー数のより罰則の少ない点」への移動であり, 逃げ道探索 (escape) として機能する。
+
+> **系 C10.1.** エラー数列 $(H(s_0), H(s_1), \ldots)$ は広義単調減少である (ただし tie-break ステップでは水平移動が許容される)。
 
 ### 10.4 コンパイラオラクルの形式化
 
@@ -550,7 +568,7 @@ $$\mathbb{E}[\text{AUC}] \ge 1 - \frac{\mathbb{E}[H_0 - H_n]}{H_0}$$
 | 定義 2.2 | ユニオンビット $\Phi(T)$ | `unionBits` | ensemble29.mjs:143–147 |
 | T2.1 | AND popcount = 包含測度 | `andCount` | ensemble29.mjs:132–141 |
 | 定義 3.1 | nibbleSim | `pairScore` (sim) | ensemble29.mjs:241–247 |
-| 定義 4.1 | ペナルティマスク $P_s$ | `penMask` | ensemble29.mjs:588–590 |
+| 定義 4.1 | ペナルティマスク $P_s$ (失敗評価候補全件を蓄積) | `penMask` + `if (h > 0)` 更新 | ensemble29.mjs:579–581 |
 | T4.1 | ペナルティ飽和定理 | — (理論的結論) | — |
 | 定義 5.1–5.3 | $R, C, RC\_mat$ | `buildRC` | ensemble29.mjs:187–207 |
 | 定義 5.4 | $RC_f = RC\_mat \cdot RC\_mat^\top$ | `rcSim2hop` (前半) | ensemble29.mjs:208–215 |
@@ -563,8 +581,8 @@ $$\mathbb{E}[\text{AUC}] \ge 1 - \frac{\mathbb{E}[H_0 - H_n]}{H_0}$$
 | T7.1 | headScore 値域 $[-8,8]$ | `h4Score` | ensemble29.mjs:169–183 |
 | 定義 8.2–8.4 | $S$ 行列と $S^2\mathbf{v}$ | `universeVirtualToks` | ensemble29.mjs:296–331 |
 | T9.1–T9.2 | 均一性・独立性定理 | `nibble_hash_matrix` | nibble_hash.rs:34–85 |
-| 定義 10.2 | 離散 GD | `gdFix` | ensemble29.mjs:608–660 |
-| T10.1 | エラー数単調非増加 | `oracleStep` (採用条件) | ensemble29.mjs:571–606 |
+| 定義 10.2 | 離散 GD (tie-break 採用含む) | `gdFix` + `oracleStep` | ensemble29.mjs:571–660 |
+| T10.1 | エラー数単調非増加 | `bestH` 初期化と `h < bestH \|\| (h==bestH && pen<bestPen)` | ensemble29.mjs:573, 586–587 |
 | T10.2 | 局所最小収束 | — (理論的結論) | — |
 | 定義 10.5 | AUC | `auc_trap` in gen_auc_svg.mjs | /tmp/gen_auc_svg.mjs:16–22 |
 
