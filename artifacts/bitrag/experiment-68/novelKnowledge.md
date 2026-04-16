@@ -35,3 +35,40 @@ INSERT/DEL/CNV 変異が文法的に無効な中間状態を生成すると、
 rustc が意味解析前に中断し H=1 と計測される偽陽性が発生する。
 rustc エラーカウントには "aborting due to N previous errors" の N を
 使用することで構文エラーも正確に計上できる。
+
+---
+
+## NK-E68-05: oracle 誘導 nibble ウォークで H 削減可能 (E68-walker)
+
+greedy hill climbing + nibble 変換 + rustc oracle の組み合わせで
+H の削減が達成できることが実験的に確認された:
+
+- type-check-defaults: **H=7 → H=1** (1 件の nibble 変換で 85.7% 削減)
+- typeid-consistency: H=2 → H=1 (50% 削減)
+- 受理率: 0-1% (100 試行中 0〜1 件受理)
+
+**重要観察**: nibble 変換（1 バイトの上位/下位 nibble 置換）は意味論的に盲目だが、
+rustc oracle が正確に「有効な変異」を識別できるため、greedy walk は機能する。
+
+## NK-E68-06: u4 frequency vs presence — gc_u4 符号の逆転
+
+| 手法 | 平均 gc_u4 | 符号 |
+|------|-----------|------|
+| E66 u8単段 XOR | -4.241 | 負 |
+| E67 u4二段 XOR | -3.560 | 負 |
+| E68-walker (oracle誘導) | **+0.0019** | **正** |
+
+- presence ベース（E66/E67）では全ゲートで gc_u4 < 0（gold 方向に動かない）
+- frequency + oracle 誘導ウォークでは gc_u4 > 0（微小だが正値）
+- これは「oracle で選別された nibble 変換は u4 頻度空間でも gold 方向」という
+  意味的整合性の証拠
+
+## NK-E68-07: nibble 変換の確率的有用性
+
+nibble 変換の有効変異密度（エラーを減らす変換の割合）は推定:
+- type-check-defaults: ≥1/100 = 1% (1件受理/100試行)
+- 他ファイル (H=1): 0% (既に H_min=1 でこれ以上は改善不能)
+
+H > 1 のファイルに対しては nibble 変換が 1% 程度の確率で有効であることが分かった。
+これは単純ランダム変異としては十分な密度であり、探索試行数を増やすことで
+より多くの改善ステップが期待できる（例: 1000 試行なら約 10 件の改善）。

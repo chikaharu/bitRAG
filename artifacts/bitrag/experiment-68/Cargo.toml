@@ -7,6 +7,10 @@ edition = "2021"
 name = "experiment68"
 path = "src/main.rs"
 
+[[bin]]
+name = "walker"
+path = "src/walker.rs"
+
 [dependencies]
 plotters = { version = "0.3", default-features = false, features = ["bitmap_backend", "bitmap_encoder", "full_palette"] }
 
