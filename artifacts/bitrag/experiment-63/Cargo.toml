@@ -1,0 +1,16 @@
+[package]
+name = "experiment-63"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "experiment63"
+path = "src/main.rs"
+
+[dependencies]
+serde      = { version = "1", features = ["derive"] }
+serde_json = "1"
+plotters   = { version = "0.3", default-features = false, features = ["bitmap_backend", "bitmap_encoder", "full_palette"] }
+
+[profile.release]
+opt-level = 3
