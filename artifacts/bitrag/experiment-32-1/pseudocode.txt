@@ -1,0 +1,167 @@
+// ============================================================
+// Nibble Multi-Hash 4096bit 疑似コード
+// SEEDS=4, BITS=4096, nibble-gram エンコード
+// Rust風 / Perlライク 表記
+// ============================================================
+
+// --- 定数定義 ---
+const SEEDS: [u64; 4] = [0x517cc1b727220a95, 0x6c62272e07bb0142, 0xdeadbeefcafe1234, 0xa5a5a5a5f0f0f0f0];
+const BITS: usize = 4096;
+const BUCKET_BITS: usize = BITS / SEEDS.len();  // 1024 bits per seed
+const NIBBLE_MASK: u8 = 0x0F;                    // 下位4bit = 16バケット
+
+// --- ビットベクタ型 ---
+type BitVec4096 = [u64; 64];  // 64 × 64bit = 4096bit
+
+// --- nibble_hi / nibble_lo 抽出 ---
+// hash 値の上位nibble, 下位nibble を取り出してバケット座標を決定する
+fn nibble_coords(hash: u64) -> (u8, u8) {
+    let hi = ((hash >> 60) & 0xF) as u8;  // 上位 4bit → row [0,15]
+    let lo = ((hash >> 56) & 0xF) as u8;  // 次の4bit → col [0,15]
+    (hi, lo)
+}
+
+// --- 単一シードによる nibble ハッシュ ---
+// 入力: n-gram 文字列 s, シード seed
+// 出力: [0, BUCKET_BITS) のビット位置
+fn nibble_hash_single(s: &str, seed: u64) -> usize {
+    let mut h: u64 = seed;
+    for byte in s.bytes() {
+        h ^= byte as u64;
+        h = h.wrapping_mul(0x517cc1b727220a95);
+        h = h.rotate_left(17);
+        h ^= h >> 32;
+    }
+    // 最終ミックス (finalizer)
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51afd7ed558ccd);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xc4ceb9fe1a85ec53);
+    h ^= h >> 33;
+
+    (h as usize) % BUCKET_BITS
+}
+
+// --- nibble_gram を 4096bit ベクタにエンコード ---
+// SEEDS=4 の各シードでハッシュを計算し、対応するバケットのビットを立てる
+//
+// ビットレイアウト:
+//   [0..1023]   seed0 の担当ビット (16バケット × 64bit/バケット)
+//   [1024..2047] seed1 の担当ビット
+//   [2048..3071] seed2 の担当ビット
+//   [3072..4095] seed3 の担当ビット
+fn encode_ngram(ngram: &str, bitvec: &mut BitVec4096) {
+    for (seed_idx, &seed) in SEEDS.iter().enumerate() {
+        let bit_pos = seed_idx * BUCKET_BITS + nibble_hash_single(ngram, seed);
+        let word_idx = bit_pos / 64;
+        let bit_idx  = bit_pos % 64;
+        bitvec[word_idx] |= 1u64 << bit_idx;
+    }
+}
+
+// --- 文書全体を 4096bit ベクタに変換 ---
+// 2-gram, 3-gram, 4-gram を全て処理する
+fn encode_document(text: &str) -> BitVec4096 {
+    let mut bitvec: BitVec4096 = [0u64; 64];
+    let chars: Vec<char> = text.chars().collect();
+    for n in 2..=4 {
+        for i in 0..=(chars.len().saturating_sub(n)) {
+            let ngram: String = chars[i..i+n].iter().collect();
+            encode_ngram(&ngram, &mut bitvec);
+        }
+    }
+    bitvec
+}
+
+// --- Jaccard 類似度 (4096bit binary) ---
+// popcount を使って intersection / union を計算
+fn jaccard_4096(a: &BitVec4096, b: &BitVec4096) -> f64 {
+    let mut inter: u32 = 0;
+    let mut union_: u32 = 0;
+    for i in 0..64 {
+        inter  += (a[i] & b[i]).count_ones();
+        union_ += (a[i] | b[i]).count_ones();
+    }
+    if union_ == 0 { 0.0 } else { inter as f64 / union_ as f64 }
+}
+
+// --- BitFreq weighted_pen (重み付きペナルティ付き類似度) ---
+// 各バケットの頻度重み (idf的) でビットを重み付けする
+//
+// weighted_pen(a, b) = Σ_i [ w[i] * (a[i] AND b[i]) ] / Σ_i [ w[i] * (a[i] OR b[i]) ]
+// w[i] = 1 / (freq[i] + 1)  // バケット i に立つ文書数の逆数
+fn jaccard_weighted_pen(
+    a: &BitVec4096,
+    b: &BitVec4096,
+    bucket_freq: &[f64; 4096],  // バケットごとの文書頻度
+) -> f64 {
+    let mut inter_w: f64 = 0.0;
+    let mut union_w: f64 = 0.0;
+    for bit in 0..BITS {
+        let word = bit / 64;
+        let shift = bit % 64;
+        let a_bit = (a[word] >> shift) & 1;
+        let b_bit = (b[word] >> shift) & 1;
+        let w = 1.0 / (bucket_freq[bit] + 1.0);
+        if a_bit & b_bit == 1 { inter_w += w; }
+        if a_bit | b_bit == 1 { union_w += w; }
+    }
+    if union_w < 1e-9 { 0.0 } else { inter_w / union_w }
+}
+
+// --- バケット周波数テーブルの構築 ---
+// コーパス全文書を処理し、各ビット位置が何文書で 1 になるかを集計
+fn build_bucket_freq(corpus: &[&str]) -> [f64; 4096] {
+    let mut freq = [0.0f64; 4096];
+    for text in corpus {
+        let bv = encode_document(text);
+        for bit in 0..BITS {
+            let word = bit / 64;
+            let shift = bit % 64;
+            if (bv[word] >> shift) & 1 == 1 {
+                freq[bit] += 1.0;
+            }
+        }
+    }
+    freq
+}
+
+// --- メイン処理フロー (Perl風スクリプト風) ---
+//
+// $corpus = load_lines("corpus.txt")
+// @docs   = map { encode_document($_) } @$corpus
+// %freq   = build_bucket_freq($corpus)
+//
+// for each pair ($i, $j) in combinations(@docs, 2):
+//     $score_bin = jaccard_4096($docs[$i], $docs[$j])
+//     $score_wp  = jaccard_weighted_pen($docs[$i], $docs[$j], \%freq)
+//     push @results, { i=>$i, j=>$j, bin=>$score_bin, wp=>$score_wp }
+//
+// @results = sort { $b->{wp} <=> $a->{wp} } @results
+// print_top10(@results)
+
+// --- 衝突率の期待値 (理論値) ---
+//
+// 単一ハッシュ (BITS=256):
+//   P(collision) ≈ 1 - e^(-V*(V-1) / (2*256))
+//   V=5000語彙なら P ≈ 1 - e^(-48.8) ≈ 1.0 (ほぼ全衝突)
+//
+// SEEDS=4 多重ハッシュ (各バケット BITS=1024):
+//   ある n-gram pair が全 seed で衝突する確率:
+//   P(all_seeds_collide) = Π_{s=0}^{3} P(seed_s が衝突)
+//                        ≈ (V / BUCKET_BITS)^4
+//                        = (V / 1024)^4
+//   V=5000: (4.88)^4 ≈ 566  → まだ高い
+//   → 高 IDF gram のみ使用、または BITS を増やすことで改善可能
+
+// --- 16バケット設計の意図 ---
+//
+// nibble (4bit) = [0..15] の 16 値を使って、
+// hash 空間を 16 等分のバケットに区切る。
+//
+// 各シードの BUCKET_BITS=1024bit を 16 サブバケットに分割すると:
+//   サブバケットあたり 64bit
+//   → u64 単位でビット操作が可能 (SIMD フレンドリー)
+//
+// 16バケット × 64bit/バケット × 4seeds = 4096bit
+// これが nibble multi-hash 4096bit の基本構造。
