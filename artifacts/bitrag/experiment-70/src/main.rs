@@ -235,15 +235,16 @@ struct AcceptRec {
 // ── ウォーク ─────────────────────────────────────────────────────────────────
 
 struct WalkResult {
-    k:               usize,
-    h_start:         u32,
-    h_min:           u32,
-    xcorr_acc:       usize,
-    random_acc:      usize,
-    xcorr_trial_sum: usize, // xcorr 受理した trial 番号の合計
-    random_trial_sum: usize,// random 受理した trial 番号の合計
-    accepts:         Vec<AcceptRec>,
-    best_bytes:      Vec<u8>,
+    k:                usize,
+    h_start:          u32,
+    h_min:            u32,
+    h_final:          u32, // 全試行後の最終 H (貪欲降下なので h_final == h_min)
+    xcorr_acc:        usize,
+    random_acc:       usize,
+    xcorr_trial_sum:  usize, // xcorr 受理した trial 番号の合計
+    random_trial_sum: usize, // random 受理した trial 番号の合計
+    accepts:          Vec<AcceptRec>,
+    best_bytes:       Vec<u8>,
 }
 
 fn k_walk(
@@ -304,7 +305,7 @@ fn k_walk(
     }
 
     WalkResult {
-        k, h_start: h0, h_min: hmin,
+        k, h_start: h0, h_min: hmin, h_final: h,
         xcorr_acc: xacc, random_acc: racc,
         xcorr_trial_sum: xtrials, random_trial_sum: rtrials,
         accepts: recs, best_bytes: best,
@@ -397,8 +398,8 @@ fn main() {
 
     // ── K×ファイル サマリ ─────────────────────────────────────────────────────
     md.push_str("## K × ファイル サマリ\n\n");
-    md.push_str("| K | ファイル | H_start | H_min | xcorr受理 | random受理 | gc_H | gc_u4 |\n");
-    md.push_str("|---|---------|---------|-------|-----------|-----------|------|-------|\n");
+    md.push_str("| K | ファイル | H_start | H_final | xcorr受理/K | random受理/(T-K) | gc_H | gc_u4 |\n");
+    md.push_str("|---|---------|---------|---------|------------|-----------------|------|-------|\n");
 
     for (ki, &k) in K_VALUES.iter().enumerate() {
         let mut sum_h = 0.0f64;
@@ -410,12 +411,12 @@ fn main() {
             let d_bg     = l2_u4(&fp_buggy, &fp_gold).max(1.0);
             let d_best   = l2_u4(&u4_freq(&res.best_bytes), &fp_gold);
             let gc_h = if res.h_start == 0 { 0.0 }
-                       else { (res.h_start as f64 - res.h_min as f64) / res.h_start as f64 };
+                       else { (res.h_start as f64 - res.h_final as f64) / res.h_start as f64 };
             let gc_u4 = 1.0 - d_best / d_bg;
             sum_h += gc_h; sum_u += gc_u4;
             md.push_str(&format!(
                 "| {k} | {name} | {} | {} | {}/{k} | {}/{} | {gc_h:+.4} | {gc_u4:+.4} |\n",
-                res.h_start, res.h_min, res.xcorr_acc, res.random_acc, TRIALS - k
+                res.h_start, res.h_final, res.xcorr_acc, res.random_acc, TRIALS - k
             ));
         }
         let n = FILES.len() as f64;
@@ -425,10 +426,10 @@ fn main() {
         ));
     }
 
-    // ── K 比較テーブル: 受理率 + 平均受理試行数 ──────────────────────────────
+    // ── K 比較テーブル: 受理率 + 平均受理試行数 + gc_H ─────────────────────────
     md.push_str("\n## K 比較テーブル: xcorr 誘導受理率 vs random 受理率\n\n");
-    md.push_str("| K | xcorr受理 | xcorr受理率 | xcorr平均受理trial | random受理 | random受理率 | random平均受理trial | 総受理率 |\n");
-    md.push_str("|---|----------|------------|------------------|----------|------------|------------------|--------|\n");
+    md.push_str("| K | xcorr受理 | xcorr受理率 | xcorr平均受理trial | random受理 | random受理率 | random平均受理trial | 総受理率 | 平均gc_H |\n");
+    md.push_str("|---|----------|------------|------------------|----------|------------|------------------|--------|--------|\n");
 
     for (ki, &k) in K_VALUES.iter().enumerate() {
         let x_total:  usize = all_results.iter().map(|fw| fw[ki].xcorr_acc).sum();
@@ -440,11 +441,17 @@ fn main() {
         let t_trials  = TRIALS * FILES.len();
         let x_avg = if x_total > 0 { format!("{:.1}", x_tsum as f64 / x_total as f64) } else { "—".to_string() };
         let r_avg = if r_total > 0 { format!("{:.1}", r_tsum as f64 / r_total as f64) } else { "—".to_string() };
+        let avg_gc_h: f64 = all_results.iter().map(|fw| {
+            let r = &fw[ki];
+            if r.h_start == 0 { 0.0 }
+            else { (r.h_start as f64 - r.h_final as f64) / r.h_start as f64 }
+        }).sum::<f64>() / FILES.len() as f64;
         md.push_str(&format!(
-            "| {k} | {x_total}/{x_trials} | {:.2}% | {x_avg} | {r_total}/{r_trials} | {:.2}% | {r_avg} | {:.2}% |\n",
+            "| {k} | {x_total}/{x_trials} | {:.2}% | {x_avg} | {r_total}/{r_trials} | {:.2}% | {r_avg} | {:.2}% | {:+.4} |\n",
             x_total as f64 / x_trials as f64 * 100.0,
             r_total as f64 / r_trials as f64 * 100.0,
             (x_total + r_total) as f64 / t_trials as f64 * 100.0,
+            avg_gc_h,
         ));
     }
     let e68_total: usize = E68_ACC.iter().sum();
