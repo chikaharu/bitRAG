@@ -1,0 +1,13 @@
+[package]
+name = "experiment-67-not-and"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "experiment67_not_and"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
