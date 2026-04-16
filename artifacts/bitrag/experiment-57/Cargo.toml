@@ -7,6 +7,10 @@ edition = "2021"
 name = "experiment57"
 path = "src/main.rs"
 
+[[bin]]
+name = "headscore_cancel"
+path = "src/headscore_cancel.rs"
+
 [dependencies]
 plotters = { version = "0.3", default-features = false, features = ["bitmap_backend", "bitmap_encoder", "full_palette"] }
 image = "0.25"

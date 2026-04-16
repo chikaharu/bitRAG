@@ -374,9 +374,24 @@ $$\text{headScore} = 2 \sum_{i=0}^{3} \frac{\langle H_{\text{emb}}[i],\ \mathbf{
 
 **証明.** 各 $i$ について $\langle H_{\text{emb}}[i], \mathbf{v} \rangle \le \|H_{\text{emb}}[i]\|_2 \cdot \|\mathbf{v}\|_2 = 2 \cdot 2 = 4$ (Cauchy-Schwarz)。したがって $\text{headScore} \le 2 \cdot 4 = 8$。下界も同様。$\square$
 
-> **補題 L7.2 (XOR キャンセル条件).** $h \in \{0000_2, 1111_2, 0101_2, 1010_2\}$ のとき, XOR ハッシュ $x_j$ が全て偶 (XOR=0) となり, $H_{\text{emb}} = -H$ となって headScore がゼロになりやすい。
+> **補題 L7.2 (XOR キャンセル条件, 改訂版).** headScore$(t_0, t_{\text{add}}) \equiv 0$ (任意の $t_{\text{add}}$ に対して) となる必要十分条件は $\text{popcount}(h) = 2$, すなわち $h \in \{0011_2, 0101_2, 0110_2, 1001_2, 1010_2, 1100_2\} = \{3,5,6,9,10,12\}$。
 
-**証明.** $h = 1111_2$ のとき $\hat{b} = (+1,+1,+1,+1)$, 各列の XOR は $+1 \oplus +1 \oplus +1 \oplus +1 = 0$ (ビット値 $1 \oplus 1 \oplus 1 \oplus 1 = 0$), よって $\sigma_j = -1$ (全列), $H_{\text{emb}} = -H$, $\langle H_{\text{emb}}[i], \mathbf{v} \rangle = -\langle H[i], \mathbf{v} \rangle$。同様に $h=0000_2$ でも成立。$\square$
+**証明.** $\text{popcount}(h) = 2$ のとき $\hat{\mathbf{b}}$ は 2 個の $+1$ と 2 個の $-1$ を持つ。$H$ の各列は $\hat{\mathbf{b}}$ の巡回置換なので各列和 $\sum_i H_{ij} = \sum_k \hat{b}_k = 0$。また $b_0 \oplus b_1 \oplus b_2 \oplus b_3 = 0$ (偶パリティ) より全列の XOR ハッシュ $x_j = 0$, $\sigma_j = -1$, $H_{\text{emb}} = -H$。よって $\sum_i \langle H_{\text{emb}}[i], \mathbf{v} \rangle = -\langle \sum_i H[i], \mathbf{v} \rangle = 0$。逆に $\text{popcount}(h) \ne 2$ のとき headScore $\ne 0$ となる $\mathbf{v}$ が存在する (実験確認)。$\square$
+
+> **注記 (旧補題 L7.2 の修正).** 旧版は $h \in \{0000_2, 0101_2, 1010_2, 1111_2\}$ と主張していたが不正確であった。$h \in \{0000_2, 1111_2\}$ (popcount=0,4) は XOR=0 かつ $H_{\text{emb}} = -H$ となるが $\sum_i H[i] \ne \mathbf{0}$ のため headScore $\equiv 0$ にはならない。$h \in \{0011_2, 0110_2, 1001_2, 1100_2\}$ は旧版で未列挙だったが強キャンセル条件を満たす。
+
+**【実験的確認 (E57, 2026-04-16)】** 5 種 Rust ファイル (536 tokens, 270 unique) に対する測定:
+
+| 条件 | 予測 | 実測 | 判定 |
+|------|------|------|------|
+| popcount=2 トークン → headScore=0 | 100% | 100% (176/176) | ✓ |
+| 強キャンセル違反 | 0件 | 0件 | ✓ |
+| Rust ソース強キャンセル率 | — | **65.11%** (349/536) | 測定完了 |
+| headScore=0 割合 (ユニーク) | — | **65.2%** | 測定完了 |
+
+主要なキャンセル源: h=6 (lowercase a-z: 40.1%), h=5 (P-Z/_: 14.9%), h=3 (0-9: 10.1%)。
+headScore は Rust ソーストークンの 65% に対して識別力ゼロ。
+詳細: `experiment-57/headscore_result.md`, `experiment-57/headscore_hist.png`
 
 ---
 
