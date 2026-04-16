@@ -22,3 +22,15 @@ path = "src/bin/qlog.rs"
 [[bin]]
 name = "qwait"
 path = "src/bin/qwait.rs"
+
+[[bin]]
+name = "qowner"
+path = "src/bin/qowner.rs"
+
+[[bin]]
+name = "qmap"
+path = "src/bin/qmap.rs"
+
+[[bin]]
+name = "qbind"
+path = "src/bin/qbind.rs"
