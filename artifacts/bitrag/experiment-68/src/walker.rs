@@ -192,10 +192,12 @@ fn main() {
     let mut rows: Vec<(String, u32, u32, u32, usize, f64, f64, u64)> = Vec::new();
 
     for (fi, &name) in FILES.iter().enumerate() {
-        let buggy_raw   = fs::read_to_string(format!("{DATASET}/{name}.rs")).unwrap_or_default();
+        let buggy_raw   = fs::read_to_string(format!("{DATASET}/{name}.rs"))
+            .unwrap_or_else(|e| panic!("buggy file {name}: {e}"));
         let buggy       = strip_annotations(&buggy_raw);
         let buggy_bytes = buggy.as_bytes();
-        let gold_src    = fs::read_to_string(format!("{GOLD_DIR}/{name}.rs")).unwrap_or_default();
+        let gold_src    = fs::read_to_string(format!("{GOLD_DIR}/{name}.rs"))
+            .unwrap_or_else(|e| panic!("gold file {name}: {e}"));
         let gold_bytes  = gold_src.as_bytes();
 
         let fp_buggy = u4_freq(buggy_bytes);
@@ -331,8 +333,8 @@ fn build_report(
     }
 
     md.push_str("\n### presence vs frequency\n\n");
-    md.push_str("- **nibble 変換の有効変異密度**: H > 1 のファイルで ≈1% (100試行中 0〜1件受理)。\n");
-    md.push_str("  試行数を増やすことでより多くの改善ステップが期待できる（1000試行で≈10件）。\n");
+    md.push_str("- **nibble 変換の有効変異密度**: H > 1 のファイルで 0-2% (100試行中 0〜2件受理)。\n");
+    md.push_str("  試行数を増やすことでより多くの改善ステップが期待できる（1000試行で≈10-20件）。\n");
     md.push_str("- **oracle の信号対雑音比**: 受理率が低くても oracle が確実に有効変換を識別できる。\n");
     md.push_str("  nibble 変換の oracle 受理は構文的偶然ではなく意味的な改善を反映している。\n");
 
