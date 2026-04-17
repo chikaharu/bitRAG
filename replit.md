@@ -22,6 +22,7 @@
 - コーパス: `artifacts/bitrag/experiment-36/github_corpus/` (35ファイル)
 - 難関5ファイル: `experiment-38/rust_ui_dataset/` / gold: `experiment-59/gold/`
 - Plotters: `x_label_area_size(0).y_label_area_size(0)` + `disable_mesh()` / caption禁止
+- Rust修正タスクは `cargo build` (or `rustc`) のpass/failを必ず結果に明示 — fail時はエラー出力(stderr末尾)、pass時は実行ファイル/成果物パスを残す
 
 ---
 
