@@ -45,3 +45,7 @@ path = "src/bin/qworkdir.rs"
 [[bin]]
 name = "qclone"
 path = "src/bin/qclone.rs"
+
+[[bin]]
+name = "bench_idtree"
+path = "src/bin/bench_idtree.rs"
