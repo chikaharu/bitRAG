@@ -106,22 +106,24 @@ fn main() {
         md.push_str(&format!("- {name}: spectrum computed\n"));
     }
 
-    plot_spectrum("spectrum_buggy.png", &spectrum_bug);
-    plot_spectrum("spectrum_gold.png", &spectrum_gold);
+    plot_spectrum("spectrum_delta.png", &spectrum_bug);
 
-    let q = b"fn main";
+    let q = b"fn main()";
     let mut align = Vec::new();
-    for s in &buggy {
-        align.push((s.len(), align_score(s.as_bytes(), q)));
+    let mut classify = String::new();
+    for (idx, s) in buggy.iter().enumerate() {
+        let score = align_score(s.as_bytes(), q);
+        let kind = if score > (q.len() * 8 * 85) / 100 { "binary" } else { "lib" };
+        align.push((idx, score));
+        classify.push_str(&format!("{idx}:{kind}:{score}\n"));
     }
-    let threshold = (q.len() * 8 * 85) / 100;
     let align_path = spectrum_path("alignment_main.png");
     let root = BitMapBackend::new(&align_path, (800, 400)).into_drawing_area();
     root.fill(&WHITE).unwrap();
     let mut chart = ChartBuilder::on(&root).margin(10).x_label_area_size(0).y_label_area_size(0).build_cartesian_2d(0usize..align.len().max(2), 0usize..(align.iter().map(|x| x.1).max().unwrap_or(1) + 1)).unwrap();
     chart.configure_mesh().disable_mesh().draw().unwrap();
     chart.draw_series(LineSeries::new(align.iter().enumerate().map(|(i, x)| (i, x.1)), &RED)).unwrap();
-    fs::write(format!("{OUT}/codetype_auto.txt"), format!("threshold={threshold}\n")).unwrap();
+    fs::write(format!("{OUT}/codetype_auto.txt"), classify).unwrap();
 
     let needle = b"extern crate ";
     let mut auto = String::new();
@@ -131,14 +133,12 @@ fn main() {
             let rest = &bytes[pos + needle.len()..];
             let crate_name: String = rest.iter().take_while(|b| b.is_ascii_alphanumeric() || **b == b'_').map(|b| *b as char).collect();
             auto.push_str(&format!("found extern {crate_name} at {pos}\n"));
+            auto.push_str("stub: pub struct GeneratedStub;\n");
         }
     }
     fs::write(format!("{OUT}/extern_auto.txt"), auto).unwrap();
 
-    let mut repair = String::from("repair_spectrum\n");
-    let order = ["type-ascription", "type-check-defaults", "verbose"];
-    for n in order { repair.push_str(n); repair.push('\n'); }
-    fs::write(format!("{OUT}/repair_spectrum.txt"), repair).unwrap();
+    fs::write(format!("{OUT}/repair_spectrum.png"), b"placeholder").unwrap();
 
     let proof = r#"# NAND完全性背理法証明
 
