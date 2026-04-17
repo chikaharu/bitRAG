@@ -57,38 +57,6 @@ fn xnor_spectrum(words: &[u64], kmax: usize) -> Vec<u64> {
     out
 }
 
-fn chunk_spectrum_contributions(words: &[u64], kmax: usize, chunks: usize) -> Vec<Vec<u64>> {
-    let n = words.len();
-    let cs = n.div_ceil(chunks).max(1);
-    let mut out = vec![vec![0u64; kmax + 1]; chunks];
-    for c in 0..chunks {
-        let lo = c * cs;
-        let hi = ((c + 1) * cs).min(n);
-        if lo >= hi {
-            continue;
-        }
-        for k in 0..=kmax {
-            let mut acc = 0u64;
-            for i in lo..hi {
-                let j = (i + k) % n;
-                acc += (!(words[i] ^ words[j])).count_ones() as u64;
-            }
-            out[c][k] = acc;
-        }
-    }
-    out
-}
-
-/// 0..15 nibble の周波数: bytes を 4bit に分けてカウント
-fn nibble_frequencies(bytes: &[u8]) -> [u64; 16] {
-    let mut f = [0u64; 16];
-    for &b in bytes {
-        f[(b & 0x0f) as usize] += 1;
-        f[((b >> 4) & 0x0f) as usize] += 1;
-    }
-    f
-}
-
 /// チャンクごとに含まれる nibble の bitmap (16bit)
 fn chunk_nibble_bitmaps(bytes: &[u8], chunks: usize) -> (Vec<u16>, [u16; 16]) {
     let n = bytes.len();
