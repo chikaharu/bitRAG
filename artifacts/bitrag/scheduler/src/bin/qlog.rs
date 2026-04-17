@@ -2,11 +2,18 @@
 //
 // 使い方:
 //   qlog <job_id>
+//
+// SCHED_SOCKET 環境変数で接続先ソケットを上書き可能
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 
-const SOCKET_PATH: &str = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
+const DEFAULT_SOCKET_PATH: &str =
+    "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
+
+fn effective_socket_path() -> String {
+    std::env::var("SCHED_SOCKET").unwrap_or_else(|_| DEFAULT_SOCKET_PATH.to_string())
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -17,8 +24,9 @@ fn main() {
             std::process::exit(1);
         });
 
-    let mut stream = UnixStream::connect(SOCKET_PATH).unwrap_or_else(|_| {
-        eprintln!("エラー: デーモンに接続できません (socket={SOCKET_PATH})");
+    let sp = effective_socket_path();
+    let mut stream = UnixStream::connect(&sp).unwrap_or_else(|_| {
+        eprintln!("エラー: デーモンに接続できません (socket={})", sp);
         std::process::exit(1);
     });
 

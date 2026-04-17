@@ -3,17 +3,24 @@
 // 使い方:
 //   qwait <id1> [id2 ...]          ← 全ジョブ完了で exit 0
 //   qwait --any <id1> [id2 ...]   ← いずれか1つ完了で exit 0
+//
+// SCHED_SOCKET 環境変数で接続先ソケットを上書き可能
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const SOCKET_PATH: &str = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
+const DEFAULT_SOCKET_PATH: &str =
+    "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
 const POLL_MS: u64 = 300;
 
+fn effective_socket_path() -> String {
+    std::env::var("SCHED_SOCKET").unwrap_or_else(|_| DEFAULT_SOCKET_PATH.to_string())
+}
+
 fn fetch_status() -> Vec<(u64, String)> {
-    let mut stream = match UnixStream::connect(SOCKET_PATH) {
+    let mut stream = match UnixStream::connect(effective_socket_path()) {
         Ok(s) => s,
         Err(_) => return vec![],
     };

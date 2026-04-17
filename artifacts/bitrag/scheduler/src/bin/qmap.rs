@@ -10,15 +10,21 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::fs;
 
-const SOCKET_PATH: &str = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
+const DEFAULT_SOCKET_PATH: &str =
+    "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
+
+fn effective_socket_path() -> String {
+    std::env::var("SCHED_SOCKET").unwrap_or_else(|_| DEFAULT_SOCKET_PATH.to_string())
+}
 
 fn encode_path(path: &str) -> String {
     path.replace('%', "%25").replace(' ', "%20")
 }
 
 fn connect() -> UnixStream {
-    UnixStream::connect(SOCKET_PATH).unwrap_or_else(|_| {
-        eprintln!("エラー: デーモンに接続できません (socket={SOCKET_PATH})");
+    let sp = effective_socket_path();
+    UnixStream::connect(&sp).unwrap_or_else(|_| {
+        eprintln!("エラー: デーモンに接続できません (socket={})", sp);
         eprintln!("先に  ./start.sh  でデーモンを起動してください");
         std::process::exit(1);
     })

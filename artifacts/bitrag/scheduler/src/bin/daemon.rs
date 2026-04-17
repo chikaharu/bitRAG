@@ -17,19 +17,30 @@ mod cascade_guard;
 use cascade_guard::CascadeGuard;
 
 use std::collections::HashMap;
+use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::{Child, Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-const SOCKET_PATH: &str  = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
-const LOG_DIR:     &str  = "/home/runner/workspace/artifacts/bitrag/scheduler/logs";
-const WORKDIR_BASE: &str = "/home/runner/workspace/artifacts/bitrag/scheduler";
-const SERIAL_PATH: &str  = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.serial";
+const DEFAULT_SOCKET_PATH: &str  = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
+const DEFAULT_LOG_DIR:     &str  = "/home/runner/workspace/artifacts/bitrag/scheduler/logs";
+const DEFAULT_WORKDIR_BASE: &str = "/home/runner/workspace/artifacts/bitrag/scheduler";
+const DEFAULT_SERIAL_PATH: &str  = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.serial";
 const MAX_PARALLEL: usize = 5;
+
+static SOCKET_PATH:   OnceLock<String> = OnceLock::new();
+static LOG_DIR:       OnceLock<String> = OnceLock::new();
+static WORKDIR_BASE:  OnceLock<String> = OnceLock::new();
+static SERIAL_PATH:   OnceLock<String> = OnceLock::new();
+
+fn socket_path()   -> &'static str { SOCKET_PATH.get().map(|s| s.as_str()).unwrap_or(DEFAULT_SOCKET_PATH) }
+fn log_dir()       -> &'static str { LOG_DIR.get().map(|s| s.as_str()).unwrap_or(DEFAULT_LOG_DIR) }
+fn workdir_base()  -> &'static str { WORKDIR_BASE.get().map(|s| s.as_str()).unwrap_or(DEFAULT_WORKDIR_BASE) }
+fn serial_path()   -> &'static str { SERIAL_PATH.get().map(|s| s.as_str()).unwrap_or(DEFAULT_SERIAL_PATH) }
 
 #[derive(Clone, Debug, PartialEq)]
 enum JobState {
@@ -78,12 +89,12 @@ type Owners = Arc<Mutex<HashMap<String, Owner>>>;
 
 /// scheduler.serial を読み込んでインクリメント（u8 wrapping）し保存、新しい値を返す
 fn load_and_increment_serial() -> u8 {
-    let current: u8 = fs::read_to_string(SERIAL_PATH)
+    let current: u8 = fs::read_to_string(serial_path())
         .ok()
         .and_then(|s| s.trim().parse::<u8>().ok())
         .unwrap_or(0);
     let next = current.wrapping_add(1);
-    let _ = fs::write(SERIAL_PATH, format!("{}", next));
+    let _ = fs::write(serial_path(), format!("{}", next));
     next
 }
 
@@ -154,10 +165,15 @@ fn update_execute_file(work_dir: &str, exit_code: Option<i32>, failed: bool) {
 }
 
 fn main() {
+    if let Ok(v) = env::var("SCHED_SOCKET")  { let _ = SOCKET_PATH.set(v); }
+    if let Ok(v) = env::var("SCHED_LOG_DIR") { let _ = LOG_DIR.set(v); }
+    if let Ok(v) = env::var("SCHED_SERIAL")  { let _ = SERIAL_PATH.set(v); }
+    if let Ok(v) = env::var("SCHED_WORKDIR_BASE") { let _ = WORKDIR_BASE.set(v); }
+
     let _guard = CascadeGuard::new();
 
-    let _ = fs::remove_file(SOCKET_PATH);
-    fs::create_dir_all(LOG_DIR).unwrap();
+    let _ = fs::remove_file(socket_path());
+    fs::create_dir_all(log_dir()).unwrap();
 
     let serial = load_and_increment_serial();
     eprintln!("[bitrag-sched] セッションシリアル: {:03}", serial);
@@ -281,8 +297,9 @@ fn main() {
     let (quit_tx, quit_rx) = mpsc::channel::<()>();
 
     // ── ソケット受付（別スレッドで待機） ────────────────────────────────────
-    let listener = UnixListener::bind(SOCKET_PATH).expect("socket bind 失敗");
-    println!("[bitrag-sched] 起動 socket={SOCKET_PATH}  logs={LOG_DIR}");
+    let sp = socket_path();
+    let listener = UnixListener::bind(sp).expect("socket bind 失敗");
+    println!("[bitrag-sched] 起動 socket={}  logs={}", sp, log_dir());
     println!("[bitrag-sched] 並列数={MAX_PARALLEL}  serial={:03}  qsub / qstat / qlog で操作", serial);
 
     thread::spawn(move || {
@@ -406,7 +423,7 @@ fn handle_client(
                     let _ = writeln!(writer, "ERR invalid --cwd '{}': must be an absolute path", p);
                     continue;
                 }
-                None => WORKDIR_BASE.to_string(),
+                None => workdir_base().to_string(),
             };
 
             let id = {
@@ -414,7 +431,7 @@ fn handle_client(
                 *c += 1;
                 *c
             };
-            let log_path = format!("{LOG_DIR}/job-{id:04}.log");
+            let log_path = format!("{}/job-{id:04}.log", log_dir());
 
             let work_dir = match create_work_dir(serial, owner.as_deref(), id, &base_dir) {
                 Ok(p) => p,
@@ -542,7 +559,7 @@ fn handle_client(
         } else if trimmed == "QUIT" {
             let _ = writeln!(writer, "OK");
             eprintln!("[bitrag-sched] 停止します");
-            let _ = fs::remove_file(SOCKET_PATH);
+            let _ = fs::remove_file(socket_path());
             let _ = quit_tx.send(());
             break;
 

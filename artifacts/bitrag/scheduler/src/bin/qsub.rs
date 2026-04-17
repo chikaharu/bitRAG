@@ -6,11 +6,18 @@
 //   qsub --after 1 2 node foo.mjs           ← ジョブ1,2完了後に実行
 //   qsub --owner myexp node foo.mjs         ← オーナーに紐づけて投入
 //   qsub --owner myexp --after 1 2 node foo.mjs
+//
+// SCHED_SOCKET 環境変数で接続先ソケットを上書き可能（qclone のリーフ指定に使用）
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 
-const SOCKET_PATH: &str = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
+const DEFAULT_SOCKET_PATH: &str =
+    "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
+
+fn effective_socket_path() -> String {
+    std::env::var("SCHED_SOCKET").unwrap_or_else(|_| DEFAULT_SOCKET_PATH.to_string())
+}
 
 /// パスをパーセントエンコードする（%→%25, スペース→%20）
 fn encode_path(path: &str) -> String {
@@ -31,11 +38,11 @@ fn main() {
         .map(|p| encode_path(&p.to_string_lossy()))
         .unwrap_or_else(|_| encode_path("/tmp"));
 
-    // --owner と --after を含めてそのままデーモンに渡す（--cwd を追加）
     let cmd = args.join(" ");
+    let sp  = effective_socket_path();
 
-    let mut stream = UnixStream::connect(SOCKET_PATH).unwrap_or_else(|_| {
-        eprintln!("エラー: デーモンに接続できません (socket={SOCKET_PATH})");
+    let mut stream = UnixStream::connect(&sp).unwrap_or_else(|_| {
+        eprintln!("エラー: デーモンに接続できません (socket={})", sp);
         eprintln!("先に  ./start.sh  でデーモンを起動してください");
         std::process::exit(1);
     });

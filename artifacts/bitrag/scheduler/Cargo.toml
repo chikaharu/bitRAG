@@ -3,6 +3,9 @@ name = "bitrag-scheduler"
 version = "0.1.0"
 edition = "2021"
 
+[dependencies]
+libc = "0.2"
+
 [[bin]]
 name = "bitrag-sched"
 path = "src/bin/daemon.rs"
@@ -38,3 +41,7 @@ path = "src/bin/qbind.rs"
 [[bin]]
 name = "qworkdir"
 path = "src/bin/qworkdir.rs"
+
+[[bin]]
+name = "qclone"
+path = "src/bin/qclone.rs"
