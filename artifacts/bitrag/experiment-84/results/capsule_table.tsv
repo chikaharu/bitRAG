@@ -1,6 +1,0 @@
-target	buggy_pc	gold_pc	xnor_l1	xnor_match	buggy_stub_ok	gold_stub_ok	buggy_hex_prefix	gold_hex_prefix
-type-ascription	482	512	528	496	true	true	127a6527536d6090	e3210b134588c297
-type-check-defaults	516	466	516	508	true	true	85acd165b6eb45b2	a2b57675c24e40f3
-type-unsatisfiable	502	504	554	470	true	true	43e6098799883394	be28a9fc7c1f590c
-typeid-consistency	518	472	520	504	true	true	074902beca8bcdd4	ebbfaf6e70800b09
-verbose	518	390	520	504	true	true	edb74f2c2448d231	2c19006086193087
