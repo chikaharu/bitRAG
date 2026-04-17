@@ -1,4 +1,0 @@
-repair_spectrum
-type-ascription
-type-check-defaults
-verbose
