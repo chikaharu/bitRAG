@@ -1,6 +1,8 @@
 # Anonymized Kernel Review Report (pr)
 # scope: 成果と社会的意義の比喩表現
 # fallback_no_filter: true
+# lang_mix: en=0.587 ja=0.000 zh=0.000 other=0.413
+# primary_lang: en
 
 eeh_force_recover_write() and pnv_eeh_ei_write() copy raw userspace
 

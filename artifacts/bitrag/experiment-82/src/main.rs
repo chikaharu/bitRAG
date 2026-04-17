@@ -1100,8 +1100,68 @@ fn language_mix(text: &str) -> (f64, f64, f64, f64) {
     )
 }
 
-// 戻り値: (report_text, body_lang_mix). body_lang_mix はヘッダ行/CSV/PNG 間で
-// 一貫した指標とするため、本文のみ (ヘッダ除く) から算出した en/ja/zh/other 比率。
+// 主言語ラベル推定。CJK 統合漢字は en/ja/zh 単独では判別不能なため、
+// (1) かな存在比、(2) 簡体字に特徴的なシグネチャ語の出現密度 を組合せて、
+// zh バケット (=漢字) の帰属を ja/zh に振り分けてからスコアリングする。
+// 戻り値: 例 "ja", "zh", "ja+en" (近接スコアの混合表記)。
+fn primary_lang(text: &str, mix: (f64, f64, f64, f64)) -> String {
+    let (en, ja_kana, zh_han, other) = mix;
+    // 簡体字に特徴的で日本語ではほぼ使われない字 (カウントは部分集合だが密度シグナル)
+    const ZH_SIG: &[char] = &[
+        '你', '们', '个', '没', '这', '么', '吗', '呢', '哪', '啊', '说', '让',
+        '吧', '俩', '咱', '过', '为', '问', '别', '还', '给', '从', '应', '们',
+    ];
+    let mut sig = 0u64;
+    let mut han = 0u64;
+    let mut kana = 0u64;
+    for c in text.chars() {
+        let cp = c as u32;
+        if (0x4E00..=0x9FFF).contains(&cp)
+            || (0x3400..=0x4DBF).contains(&cp)
+            || (0xF900..=0xFAFF).contains(&cp)
+        {
+            han += 1;
+            if ZH_SIG.contains(&c) {
+                sig += 1;
+            }
+        } else if (0x3040..=0x309F).contains(&cp) || (0x30A0..=0x30FF).contains(&cp) {
+            kana += 1;
+        }
+    }
+    // 漢字に対する簡体字シグネチャ密度
+    let sig_density = if han > 0 { sig as f64 / han as f64 } else { 0.0 };
+    // しきい値: シグネチャが漢字 100 字あたり 1 字 (= 1%) 以上で zh 寄与とみなす
+    let zh_attr = if sig_density >= 0.01 {
+        zh_han
+    } else if kana > 0 {
+        // かな共起があれば漢字は日本語と推定
+        0.0
+    } else if han > 0 && ja_kana == 0.0 {
+        // かな皆無 + 漢字あり: シグネチャ無しでも控えめに zh 帰属
+        zh_han * 0.5
+    } else {
+        0.0
+    };
+    let ja_attr = (ja_kana + (zh_han - zh_attr)).max(0.0);
+    let scores = [("en", en), ("ja", ja_attr), ("zh", zh_attr), ("other", other)];
+    let mut sorted = scores.to_vec();
+    sorted.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let top = sorted[0];
+    let second = sorted[1];
+    if top.1 <= 0.0 {
+        return "unknown".to_string();
+    }
+    // 二位が一位の 70% 以上かつ絶対値 0.15 以上であれば mixed 表記
+    if second.1 >= top.1 * 0.7 && second.1 >= 0.15 && second.0 != "other" && top.0 != "other" {
+        format!("{}+{}", top.0, second.0)
+    } else {
+        top.0.to_string()
+    }
+}
+
+// 戻り値: (report_text, body_lang_mix, primary_lang_label). body_lang_mix と
+// primary_lang_label はヘッダ行/CSV/PNG 間で一貫した指標とするため、本文のみ
+// (ヘッダ除く) から算出する。
 fn stakeholder_report(
     stakeholder: &str,
     descr: &str,
@@ -1109,7 +1169,7 @@ fn stakeholder_report(
     fps: &[u64],
     idf2: &[u64; 64],
     fictional: &[String],
-) -> (String, (f64, f64, f64, f64)) {
+) -> (String, (f64, f64, f64, f64), String) {
     let q = format!("kernel review patch fix {} ", stakeholder);
     let q_fp = ngram4_bits(&q);
     let collect = |use_filter: bool| -> Vec<(String, u64)> {
@@ -1146,12 +1206,14 @@ fn stakeholder_report(
     }
     let mix = language_mix(&body);
     let (en, ja, zh, ot) = mix;
+    let plang = primary_lang(&body, mix);
     let header = format!(
         "# Anonymized Kernel Review Report ({})\n# scope: {}\n# fallback_no_filter: {}\n\
-         # lang_mix: en={:.3} ja={:.3} zh={:.3} other={:.3}\n\n",
-        stakeholder, descr, fallback_used, en, ja, zh, ot
+         # lang_mix: en={:.3} ja={:.3} zh={:.3} other={:.3}\n\
+         # primary_lang: {}\n\n",
+        stakeholder, descr, fallback_used, en, ja, zh, ot, plang
     );
-    (format!("{header}{body}\n"), mix)
+    (format!("{header}{body}\n"), mix, plang)
 }
 
 fn compress(text: &str, ratio_pct: u32, idf2: &[u64; 64]) -> String {
@@ -1394,7 +1456,7 @@ fn plot_grouped_bars(
 // stakeholder × (cleansing, scope) 行ごとに en/ja/zh/other を縦に積む積み上げ棒。
 fn plot_language_mix(
     path: &str,
-    rows: &[(String, String, String, f64, f64, f64, f64)],
+    rows: &[(String, String, String, f64, f64, f64, f64, String)],
 ) {
     if rows.is_empty() {
         return;
@@ -1414,7 +1476,7 @@ fn plot_language_mix(
     let c_ja = RGBColor(220, 80, 100);
     let c_zh = RGBColor(240, 180, 60);
     let c_ot = RGBColor(160, 160, 160);
-    for (i, (_, _, _, en, ja, zh, ot)) in rows.iter().enumerate() {
+    for (i, (_, _, _, en, ja, zh, ot, _)) in rows.iter().enumerate() {
         let mut base = 0.0_f64;
         for (val, color) in [(*en, &c_en), (*ja, &c_ja), (*zh, &c_zh), (*ot, &c_ot)] {
             let top = base + val;
@@ -1489,10 +1551,11 @@ fn write_compressed_for(
     fictional: &[String],
     cleansing_tag: &str,
     scope_tag: &str,
-) -> Vec<(String, String, String, f64, f64, f64, f64)> {
+) -> Vec<(String, String, String, f64, f64, f64, f64, String)> {
     let mut mix_rows = Vec::new();
     for (sk, descr) in STAKEHOLDERS {
-        let (r, (en, ja, zh, ot)) = stakeholder_report(sk, descr, docs, fps, idf2, fictional);
+        let (r, (en, ja, zh, ot), plang) =
+            stakeholder_report(sk, descr, docs, fps, idf2, fictional);
         mix_rows.push((
             cleansing_tag.to_string(),
             scope_tag.to_string(),
@@ -1501,6 +1564,7 @@ fn write_compressed_for(
             ja,
             zh,
             ot,
+            plang,
         ));
         fs::write(
             format!("{ROOT}/reports/{cleansing_tag}_{scope_tag}_{sk}.txt"),
@@ -1806,7 +1870,7 @@ fn cmd_pipeline() {
         let mut by_ratio_xnor: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         let mut by_ratio_cyc: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         for (sk, descr) in STAKEHOLDERS {
-            let (r0, _mix) = stakeholder_report(sk, descr, &with_v, &fps_with, &idf2_with, &global_fic);
+            let (r0, _mix, _plang) = stakeholder_report(sk, descr, &with_v, &fps_with, &idf2_with, &global_fic);
             let f0 = ngram4_bits(&r0);
             for &ratio in RATIOS {
                 let c = compress(&r0, ratio, &idf2_with);
@@ -1849,7 +1913,7 @@ fn cmd_pipeline() {
     }
 
     // 4条件 (cleansing × scope) 全てのレポートと圧縮
-    let mut mix_all: Vec<(String, String, String, f64, f64, f64, f64)> = Vec::new();
+    let mut mix_all: Vec<(String, String, String, f64, f64, f64, f64, String)> = Vec::new();
     mix_all.extend(write_compressed_for(
         &with_v, &fps_with, &idf2_with, &global_fic, "cwith", "whole",
     ));
@@ -1880,10 +1944,10 @@ fn cmd_pipeline() {
 
     // 言語混合比 CSV と stacked bar 可視化
     {
-        let mut csv = String::from("cleansing,scope,stakeholder,en,ja,zh,other\n");
-        for (c, sc, sk, en, ja, zh, ot) in &mix_all {
+        let mut csv = String::from("cleansing,scope,stakeholder,en,ja,zh,other,primary_lang\n");
+        for (c, sc, sk, en, ja, zh, ot, pl) in &mix_all {
             csv.push_str(&format!(
-                "{c},{sc},{sk},{en:.4},{ja:.4},{zh:.4},{ot:.4}\n"
+                "{c},{sc},{sk},{en:.4},{ja:.4},{zh:.4},{ot:.4},{pl}\n"
             ));
         }
         fs::write(format!("{ROOT}/reports/language_mix.csv"), csv).unwrap();

@@ -4,8 +4,10 @@
 
 # fallback_no_filter: false
 
-+#include <linux/debugfs.
+# lang_mix: en=0.
 
-@@ -1392,6 +1554,123 @@ static int ad9910_debugfs_reg_access(struct iio_dev *indio_dev,
+673 ja=0.
 
-return ad9910_debugfs_reg_write(st, high32, reg, writeval);
+000 zh=0.
+
+000 other=0.

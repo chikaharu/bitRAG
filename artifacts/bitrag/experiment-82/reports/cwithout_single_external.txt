@@ -1,6 +1,8 @@
 # Anonymized Kernel Review Report (external)
 # scope: 技術詳細を抑え合意点と公開済み事実のみ
 # fallback_no_filter: false
+# lang_mix: en=0.587 ja=0.000 zh=0.000 other=0.413
+# primary_lang: en
 
 eeh_force_recover_write() and pnv_eeh_ei_write() copy raw userspace
 

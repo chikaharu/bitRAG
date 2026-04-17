@@ -4,8 +4,10 @@
 
 # fallback_no_filter: false
 
-bytes into fixed stack buffers with simple_write_to_buffer() and then
+# lang_mix: en=0.
 
-NUL-terminated and sscanf() can read past the end of the stack buffer.
+640 ja=0.
 
--	p += sprintf(p, "\nTotal packet count::    ideal %d      "
+000 zh=0.
+
+000 other=0.

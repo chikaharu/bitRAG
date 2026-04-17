@@ -1,6 +1,8 @@
 # Anonymized Kernel Review Report (technical)
 # scope: コード片・API名・引数名
 # fallback_no_filter: false
+# lang_mix: en=0.567 ja=0.000 zh=0.000 other=0.433
+# primary_lang: en
 
 When RAM is enabled, the DDS profile parameters (frequency, phase,
 

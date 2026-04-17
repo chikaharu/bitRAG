@@ -4,8 +4,10 @@
 
 # fallback_no_filter: true
 
-eeh_force_recover_write() and pnv_eeh_ei_write() copy raw userspace
+# lang_mix: en=0.
 
-bytes into fixed stack buffers with simple_write_to_buffer() and then
+587 ja=0.
 
-pass those buffers straight to sscanf().
+000 zh=0.
+
+000 other=0.

@@ -1,6 +1,8 @@
 # Anonymized Kernel Review Report (technical)
 # scope: コード片・API名・引数名
 # fallback_no_filter: false
+# lang_mix: en=0.635 ja=0.000 zh=0.000 other=0.365
+# primary_lang: en
 
 eeh_force_recover_write() and pnv_eeh_ei_write() copy raw userspace
 

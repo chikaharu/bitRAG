@@ -4,8 +4,10 @@
 
 # fallback_no_filter: false
 
-When RAM is enabled, the DDS profile parameters (frequency, phase,
+# lang_mix: en=0.
 
-cache (reg_profile[]) since the profile registers are repurposed for RAM
+567 ja=0.
 
-2 files changed, 324 insertions(+), 6 deletions(-)
+000 zh=0.
+
+000 other=0.
