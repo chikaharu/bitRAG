@@ -890,34 +890,108 @@ const STAKEHOLDERS: &[(&str, &str)] = &[
     ("internal_pr", "進捗の社内アピール調"),
 ];
 
+// 英 / 日 / 中 の語彙を融合した stakeholder 別フィルタ。
+// EXCLUDE 系 (external) は any-hit を否定、INCLUDE 系は any-hit を採択。
+// 日本語/中国語は to_lowercase の影響を受けないので原文一致で判定する。
+const LEX_EXTERNAL_NG: &[&str] = &[
+    // en
+    "todo", "fixme", "hack", "wtf", "broken",
+    // ja
+    "未対応", "暫定", "やっつけ", "握り潰", "バグ",
+    // zh
+    "待办", "未修", "凑合", "黑魔法", "缺陷",
+];
+const LEX_INTERNAL_OK: &[&str] = &[
+    // en
+    "fix", "patch", "bug", "issue", "todo",
+    // ja
+    "修正", "対応", "障害", "不具合", "課題",
+    // zh
+    "修复", "补丁", "缺陷", "问题", "待办",
+];
+const LEX_PR_OK: &[&str] = &[
+    // en
+    "improve", "better", "fast", "safe", "stable",
+    // ja
+    "改善", "向上", "高速", "安全", "安定",
+    // zh
+    "改进", "提升", "高速", "安全", "稳定",
+];
+const LEX_TECHNICAL_OK: &[&str] = &[
+    // en / 記号
+    "(", "->", "::", "struct", "ret",
+    // ja
+    "関数", "引数", "構造体", "戻り値", "実装",
+    // zh
+    "函数", "参数", "结构体", "返回", "实现",
+];
+const LEX_INTERNAL_PR_OK: &[&str] = &[
+    // en
+    "done", "merge", "ack", "review", "ship",
+    // ja
+    "完了", "マージ", "承認", "レビュー", "出荷",
+    // zh
+    "完成", "合并", "确认", "评审", "发布",
+];
+
+fn contains_any(sentence_lc: &str, sentence_raw: &str, lex: &[&str]) -> bool {
+    lex.iter().any(|kw| {
+        // ASCII 語彙は小文字化済み文字列で比較。CJK は原文で比較。
+        if kw.is_ascii() {
+            sentence_lc.contains(*kw)
+        } else {
+            sentence_raw.contains(*kw)
+        }
+    })
+}
+
 fn lexicon_filter(stakeholder: &str, sentence: &str) -> bool {
-    let s = sentence.to_lowercase();
+    let s_lc = sentence.to_lowercase();
     match stakeholder {
-        "external" => !s.contains("todo") && !s.contains("fixme") && !s.contains("hack"),
-        "internal" => s.contains("fix")
-            || s.contains("patch")
-            || s.contains("bug")
-            || s.contains("issue")
-            || s.contains("todo"),
-        "pr" => s.contains("improve")
-            || s.contains("better")
-            || s.contains("fast")
-            || s.contains("safe")
-            || s.contains("stable"),
-        "technical" => s.contains("(")
-            || s.contains("->")
-            || s.contains("::")
-            || s.contains("struct")
-            || s.contains("ret"),
-        "internal_pr" => s.contains("done")
-            || s.contains("merge")
-            || s.contains("ack")
-            || s.contains("review")
-            || s.contains("ship"),
+        "external" => !contains_any(&s_lc, sentence, LEX_EXTERNAL_NG),
+        "internal" => contains_any(&s_lc, sentence, LEX_INTERNAL_OK),
+        "pr" => contains_any(&s_lc, sentence, LEX_PR_OK),
+        "technical" => contains_any(&s_lc, sentence, LEX_TECHNICAL_OK),
+        "internal_pr" => contains_any(&s_lc, sentence, LEX_INTERNAL_PR_OK),
         _ => true,
     }
 }
 
+// 文字を 4 系統に分類: en (ASCII letters) / ja (Hiragana, Katakana) /
+// zh (Bopomofo 等を含む CJK 統合漢字) / other (記号, 数字, etc.)
+// 注: 漢字単独で日中の判別は不可能なため、CJK 統合漢字は zh 側にカウントしつつ
+//     ja カナ存在で日本語色を、純漢字で中国語色を表現する近似指標とする。
+fn language_mix(text: &str) -> (f64, f64, f64, f64) {
+    let mut en = 0u64;
+    let mut ja = 0u64;
+    let mut zh = 0u64;
+    let mut other = 0u64;
+    for c in text.chars() {
+        let cp = c as u32;
+        if c.is_ascii_alphabetic() {
+            en += 1;
+        } else if (0x3040..=0x309F).contains(&cp) || (0x30A0..=0x30FF).contains(&cp) {
+            ja += 1;
+        } else if (0x4E00..=0x9FFF).contains(&cp)
+            || (0x3400..=0x4DBF).contains(&cp)
+            || (0xF900..=0xFAFF).contains(&cp)
+        {
+            zh += 1;
+        } else {
+            other += 1;
+        }
+    }
+    let total = (en + ja + zh + other).max(1) as f64;
+    (
+        en as f64 / total,
+        ja as f64 / total,
+        zh as f64 / total,
+        other as f64 / total,
+    )
+}
+
+// 戻り値: (report_text, body_lang_mix). body_lang_mix はヘッダ行/CSV/PNG 間で
+// 一貫した指標とするため、本文のみ (ヘッダ除く) から算出した en/ja/zh/other 比率。
 fn stakeholder_report(
     stakeholder: &str,
     descr: &str,
@@ -925,7 +999,7 @@ fn stakeholder_report(
     fps: &[u64],
     idf2: &[u64; 64],
     fictional: &[String],
-) -> String {
+) -> (String, (f64, f64, f64, f64)) {
     let q = format!("kernel review patch fix {} ", stakeholder);
     let q_fp = ngram4_bits(&q);
     let collect = |use_filter: bool| -> Vec<(String, u64)> {
@@ -953,10 +1027,6 @@ fn stakeholder_report(
         fallback_used = true;
     }
     let pick: Vec<String> = all.into_iter().take(20).map(|(s, _)| s).collect();
-    let header = format!(
-        "# Anonymized Kernel Review Report ({})\n# scope: {}\n# fallback_no_filter: {}\n\n",
-        stakeholder, descr, fallback_used
-    );
     let mut body = pick.join("\n\n");
     if body.trim().is_empty() {
         body.push_str("(no extractable sentences in this corpus subset)");
@@ -964,7 +1034,14 @@ fn stakeholder_report(
     if let Some(g) = fictional.first() {
         body.push_str(&format!("\n\n[fictional-anchor:{}]", g));
     }
-    format!("{header}{body}\n")
+    let mix = language_mix(&body);
+    let (en, ja, zh, ot) = mix;
+    let header = format!(
+        "# Anonymized Kernel Review Report ({})\n# scope: {}\n# fallback_no_filter: {}\n\
+         # lang_mix: en={:.3} ja={:.3} zh={:.3} other={:.3}\n\n",
+        stakeholder, descr, fallback_used, en, ja, zh, ot
+    );
+    (format!("{header}{body}\n"), mix)
 }
 
 fn compress(text: &str, ratio_pct: u32, idf2: &[u64; 64]) -> String {
@@ -1143,6 +1220,63 @@ fn plot_grouped_bars(
     }
 }
 
+// stakeholder × (cleansing, scope) 行ごとに en/ja/zh/other を縦に積む積み上げ棒。
+fn plot_language_mix(
+    path: &str,
+    rows: &[(String, String, String, f64, f64, f64, f64)],
+) {
+    if rows.is_empty() {
+        return;
+    }
+    let n = rows.len();
+    let w = (n as u32 * 36 + 80).max(400);
+    let area = BitMapBackend::new(path, (w, 360)).into_drawing_area();
+    area.fill(&WHITE).unwrap();
+    let mut chart = ChartBuilder::on(&area)
+        .margin(10)
+        .x_label_area_size(0)
+        .y_label_area_size(0)
+        .build_cartesian_2d(0..n, 0.0_f64..1.05)
+        .unwrap();
+    chart.configure_mesh().disable_mesh().draw().unwrap();
+    let c_en = RGBColor(70, 130, 200);
+    let c_ja = RGBColor(220, 80, 100);
+    let c_zh = RGBColor(240, 180, 60);
+    let c_ot = RGBColor(160, 160, 160);
+    for (i, (_, _, _, en, ja, zh, ot)) in rows.iter().enumerate() {
+        let mut base = 0.0_f64;
+        for (val, color) in [(*en, &c_en), (*ja, &c_ja), (*zh, &c_zh), (*ot, &c_ot)] {
+            let top = base + val;
+            chart
+                .draw_series(std::iter::once(Rectangle::new(
+                    [(i, base), (i + 1, top)],
+                    color.filled(),
+                )))
+                .unwrap();
+            base = top;
+        }
+    }
+    // 簡易レジェンド: 右上に色サンプル + ラベル文字
+    let style = ("sans-serif", 14).into_font();
+    for (k, (label, color)) in [
+        ("en", &c_en),
+        ("ja", &c_ja),
+        ("zh", &c_zh),
+        ("other", &c_ot),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(k, (l, c))| (k, (*l, *c)))
+    {
+        let y = 10 + (k as i32) * 18;
+        let _ = area.draw(&Rectangle::new(
+            [(10, y), (28, y + 12)],
+            color.filled(),
+        ));
+        let _ = area.draw(&Text::new(label.to_string(), (32, y), style.clone()));
+    }
+}
+
 // ── DOE ─────────────────────────────────────────────────────
 // 5因子: cleansing(2) × ratio(4) × model(4) × stakeholder(5) × scope(2)
 // 完全直交 (320 水準)。
@@ -1184,9 +1318,19 @@ fn write_compressed_for(
     fictional: &[String],
     cleansing_tag: &str,
     scope_tag: &str,
-) {
+) -> Vec<(String, String, String, f64, f64, f64, f64)> {
+    let mut mix_rows = Vec::new();
     for (sk, descr) in STAKEHOLDERS {
-        let r = stakeholder_report(sk, descr, docs, fps, idf2, fictional);
+        let (r, (en, ja, zh, ot)) = stakeholder_report(sk, descr, docs, fps, idf2, fictional);
+        mix_rows.push((
+            cleansing_tag.to_string(),
+            scope_tag.to_string(),
+            (*sk).to_string(),
+            en,
+            ja,
+            zh,
+            ot,
+        ));
         fs::write(
             format!("{ROOT}/reports/{cleansing_tag}_{scope_tag}_{sk}.txt"),
             &r,
@@ -1203,6 +1347,7 @@ fn write_compressed_for(
             .unwrap();
         }
     }
+    mix_rows
 }
 
 fn cmd_pipeline() {
@@ -1416,7 +1561,7 @@ fn cmd_pipeline() {
         let mut by_ratio_xnor: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         let mut by_ratio_cyc: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         for (sk, descr) in STAKEHOLDERS {
-            let r0 = stakeholder_report(sk, descr, &with_v, &fps_with, &idf2_with, &global_fic);
+            let (r0, _mix) = stakeholder_report(sk, descr, &with_v, &fps_with, &idf2_with, &global_fic);
             let f0 = ngram4_bits(&r0);
             for &ratio in RATIOS {
                 let c = compress(&r0, ratio, &idf2_with);
@@ -1459,31 +1604,49 @@ fn cmd_pipeline() {
     }
 
     // 4条件 (cleansing × scope) 全てのレポートと圧縮
-    write_compressed_for(&with_v, &fps_with, &idf2_with, &global_fic, "cwith", "whole");
-    write_compressed_for(
+    let mut mix_all: Vec<(String, String, String, f64, f64, f64, f64)> = Vec::new();
+    mix_all.extend(write_compressed_for(
+        &with_v, &fps_with, &idf2_with, &global_fic, "cwith", "whole",
+    ));
+    mix_all.extend(write_compressed_for(
         &without_v,
         &fps_without,
         &idf2_without,
         &global_fic,
         "cwithout",
         "whole",
-    );
-    write_compressed_for(
+    ));
+    mix_all.extend(write_compressed_for(
         &with_single,
         &fps_with_single,
         &idf2_with_single,
         &global_fic,
         "cwith",
         "single",
-    );
-    write_compressed_for(
+    ));
+    mix_all.extend(write_compressed_for(
         &without_single,
         &fps_without_single,
         &idf2_without_single,
         &global_fic,
         "cwithout",
         "single",
-    );
+    ));
+
+    // 言語混合比 CSV と stacked bar 可視化
+    {
+        let mut csv = String::from("cleansing,scope,stakeholder,en,ja,zh,other\n");
+        for (c, sc, sk, en, ja, zh, ot) in &mix_all {
+            csv.push_str(&format!(
+                "{c},{sc},{sk},{en:.4},{ja:.4},{zh:.4},{ot:.4}\n"
+            ));
+        }
+        fs::write(format!("{ROOT}/reports/language_mix.csv"), csv).unwrap();
+        plot_language_mix(
+            &format!("{ROOT}/reports/language_mix.png"),
+            &mix_all,
+        );
+    }
 
     // 完全 DOE plan
     let plan = full_doe_plan();
