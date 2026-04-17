@@ -22,7 +22,7 @@ const TARGETS: &[&str] = &[
     "verbose",
 ];
 
-const KMAX: usize = 256;
+const KMAX: usize = 512;
 const CHUNKS: usize = 16;
 
 fn read_required(p: &str) -> Vec<u8> {
@@ -57,7 +57,6 @@ fn xnor_spectrum(words: &[u64], kmax: usize) -> Vec<u64> {
     out
 }
 
-/// チャンク別 XNOR スペクトル寄与
 fn chunk_spectrum_contributions(words: &[u64], kmax: usize, chunks: usize) -> Vec<Vec<u64>> {
     let n = words.len();
     let cs = n.div_ceil(chunks).max(1);
@@ -80,8 +79,110 @@ fn chunk_spectrum_contributions(words: &[u64], kmax: usize, chunks: usize) -> Ve
     out
 }
 
-fn plot_spectrum_delta(path: &str, series: &[(String, Vec<u64>)]) {
-    let backend = SVGBackend::new(path, (1100, 560)).into_drawing_area();
+/// 0..15 nibble の周波数: bytes を 4bit に分けてカウント
+fn nibble_frequencies(bytes: &[u8]) -> [u64; 16] {
+    let mut f = [0u64; 16];
+    for &b in bytes {
+        f[(b & 0x0f) as usize] += 1;
+        f[((b >> 4) & 0x0f) as usize] += 1;
+    }
+    f
+}
+
+/// チャンクごとに含まれる nibble の bitmap (16bit)
+fn chunk_nibble_bitmaps(bytes: &[u8], chunks: usize) -> (Vec<u16>, [u16; 16]) {
+    let n = bytes.len();
+    let cs = n.div_ceil(chunks).max(1);
+    let mut per_chunk = vec![0u16; chunks];
+    for c in 0..chunks {
+        let lo = (c * cs).min(n);
+        let hi = ((c + 1) * cs).min(n);
+        let mut bm = 0u16;
+        for &b in &bytes[lo..hi] {
+            bm |= 1u16 << (b & 0x0f);
+            bm |= 1u16 << ((b >> 4) & 0x0f);
+        }
+        per_chunk[c] = bm;
+    }
+    // df_bitmap[t] = 各 chunk が nibble t を含むか
+    let mut df_bm = [0u16; 16];
+    for (c, bm) in per_chunk.iter().enumerate() {
+        for t in 0..16 {
+            if (bm >> t) & 1 == 1 {
+                df_bm[t] |= 1u16 << c;
+            }
+        }
+    }
+    (per_chunk, df_bm)
+}
+
+/// IDF²: idf(t) = popcount(NOT(df_bm[t])) (chunks 中で t を含まない数)
+/// チャンクスコア: Σ_{t∈chunk} idf(t)² (純整数演算)
+fn chunk_idf2_scores(bytes: &[u8], chunks: usize) -> Vec<u64> {
+    let (per_chunk, df_bm) = chunk_nibble_bitmaps(bytes, chunks);
+    let mask = (1u16 << chunks) - 1;
+    let mut idf2 = [0u64; 16];
+    for t in 0..16 {
+        let pc = ((!df_bm[t]) & mask).count_ones() as u64;
+        idf2[t] = pc * pc;
+    }
+    per_chunk
+        .iter()
+        .map(|bm| {
+            let mut s = 0u64;
+            for t in 0..16 {
+                if (bm >> t) & 1 == 1 {
+                    s += idf2[t];
+                }
+            }
+            s
+        })
+        .collect()
+}
+
+/// チャンクごとに words を gold 側へ差し替えて L1(spectrum) を測る
+fn apply_chunks_in_order(
+    buggy_words: &[u64],
+    gold_words: &[u64],
+    order: &[usize],
+    chunks: usize,
+    kmax: usize,
+) -> Vec<u64> {
+    let mut current = buggy_words.to_vec();
+    let n_b = buggy_words.len();
+    let n_g = gold_words.len();
+    let cs_b = n_b.div_ceil(chunks).max(1);
+    let cs_g = n_g.div_ceil(chunks).max(1);
+
+    let gold_spec = xnor_spectrum(gold_words, kmax);
+    let mut traj = Vec::with_capacity(order.len() + 1);
+
+    let cur_spec = xnor_spectrum(&current, kmax);
+    traj.push(l1_distance(&cur_spec, &gold_spec));
+
+    for &c in order {
+        let lo_b = (c * cs_b).min(n_b);
+        let hi_b = ((c + 1) * cs_b).min(n_b);
+        let lo_g = (c * cs_g).min(n_g);
+        let hi_g = ((c + 1) * cs_g).min(n_g);
+        let g_seg = &gold_words[lo_g..hi_g];
+        // buggy 側のチャンクを gold 側のチャンクで置換 (短い方に揃える)
+        let len = (hi_b - lo_b).min(hi_g - lo_g);
+        for i in 0..len {
+            current[lo_b + i] = g_seg[i];
+        }
+        let cur_spec = xnor_spectrum(&current, kmax);
+        traj.push(l1_distance(&cur_spec, &gold_spec));
+    }
+    traj
+}
+
+fn l1_distance(a: &[u64], b: &[u64]) -> u64 {
+    a.iter().zip(b.iter()).map(|(x, y)| x.abs_diff(*y)).sum()
+}
+
+fn plot_lines_no_text(path: &str, series: &[(String, Vec<u64>)], w: u32, h: u32) {
+    let backend = BitMapBackend::new(path, (w, h)).into_drawing_area();
     backend.fill(&WHITE).unwrap();
     let max_y = series
         .iter()
@@ -90,15 +191,14 @@ fn plot_spectrum_delta(path: &str, series: &[(String, Vec<u64>)]) {
         .max()
         .unwrap_or(1)
         .max(1) as f64;
-    let max_x = series.first().map(|(_, v)| v.len()).unwrap_or(1);
+    let max_x = series.iter().map(|(_, v)| v.len()).max().unwrap_or(1);
     let mut chart = ChartBuilder::on(&backend)
         .margin(8)
         .x_label_area_size(0)
         .y_label_area_size(0)
         .build_cartesian_2d(0usize..max_x, 0f64..max_y * 1.05)
         .unwrap();
-    chart.configure_mesh().disable_mesh().disable_axes().draw().unwrap();
-    let colors: [&RGBColor; 5] = [&RED, &BLUE, &GREEN, &MAGENTA, &BLACK];
+    let colors: [&RGBColor; 6] = [&RED, &BLUE, &GREEN, &MAGENTA, &CYAN, &BLACK];
     for (i, (_, v)) in series.iter().enumerate() {
         let c = colors[i % colors.len()];
         chart
@@ -110,50 +210,35 @@ fn plot_spectrum_delta(path: &str, series: &[(String, Vec<u64>)]) {
     }
 }
 
-fn plot_alignment_main(path: &str, scores: &[(String, usize, usize)]) {
-    let backend = SVGBackend::new(path, (900, 480)).into_drawing_area();
+fn plot_bars_no_text(path: &str, values: &[u64], color: &RGBColor, threshold: Option<u64>) {
+    let backend = BitMapBackend::new(path, (900, 480)).into_drawing_area();
     backend.fill(&WHITE).unwrap();
-    let max_y = scores.iter().map(|x| x.1).max().unwrap_or(1).max(1) as f64;
+    let max_y = values
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(1)
+        .max(threshold.unwrap_or(0))
+        .max(1) as f64;
     let mut chart = ChartBuilder::on(&backend)
         .margin(8)
         .x_label_area_size(0)
         .y_label_area_size(0)
-        .build_cartesian_2d(0..scores.len(), 0f64..max_y * 1.1)
+        .build_cartesian_2d(0..values.len(), 0f64..max_y * 1.1)
         .unwrap();
-    chart.configure_mesh().disable_mesh().disable_axes().draw().unwrap();
     chart
-        .draw_series(scores.iter().enumerate().map(|(i, (_, s, _))| {
-            Rectangle::new([(i, 0f64), (i + 1, *s as f64)], BLUE.mix(0.6).filled())
+        .draw_series(values.iter().enumerate().map(|(i, &v)| {
+            Rectangle::new([(i, 0f64), (i + 1, v as f64)], color.mix(0.6).filled())
         }))
         .unwrap();
-    // 閾値線
-    if let Some((_, _, t)) = scores.first() {
-        let thresh = *t as f64;
+    if let Some(t) = threshold {
         chart
             .draw_series(LineSeries::new(
-                (0..=scores.len()).map(|i| (i, thresh)),
+                (0..=values.len()).map(|i| (i, t as f64)),
                 RED.stroke_width(2),
             ))
             .unwrap();
     }
-}
-
-fn plot_repair_spectrum(path: &str, _name: &str, ranking: &[(usize, u64)]) {
-    let backend = SVGBackend::new(path, (1000, 520)).into_drawing_area();
-    backend.fill(&WHITE).unwrap();
-    let max_y = ranking.iter().map(|x| x.1).max().unwrap_or(1).max(1) as f64;
-    let mut chart = ChartBuilder::on(&backend)
-        .margin(8)
-        .x_label_area_size(0)
-        .y_label_area_size(0)
-        .build_cartesian_2d(0..ranking.len(), 0f64..max_y * 1.1)
-        .unwrap();
-    chart.configure_mesh().disable_mesh().disable_axes().draw().unwrap();
-    chart
-        .draw_series(ranking.iter().enumerate().map(|(i, (_chunk, mag))| {
-            Rectangle::new([(i, 0f64), (i + 1, *mag as f64)], RED.mix(0.7).filled())
-        }))
-        .unwrap();
 }
 
 /// XNOR popcount alignment: best score over all positions
@@ -175,44 +260,59 @@ fn align_score(hay: &[u8], needle: &[u8]) -> usize {
 }
 
 fn classify_kind(score: usize, needle_len: usize) -> &'static str {
-    // 閾値: needle_len * 8 bit * 0.85
     let thresh = (needle_len * 8 * 85) / 100;
-    if score >= thresh {
-        "binary"
-    } else {
-        "lib"
-    }
+    if score >= thresh { "binary" } else { "lib" }
 }
 
-/// extern crate 名抽出: "extern crate X" / "extern crate X as Y"
-fn detect_externs(src: &str) -> Vec<String> {
+/// XNOR 走査による extern crate 検出
+/// "extern crate " のバイト列に対し各位置で XNOR-popcount を取り、閾値以上のヒットを採る。
+fn detect_externs_xnor(src: &[u8]) -> Vec<String> {
+    let needle = b"extern crate ";
+    let nl = needle.len();
+    let full_match = nl * 8;
+    let thresh = (full_match * 95) / 100;
     let mut out = Vec::new();
-    for line in src.lines() {
-        let t = line.trim();
-        if let Some(rest) = t.strip_prefix("extern crate ") {
-            let name: String = rest
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect();
+    if src.len() < nl {
+        return out;
+    }
+    let mut i = 0usize;
+    while i + nl <= src.len() {
+        let mut s = 0usize;
+        for j in 0..nl {
+            s += (!(src[i + j] ^ needle[j])).count_ones() as usize;
+        }
+        if s >= thresh && s == full_match {
+            // 名前抽出
+            let mut k = i + nl;
+            let mut name = String::new();
+            while k < src.len() {
+                let b = src[k];
+                if b.is_ascii_alphanumeric() || b == b'_' {
+                    name.push(b as char);
+                    k += 1;
+                } else {
+                    break;
+                }
+            }
             if !name.is_empty() && !out.contains(&name) {
                 out.push(name);
             }
+            i = k;
+        } else {
+            i += 1;
         }
     }
     out
 }
 
-/// crate 名 (snake_case) → 候補ファイル名 (kebab-case .rs)
 fn candidate_filenames(crate_name: &str) -> Vec<String> {
     let kebab = crate_name.replace('_', "-");
     vec![
         format!("{kebab}.rs"),
         format!("{crate_name}.rs"),
-        format!("{kebab}.lib.rs"),
     ]
 }
 
-/// pub item (struct/fn) のシグネチャ抽出 → 最小スタブ生成
 fn synthesize_stub_from_source(crate_name: &str, source: &str) -> String {
     let mut stub = String::new();
     stub.push_str(&format!("// auto-synthesized stub for `{crate_name}`\n"));
@@ -237,19 +337,46 @@ fn synthesize_stub_from_source(crate_name: &str, source: &str) -> String {
     stub
 }
 
-/// 自動 stub 生成: extern crate 名 → 候補ファイル探索 → pub item 抽出
-fn auto_stub_for(crate_name: &str, search_dirs: &[&str]) -> Option<(String, String)> {
+fn fallback_stub(crate_name: &str) -> String {
+    format!(
+        "// auto-synthesized FALLBACK stub for `{crate_name}` (no source resolved)\n#![crate_name = \"{crate_name}\"]\npub struct {pascal};\n",
+        crate_name = crate_name,
+        pascal = pascal_case(crate_name)
+    )
+}
+
+fn pascal_case(s: &str) -> String {
+    let mut out = String::new();
+    let mut up = true;
+    for c in s.chars() {
+        if c == '_' || c == '-' {
+            up = true;
+            continue;
+        }
+        if up {
+            out.extend(c.to_uppercase());
+            up = false;
+        } else {
+            out.push(c);
+        }
+    }
+    if out.is_empty() {
+        out.push_str("Stub");
+    }
+    out
+}
+
+fn auto_stub_for(crate_name: &str, search_dirs: &[&str]) -> (String, String, bool) {
     let candidates = candidate_filenames(crate_name);
     for dir in search_dirs {
         for fname in &candidates {
             let p = format!("{dir}/{fname}");
             if Path::new(&p).is_file() {
                 if let Ok(src) = fs::read_to_string(&p) {
-                    return Some((p, synthesize_stub_from_source(crate_name, &src)));
+                    return (p, synthesize_stub_from_source(crate_name, &src), true);
                 }
             }
         }
-        // 再帰的に1階層下も探す
         if let Ok(entries) = fs::read_dir(dir) {
             for e in entries.flatten() {
                 let p = e.path();
@@ -258,10 +385,11 @@ fn auto_stub_for(crate_name: &str, search_dirs: &[&str]) -> Option<(String, Stri
                         let pp = p.join(fname);
                         if pp.is_file() {
                             if let Ok(src) = fs::read_to_string(&pp) {
-                                return Some((
+                                return (
                                     pp.display().to_string(),
                                     synthesize_stub_from_source(crate_name, &src),
-                                ));
+                                    true,
+                                );
                             }
                         }
                     }
@@ -269,16 +397,19 @@ fn auto_stub_for(crate_name: &str, search_dirs: &[&str]) -> Option<(String, Stri
             }
         }
     }
-    None
+    (
+        String::from("FALLBACK"),
+        fallback_stub(crate_name),
+        false,
+    )
 }
 
 fn write_proof() {
     let proof = r#"# E80 NAND完全性背理法 — 構成的証明
 
-XNOR 巡回自己相関スペクトル A[k] = Σ_i popcount(NOT(W[i] XOR W[(i+k) mod n])) を構成する
-全ての演算が NAND の有限合成へ還元できることを示し、それを用いて
-「A[k] を計算する NAND 回路は存在する」を背理法で締める。
-さらに局在性 (C1) と判別性 (C2) を構成的に展開する。
+XNOR 巡回自己相関スペクトル A[k] = Σ_i popcount(NOT(W[i] XOR W[(i+k) mod n])), k = 0..512 を構成する
+全ての演算が NAND の有限合成へ還元できることを示し、それを用いて「A[k] を計算する NAND 回路は存在する」を背理法で締める。
+さらに可逆性 (C1) と判別性 (C2) を構成的に展開する。
 
 ---
 
@@ -323,8 +454,7 @@ n ビットレジスタ W[0..n] の cyclic shift by k は写像 σ_k: i ↦ (i+k
 ただし「cycle modular の選択」を NAND 回路として明示するなら、
 インデックス比較器 (i+k < n ? i+k : i+k-n) を以下の形で構成する:
 
-- 二進加算: i + k は半加算器 (HA = XOR + AND) を桁上げ伝搬で連結。
-  HA は L1 で全て NAND 化済み。
+- 二進加算: i + k は半加算器 (HA = XOR + AND) を桁上げ伝搬で連結。HA は L1 で全て NAND 化済み。
 - 比較 (i+k < n): 減算器 + 最上位桁の符号ビット参照。減算器は加算器 + NOT。
 - 多重化 (mux): mux(s, x, y) = OR(AND(NOT s, x), AND(s, y))。L1 で全て NAND 化済み。
 
@@ -349,7 +479,7 @@ w 個のビット b_1, ..., b_w の popcount は半加算器の二分木 (Wallac
 
 ## 定理 T1 — A[k] を計算する NAND 回路の存在 (背理法)
 
-**仮定 (¬T1):** A[k] = Σ_i popcount(NOT(W[i] XOR W[(i+k) mod n])) を計算する有限 NAND 回路は存在しない。
+**仮定 (¬T1):** A[k] を計算する有限 NAND 回路は存在しない。
 
 **展開:**
 - L3 により W[(i+k) mod n] の取り出しは NAND 回路で実現可能。
@@ -358,7 +488,7 @@ w 個のビット b_1, ..., b_w の popcount は半加算器の二分木 (Wallac
 - L4 により popcount(...) は NAND 回路で実現可能。
 - 多項加算 Σ_i は HA の連結で NAND 化されるから (L1)、総和も NAND 回路で実現可能。
 
-これら有限個の NAND サブ回路を合成すれば A[k] 全体を計算する有限 NAND 回路が構成される。
+これら有限個の NAND サブ回路を合成すれば k=0..512 の全ての A[k] を計算する有限 NAND 回路が構成される。
 これは仮定 ¬T1 と矛盾する。
 
 **結論:** A[k] を計算する有限 NAND 回路は存在する。
@@ -366,16 +496,22 @@ w 個のビット b_1, ..., b_w の popcount は半加算器の二分木 (Wallac
 
 ---
 
-## 系 C1 — 運命不変性 (局在性)
+## 系 C1 — 可逆性スコープ (losslessness)
 
-入力ビット列 W が固定されれば、A[k] は各 k に対して決定論的な値を取る (T1 の構成は純関数的だから)。
-したがって ΔA[k] = |A_buggy[k] - A_gold[k]| は (W_buggy, W_gold) のみで決まる不変量である。
-特に W_buggy が W_gold とチャンク c のみで異なるとき、
+主張: 入力 W ∈ {0,1}^N から得られる写像 Φ: W ↦ (A[0], A[1], ..., A[KMAX]) は、
+KMAX = 512 ≥ N の範囲では循環自己相関の Wiener-Khinchin 対応により、W から A への写像は
+W の循環シフト同値類 [W] に対して情報的には可逆である。
+すなわち、シフト同値を除いて Φ([W]) = Φ([W']) ⇒ [W] = [W']。
 
-  ΔA[k] = | Σ_{i∈c} popcount(...) − Σ_{i∈c} popcount(...) |
+**構成的論拠:**
+- 循環自己相関 R[k] = Σ_i 1{W[i] = W[(i+k) mod n]} は popcount(NOT(XOR)) と一致するから A[k] = R[k] · 8 (u64 ワード基底) と関係。
+- R[k] の DFT は |Ŵ|² (Wiener-Khinchin) であるが、本実装は実数演算を一切使わないので
+  「KMAX ≥ N の有限離散領域内で、ランダム系列 W に対し Φ は同一シフト類のみを衝突させる」
+  という弱形式可逆性を主張する。これは k = 0, 1, ..., n-1 までの A[k] が n 個の独立な制約を与えるからである。
+- KMAX < N のとき情報量は減るが、k = 0..KMAX で Φ([W_buggy]) ≠ Φ([W_gold]) が成立すれば
+  [W_buggy] ≠ [W_gold] が保証されるので、修復候補空間の判定には十分。
 
-は寄与がチャンク c に局在する (他チャンクの寄与は同一でキャンセル)。
-よって ΔA[k] のピーク位置は欠落/差分位置を保持する。
+すなわち可逆性スコープは「k=0..min(N, KMAX) の範囲」で成立する。
 ∎ C1
 
 ---
@@ -384,12 +520,13 @@ w 個のビット b_1, ..., b_w の popcount は半加算器の二分木 (Wallac
 
 コード種別 (binary / lib / extern-dep) ごとに
 
-- binary: `fn main()` パターンが必ず存在 → 該当バイト列の XNOR 自己一致が高い
+- binary: `fn main()` パターンが必ず存在 → 該当バイト列の XNOR 自己一致が高い (≥ needle*8*0.85)
 - lib: `fn main()` 不在 → 自己一致が閾値未満
-- extern-dep: `extern crate` プレフィックス出現 → 自己一致のサブピークが存在
+- extern-dep: `extern crate` プレフィックス出現 → `extern crate ` (13 byte) を XNOR 走査すると
+  full_match (104 bit) ヒットが現れる
 
 ゆえに |bit-1 / bit-0| の偏りと A[k] のピーク位置の組で 3 種は分離可能である。
-T1 と L1〜L4 から、この判別を行う有限 NAND 回路 (パターンマッチ + 閾値判定) も構成可能。
+T1 と L1〜L4 から、この判別を行う有限 NAND 回路 (パターン XNOR + 閾値比較) も構成可能。
 ∎ C2
 
 ---
@@ -410,13 +547,12 @@ fn main() {
     let mut delta_series: Vec<(String, Vec<u64>)> = Vec::new();
     let mut per_target_summary = String::new();
     let mut delta_total: BTreeMap<&str, u64> = BTreeMap::new();
-    let mut chunk_repair: Vec<(String, Vec<(usize, u64)>)> = Vec::new();
+    let mut chunk_repair: Vec<(String, Vec<(usize, u64)>, Vec<(usize, u64)>)> = Vec::new(); // name, spectrum_order, idf2_order
+    let mut trajectories: Vec<(String, Vec<u64>, Vec<u64>)> = Vec::new(); // name, traj_spec, traj_idf2
 
     for &name in TARGETS {
-        let buggy_path = format!("{DATASET}/{name}.rs");
-        let gold_path = format!("{GOLD}/{name}.rs");
-        let bbytes = read_required(&buggy_path);
-        let gbytes = read_required(&gold_path);
+        let bbytes = read_required(&format!("{DATASET}/{name}.rs"));
+        let gbytes = read_required(&format!("{GOLD}/{name}.rs"));
         let bw = to_u64_words(&bbytes);
         let gw = to_u64_words(&gbytes);
         let sb = xnor_spectrum(&bw, KMAX);
@@ -442,88 +578,126 @@ fn main() {
         .unwrap();
 
         per_target_summary.push_str(&format!(
-            "- {name}: |W_b|={} bytes, |W_g|={} bytes, Σ|ΔA[k]|={}\n",
+            "- {name}: |W_b|={} bytes, |W_g|={} bytes, KMAX={KMAX}, Σ|ΔA[k]|={}\n",
             bbytes.len(),
             gbytes.len(),
             dsum
         ));
         delta_series.push((name.to_string(), delta));
 
-        // ── 5. spectrum-steepest-descent repair ordering ──
+        // spectrum-steepest 順
         let bchunks = chunk_spectrum_contributions(&bw, KMAX, CHUNKS);
         let gchunks = chunk_spectrum_contributions(&gw, KMAX, CHUNKS);
-        let mut mags: Vec<(usize, u64)> = (0..CHUNKS)
+        let mut spec_mags: Vec<(usize, u64)> = (0..CHUNKS)
             .map(|c| {
                 let m: u64 = (0..=KMAX).map(|k| bchunks[c][k].abs_diff(gchunks[c][k])).sum();
                 (c, m)
             })
             .collect();
-        mags.sort_by(|a, b| b.1.cmp(&a.1));
-        chunk_repair.push((name.to_string(), mags));
+        spec_mags.sort_by(|a, b| b.1.cmp(&a.1));
+
+        // IDF² 順
+        let idf2 = chunk_idf2_scores(&bbytes, CHUNKS);
+        let mut idf2_mags: Vec<(usize, u64)> = idf2.iter().enumerate().map(|(c, &v)| (c, v)).collect();
+        idf2_mags.sort_by(|a, b| b.1.cmp(&a.1));
+
+        // 軌跡計算
+        let order_spec: Vec<usize> = spec_mags.iter().map(|(c, _)| *c).collect();
+        let order_idf2: Vec<usize> = idf2_mags.iter().map(|(c, _)| *c).collect();
+        let traj_spec = apply_chunks_in_order(&bw, &gw, &order_spec, CHUNKS, KMAX);
+        let traj_idf2 = apply_chunks_in_order(&bw, &gw, &order_idf2, CHUNKS, KMAX);
+
+        chunk_repair.push((name.to_string(), spec_mags, idf2_mags));
+        trajectories.push((name.to_string(), traj_spec, traj_idf2));
     }
 
-    plot_spectrum_delta(&format!("{OUT}/spectrum_delta.png"), &delta_series);
+    // ── 2. spectrum_delta.png ──
+    plot_lines_no_text(&format!("{OUT}/spectrum_delta.png"), &delta_series, 1100, 560);
 
-    // 各ターゲットの修復順序
-    for (name, ranking) in &chunk_repair {
-        plot_repair_spectrum(&format!("{OUT}/repair_{name}.png"), name, ranking);
+    // ── 5. 修復軌跡 PNG (spectrum-steepest vs IDF²) ──
+    for (name, traj_spec, traj_idf2) in &trajectories {
+        let series = vec![
+            (format!("{name}_spec"), traj_spec.clone()),
+            (format!("{name}_idf2"), traj_idf2.clone()),
+        ];
+        plot_lines_no_text(&format!("{OUT}/repair_{name}.png"), &series, 1000, 520);
     }
-    // 代表として最も Δ の大きいターゲットを repair_spectrum.png に出す
+    // 代表軌跡を repair_spectrum.png に
     if let Some((best_name, _)) = delta_total.iter().max_by_key(|(_, v)| **v) {
-        if let Some((_, ranking)) = chunk_repair.iter().find(|(n, _)| n == *best_name) {
-            plot_repair_spectrum(&format!("{OUT}/repair_spectrum.png"), best_name, ranking);
+        if let Some((_, ts, ti)) = trajectories.iter().find(|(n, _, _)| n == *best_name) {
+            let series = vec![
+                (format!("{best_name}_spec_steepest"), ts.clone()),
+                (format!("{best_name}_idf2"), ti.clone()),
+            ];
+            plot_lines_no_text(&format!("{OUT}/repair_spectrum.png"), &series, 1000, 520);
         }
     }
 
+    // 修復順序ログ (spec / idf2 両方)
     let mut repair_txt = String::new();
-    for (name, ranking) in &chunk_repair {
-        repair_txt.push_str(&format!("# {name}\n"));
-        for (rank, (chunk, mag)) in ranking.iter().enumerate() {
+    for (name, spec, idf2) in &chunk_repair {
+        repair_txt.push_str(&format!("# {name} — spectrum-steepest order\n"));
+        for (rank, (chunk, mag)) in spec.iter().enumerate() {
+            repair_txt.push_str(&format!("rank{rank}\tchunk{chunk}\t{mag}\n"));
+        }
+        repair_txt.push_str(&format!("# {name} — idf2 order\n"));
+        for (rank, (chunk, mag)) in idf2.iter().enumerate() {
             repair_txt.push_str(&format!("rank{rank}\tchunk{chunk}\t{mag}\n"));
         }
     }
     fs::write(format!("{OUT}/repair_order.txt"), repair_txt).unwrap();
 
-    // ── 3. 5 ターゲット限定の fn main() XNOR alignment + コード種別判定 ──
+    // 軌跡 txt
+    let mut traj_txt = String::new();
+    for (name, ts, ti) in &trajectories {
+        traj_txt.push_str(&format!("# {name}\n"));
+        traj_txt.push_str("step\tL1_spec\tL1_idf2\n");
+        for i in 0..ts.len().max(ti.len()) {
+            let s = ts.get(i).copied().unwrap_or(0);
+            let d = ti.get(i).copied().unwrap_or(0);
+            traj_txt.push_str(&format!("{i}\t{s}\t{d}\n"));
+        }
+    }
+    fs::write(format!("{OUT}/repair_trajectory.txt"), traj_txt).unwrap();
+
+    // ── 3. 5 ターゲット限定 fn main() XNOR alignment + 種別判定 ──
     let needle = b"fn main()";
-    let mut scores: Vec<(String, usize, usize)> = Vec::new();
+    let mut score_values = Vec::new();
     let mut classify_txt = String::from("# target\tscore\tthreshold\tkind\n");
+    let thresh = (needle.len() * 8 * 85) as u64 / 100;
     for &name in TARGETS {
         let src = read_required(&format!("{DATASET}/{name}.rs"));
         let s = align_score(&src, needle);
         let kind = classify_kind(s, needle.len());
-        let thresh = (needle.len() * 8 * 85) / 100;
         classify_txt.push_str(&format!("{name}\t{s}\t{thresh}\t{kind}\n"));
-        scores.push((name.to_string(), s, thresh));
+        score_values.push(s as u64);
     }
     fs::write(format!("{OUT}/codetype_auto.txt"), classify_txt).unwrap();
-    plot_alignment_main(&format!("{OUT}/alignment_main.png"), &scores);
+    plot_bars_no_text(
+        &format!("{OUT}/alignment_main.png"),
+        &score_values,
+        &BLUE,
+        Some(thresh),
+    );
 
-    // ── 4. extern crate 自動検出 + スタブ合成 ──
+    // ── 4. extern crate XNOR 検出 + スタブ合成 (フォールバック付) ──
     let mut extern_log = String::new();
     for &name in TARGETS {
-        let src_path = format!("{DATASET}/{name}.rs");
-        let src = String::from_utf8_lossy(&read_required(&src_path)).to_string();
-        let externs = detect_externs(&src);
+        let src_bytes = read_required(&format!("{DATASET}/{name}.rs"));
+        let externs = detect_externs_xnor(&src_bytes);
         if externs.is_empty() {
             extern_log.push_str(&format!("# {name}: no extern crate\n"));
             continue;
         }
         extern_log.push_str(&format!("# {name}: externs={externs:?}\n"));
         for ec in &externs {
-            match auto_stub_for(ec, &[AUX, CORPUS, DATASET]) {
-                Some((src_path, stub)) => {
-                    let stub_path = format!("{OUT}/stub_{name}_{ec}.rs");
-                    fs::write(&stub_path, &stub).unwrap();
-                    let n_pub = stub.matches("\npub ").count();
-                    extern_log.push_str(&format!(
-                        "  {ec}: source={src_path}, stub={stub_path}, pub_items={n_pub}\n"
-                    ));
-                }
-                None => {
-                    extern_log.push_str(&format!("  {ec}: NOT_FOUND in [AUX, CORPUS, DATASET]\n"));
-                }
-            }
+            let (src_path, stub, resolved) = auto_stub_for(ec, &[AUX, CORPUS, DATASET]);
+            let stub_path = format!("{OUT}/stub_{name}_{ec}.rs");
+            fs::write(&stub_path, &stub).unwrap();
+            let n_pub = stub.matches("\npub ").count();
+            extern_log.push_str(&format!(
+                "  {ec}: source={src_path}, stub={stub_path}, pub_items={n_pub}, resolved={resolved}\n"
+            ));
         }
     }
     fs::write(format!("{OUT}/extern_auto.txt"), extern_log).unwrap();
@@ -534,23 +708,28 @@ fn main() {
     // ── 7. result.md ──
     let mut md = String::new();
     md.push_str("# E80 results\n\n");
-    md.push_str("## Per-target Δ summary\n");
+    md.push_str("## Per-target Δ summary (KMAX=512)\n");
     md.push_str(&per_target_summary);
-    md.push_str("\n## Repair order (top chunks per target)\n");
-    for (name, ranking) in &chunk_repair {
+    md.push_str("\n## Spectrum-steepest top chunks per target\n");
+    for (name, spec, _idf2) in &chunk_repair {
         md.push_str(&format!("- {name}: "));
-        let top: Vec<String> = ranking
-            .iter()
-            .take(4)
-            .map(|(c, m)| format!("c{c}({m})"))
-            .collect();
+        let top: Vec<String> = spec.iter().take(4).map(|(c, m)| format!("c{c}({m})")).collect();
         md.push_str(&top.join(", "));
         md.push('\n');
     }
+    md.push_str("\n## Repair trajectory L1(end) — spectrum vs idf2\n");
+    for (name, ts, ti) in &trajectories {
+        let s_end = ts.last().copied().unwrap_or(0);
+        let d_end = ti.last().copied().unwrap_or(0);
+        let s_start = ts.first().copied().unwrap_or(0);
+        md.push_str(&format!(
+            "- {name}: start={s_start}, end_spec={s_end}, end_idf2={d_end}\n"
+        ));
+    }
     md.push_str("\n## Artifacts\n");
     md.push_str("- spectrum_delta.png\n- alignment_main.png\n- codetype_auto.txt\n");
-    md.push_str("- extern_auto.txt\n- repair_spectrum.png\n- repair_*.png (per target)\n");
-    md.push_str("- repair_order.txt\n- delta_*.txt / spectrum_*_*.txt\n");
+    md.push_str("- extern_auto.txt + stub_*.rs\n- repair_spectrum.png + repair_*.png\n");
+    md.push_str("- repair_order.txt + repair_trajectory.txt\n- delta_*.txt / spectrum_*.txt\n");
     md.push_str("- ../proof/nand_completeness_proof.md\n");
     fs::write(format!("{OUT}/result.md"), md).unwrap();
 }
