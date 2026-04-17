@@ -1388,8 +1388,146 @@ fn plot_heatmap(path: &str, mat: &[Vec<f64>]) {
     }
 }
 
-/// テキスト描画なし (plotters のフォントに依存しない) で大判ヒートマップを描く。
-/// タイトル・軸ラベルは同名 `.caption.txt` サイドカーへ別途出力する。
+// --- Embedded 3x5 bitmap font (uppercase + digits + common punctuation) ---
+// Each glyph is 5 rows; bits 2..0 of each byte encode the row left-to-right
+// (bit 2 = leftmost pixel). Used to draw axis/title/colorbar labels directly
+// into PNG so the heatmap is self-describing without relying on plotters fonts.
+const GLYPH_W: i32 = 3;
+const GLYPH_H: i32 = 5;
+
+fn glyph_bits(c: char) -> [u8; 5] {
+    match c {
+        '0' => [0b111, 0b101, 0b101, 0b101, 0b111],
+        '1' => [0b010, 0b110, 0b010, 0b010, 0b111],
+        '2' => [0b110, 0b001, 0b010, 0b100, 0b111],
+        '3' => [0b110, 0b001, 0b010, 0b001, 0b110],
+        '4' => [0b101, 0b101, 0b111, 0b001, 0b001],
+        '5' => [0b111, 0b100, 0b110, 0b001, 0b110],
+        '6' => [0b011, 0b100, 0b111, 0b101, 0b111],
+        '7' => [0b111, 0b001, 0b010, 0b010, 0b010],
+        '8' => [0b111, 0b101, 0b111, 0b101, 0b111],
+        '9' => [0b111, 0b101, 0b111, 0b001, 0b110],
+        'A' => [0b010, 0b101, 0b111, 0b101, 0b101],
+        'B' => [0b110, 0b101, 0b110, 0b101, 0b110],
+        'C' => [0b011, 0b100, 0b100, 0b100, 0b011],
+        'D' => [0b110, 0b101, 0b101, 0b101, 0b110],
+        'E' => [0b111, 0b100, 0b110, 0b100, 0b111],
+        'F' => [0b111, 0b100, 0b110, 0b100, 0b100],
+        'G' => [0b011, 0b100, 0b101, 0b101, 0b011],
+        'H' => [0b101, 0b101, 0b111, 0b101, 0b101],
+        'I' => [0b111, 0b010, 0b010, 0b010, 0b111],
+        'J' => [0b111, 0b001, 0b001, 0b101, 0b010],
+        'K' => [0b101, 0b101, 0b110, 0b101, 0b101],
+        'L' => [0b100, 0b100, 0b100, 0b100, 0b111],
+        'M' => [0b101, 0b111, 0b111, 0b101, 0b101],
+        'N' => [0b101, 0b111, 0b111, 0b111, 0b101],
+        'O' => [0b010, 0b101, 0b101, 0b101, 0b010],
+        'P' => [0b110, 0b101, 0b110, 0b100, 0b100],
+        'Q' => [0b010, 0b101, 0b101, 0b111, 0b011],
+        'R' => [0b110, 0b101, 0b110, 0b101, 0b101],
+        'S' => [0b011, 0b100, 0b010, 0b001, 0b110],
+        'T' => [0b111, 0b010, 0b010, 0b010, 0b010],
+        'U' => [0b101, 0b101, 0b101, 0b101, 0b011],
+        'V' => [0b101, 0b101, 0b101, 0b101, 0b010],
+        'W' => [0b101, 0b101, 0b111, 0b111, 0b101],
+        'X' => [0b101, 0b101, 0b010, 0b101, 0b101],
+        'Y' => [0b101, 0b101, 0b010, 0b010, 0b010],
+        'Z' => [0b111, 0b001, 0b010, 0b100, 0b111],
+        '-' => [0b000, 0b000, 0b111, 0b000, 0b000],
+        '_' => [0b000, 0b000, 0b000, 0b000, 0b111],
+        ':' => [0b000, 0b010, 0b000, 0b010, 0b000],
+        '.' => [0b000, 0b000, 0b000, 0b000, 0b010],
+        ',' => [0b000, 0b000, 0b000, 0b010, 0b100],
+        '=' => [0b000, 0b111, 0b000, 0b111, 0b000],
+        '(' => [0b010, 0b100, 0b100, 0b100, 0b010],
+        ')' => [0b010, 0b001, 0b001, 0b001, 0b010],
+        '#' => [0b101, 0b111, 0b101, 0b111, 0b101],
+        '/' => [0b001, 0b001, 0b010, 0b100, 0b100],
+        '+' => [0b000, 0b010, 0b111, 0b010, 0b000],
+        '<' => [0b001, 0b010, 0b100, 0b010, 0b001],
+        '>' => [0b100, 0b010, 0b001, 0b010, 0b100],
+        '*' => [0b101, 0b010, 0b111, 0b010, 0b101],
+        '?' => [0b110, 0b001, 0b010, 0b000, 0b010],
+        '!' => [0b010, 0b010, 0b010, 0b000, 0b010],
+        ' ' => [0, 0, 0, 0, 0],
+        _ => [0, 0, 0, 0, 0],
+    }
+}
+
+fn ascii_safe(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '×' => 'x',
+            '→' => '>',
+            '←' => '<',
+            '…' => '.',
+            c if c.is_ascii() => c,
+            _ => '?',
+        })
+        .collect()
+}
+
+fn draw_char(
+    area: &DrawingArea<BitMapBackend, plotters::coord::Shift>,
+    x: i32,
+    y: i32,
+    scale: i32,
+    color: &RGBColor,
+    c: char,
+) {
+    let bits = glyph_bits(c.to_ascii_uppercase());
+    for (ry, row) in bits.iter().enumerate() {
+        for cx in 0..3i32 {
+            if (row >> (2 - cx)) & 1 == 1 {
+                let px = x + cx * scale;
+                let py = y + ry as i32 * scale;
+                area.draw(&Rectangle::new(
+                    [(px, py), (px + scale, py + scale)],
+                    color.filled(),
+                ))
+                .unwrap();
+            }
+        }
+    }
+}
+
+fn draw_text(
+    area: &DrawingArea<BitMapBackend, plotters::coord::Shift>,
+    x: i32,
+    y: i32,
+    scale: i32,
+    color: &RGBColor,
+    text: &str,
+) {
+    let mut cx = x;
+    for ch in text.chars() {
+        draw_char(area, cx, y, scale, color, ch);
+        cx += (GLYPH_W + 1) * scale;
+    }
+}
+
+fn text_width(s: &str, scale: i32) -> i32 {
+    if s.is_empty() {
+        0
+    } else {
+        s.chars().count() as i32 * (GLYPH_W + 1) * scale - scale
+    }
+}
+
+fn draw_text_centered(
+    area: &DrawingArea<BitMapBackend, plotters::coord::Shift>,
+    cx: i32,
+    y: i32,
+    scale: i32,
+    color: &RGBColor,
+    text: &str,
+) {
+    let w = text_width(text, scale);
+    draw_text(area, cx - w / 2, y, scale, color, text);
+}
+
+/// 軸ラベル・タイトル・カラーバーを画像内に直接描画したヒートマップ。
+/// plotters のフォント機能に依存せず、自前の 3x5 ビットマップフォントで描く。
 fn plot_heatmap_labeled(path: &str, mat: &[Vec<f64>], title: &str, xlab: &str, ylab: &str) {
     let n = mat.len();
     let m = if n == 0 { 0 } else { mat[0].len() };
@@ -1397,41 +1535,152 @@ fn plot_heatmap_labeled(path: &str, mat: &[Vec<f64>], title: &str, xlab: &str, y
         return;
     }
     let cell = 24u32;
-    let w = (cell * m as u32).max(360) + 40;
-    let h = (cell * n as u32).max(240) + 40;
+    let inner_w = (cell * m as u32).max(360);
+    let inner_h = (cell * n as u32).max(240);
+    let pad_top = 32u32;
+    let pad_bottom = 36u32;
+    let pad_left = 60u32;
+    let pad_right = 110u32;
+    let w = pad_left + inner_w + pad_right;
+    let h = pad_top + inner_h + pad_bottom;
+
     let area = BitMapBackend::new(path, (w, h)).into_drawing_area();
     area.fill(&WHITE).unwrap();
+
     let max_v = mat
         .iter()
         .flat_map(|r| r.iter())
         .copied()
         .fold(0.0_f64, f64::max)
         .max(1.0);
-    let mut chart = ChartBuilder::on(&area)
-        .margin(10)
-        .x_label_area_size(0)
-        .y_label_area_size(0)
-        .build_cartesian_2d(0..m, 0..n)
-        .unwrap();
-    chart.configure_mesh().disable_mesh().draw().unwrap();
+
+    let cw = inner_w / m as u32;
+    let ch = inner_h / n as u32;
+    let used_w = cw * m as u32;
+    let used_h = ch * n as u32;
+
+    // cells (top row = first bucket, matching original orientation: row 0 at bottom)
     for (i, row) in mat.iter().enumerate() {
         for (j, &v) in row.iter().enumerate() {
             let t = (v / max_v).clamp(0.0, 1.0);
             let r = (255.0 * t) as u8;
             let b = (255.0 * (1.0 - t)) as u8;
             let c = RGBColor(r, 64, b);
-            chart
-                .draw_series(std::iter::once(Rectangle::new(
-                    [(j, n - 1 - i), (j + 1, n - i)],
-                    c.filled(),
-                )))
-                .unwrap();
+            let x0 = (pad_left + j as u32 * cw) as i32;
+            let y0 = (pad_top + (n as u32 - 1 - i as u32) * ch) as i32;
+            area.draw(&Rectangle::new(
+                [(x0, y0), (x0 + cw as i32, y0 + ch as i32)],
+                c.filled(),
+            ))
+            .unwrap();
         }
     }
-    let caption = format!(
-        "{title}\nx-axis ({m}): {xlab}\ny-axis ({n}): {ylab}\nvalue range: 0..{max_v}\ncolormap: blue(low) → red(high)\n"
+
+    // border around heatmap area
+    area.draw(&Rectangle::new(
+        [
+            (pad_left as i32, pad_top as i32),
+            ((pad_left + used_w) as i32, (pad_top + used_h) as i32),
+        ],
+        BLACK.stroke_width(1),
+    ))
+    .unwrap();
+
+    // title (centered above the heatmap)
+    let title_a = ascii_safe(title);
+    draw_text_centered(
+        &area,
+        (pad_left + used_w / 2) as i32,
+        8,
+        2,
+        &BLACK,
+        &title_a,
     );
-    let _ = fs::write(format!("{path}.caption.txt"), caption);
+
+    // x-axis label (centered below) including bin count
+    let xlab_a = ascii_safe(&format!("{xlab} (n={m})"));
+    draw_text_centered(
+        &area,
+        (pad_left + used_w / 2) as i32,
+        (pad_top + used_h + 10) as i32,
+        2,
+        &BLACK,
+        &xlab_a,
+    );
+
+    // y-axis label (drawn vertically, char-by-char, centered along y)
+    let ylab_a = ascii_safe(&format!("{ylab} (n={n})"));
+    let scale_y = 2i32;
+    let line_h = (GLYPH_H + 1) * scale_y;
+    let total_h = ylab_a.chars().count() as i32 * line_h - scale_y;
+    let y_start = pad_top as i32 + used_h as i32 / 2 - total_h / 2;
+    let x_y = 6i32;
+    for (k, ch) in ylab_a.chars().enumerate() {
+        draw_char(&area, x_y, y_start + k as i32 * line_h, scale_y, &BLACK, ch);
+    }
+
+    // colorbar (right side)
+    let cbar_x = (pad_left + used_w + 18) as i32;
+    let cbar_w = 18i32;
+    let cbar_y = pad_top as i32;
+    let cbar_h = used_h as i32;
+    for py in 0..cbar_h {
+        let t = 1.0 - py as f64 / cbar_h.max(1) as f64;
+        let r = (255.0 * t) as u8;
+        let b = (255.0 * (1.0 - t)) as u8;
+        let c = RGBColor(r, 64, b);
+        area.draw(&Rectangle::new(
+            [(cbar_x, cbar_y + py), (cbar_x + cbar_w, cbar_y + py + 1)],
+            c.filled(),
+        ))
+        .unwrap();
+    }
+    area.draw(&Rectangle::new(
+        [(cbar_x, cbar_y), (cbar_x + cbar_w, cbar_y + cbar_h)],
+        BLACK.stroke_width(1),
+    ))
+    .unwrap();
+
+    // colorbar tick labels: max at top, mid at middle, 0 at bottom
+    let label_x = cbar_x + cbar_w + 4;
+    let max_label = if max_v >= 100.0 {
+        format!("{:.0}", max_v)
+    } else {
+        format!("{:.2}", max_v)
+    };
+    let mid_label = if max_v >= 100.0 {
+        format!("{:.0}", max_v / 2.0)
+    } else {
+        format!("{:.2}", max_v / 2.0)
+    };
+    draw_text(&area, label_x, cbar_y - 2, 1, &BLACK, &max_label);
+    draw_text(
+        &area,
+        label_x,
+        cbar_y + cbar_h / 2 - 3,
+        1,
+        &BLACK,
+        &mid_label,
+    );
+    draw_text(&area, label_x, cbar_y + cbar_h - 5, 1, &BLACK, "0");
+
+    // colormap legend below colorbar labels
+    draw_text(
+        &area,
+        label_x,
+        cbar_y + cbar_h + 4,
+        1,
+        &BLACK,
+        "BLUE LOW",
+    );
+    draw_text(
+        &area,
+        label_x,
+        cbar_y + cbar_h + 4 + (GLYPH_H + 2),
+        1,
+        &BLACK,
+        "RED HIGH",
+    );
 }
 
 fn plot_histogram_with_marker(
