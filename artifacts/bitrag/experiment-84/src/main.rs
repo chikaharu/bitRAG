@@ -33,12 +33,13 @@ fn read_req_str(p: &str) -> String {
 
 fn list_rs_files(dir: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    if let Ok(rd) = fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("rs") {
-                out.push(p);
-            }
+    let rd = fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("list_rs_files: cannot read dir {dir}: {e}"));
+    for entry in rd {
+        let e = entry.unwrap_or_else(|e| panic!("list_rs_files: dir entry error in {dir}: {e}"));
+        let p = e.path();
+        if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("rs") {
+            out.push(p);
         }
     }
     out.sort();
@@ -109,18 +110,28 @@ fn compute_cls_counts(bytes: &[u8]) -> [u64; 5] {
 /// sub1_verify.tsv を読んで {path -> cls[0..4]} マップを返す
 fn parse_sub1_tsv(tsv: &str) -> BTreeMap<String, [u64; 5]> {
     let mut out = BTreeMap::new();
-    for line in tsv.lines().skip(1) {
+    for (row_idx, line) in tsv.lines().skip(1).enumerate() {
         let parts: Vec<&str> = line.split('\t').collect();
-        if parts.len() < 12 {
-            continue;
-        }
+        assert!(
+            parts.len() >= 12,
+            "parse_sub1_tsv: row {row_idx} has only {} columns (expected >=12): {line:?}",
+            parts.len()
+        );
         let path = parts[0].to_string();
+        let parse_col = |col: usize| {
+            parts[col].trim().parse::<u64>().unwrap_or_else(|e| {
+                panic!(
+                    "parse_sub1_tsv: row {row_idx} col {col} {:?} not a u64: {e}",
+                    parts[col]
+                )
+            })
+        };
         let cls: [u64; 5] = [
-            parts[7].parse().unwrap_or(0),
-            parts[8].parse().unwrap_or(0),
-            parts[9].parse().unwrap_or(0),
-            parts[10].parse().unwrap_or(0),
-            parts[11].trim().parse().unwrap_or(0),
+            parse_col(7),
+            parse_col(8),
+            parse_col(9),
+            parse_col(10),
+            parse_col(11),
         ];
         out.insert(path, cls);
     }
@@ -133,10 +144,8 @@ fn verify_against_e83_sub1() -> (usize, usize) {
     let total = ref_map.len();
     let mut ok = 0usize;
     for (path, ref_cls) in &ref_map {
-        let bytes = match fs::read(path) {
-            Ok(b) => b,
-            Err(_) => continue, // パス不一致はスキップ (sub1 は別環境パス)
-        };
+        let bytes = fs::read(path)
+            .unwrap_or_else(|e| panic!("verify_against_e83_sub1: cannot read {path}: {e}"));
         let computed = compute_cls_counts(&bytes);
         assert_eq!(
             computed, *ref_cls,
@@ -144,6 +153,10 @@ fn verify_against_e83_sub1() -> (usize, usize) {
         );
         ok += 1;
     }
+    assert_eq!(
+        ok, total,
+        "verify_against_e83_sub1: only {ok}/{total} files checked — assertion incomplete"
+    );
     println!(
         "verify_against_e83_sub1: {ok}/{total} files bit-for-bit matched (cls0..cls4)"
     );
