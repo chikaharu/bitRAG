@@ -386,6 +386,18 @@ struct AnonMsg {
     from_hash: String,
     subject: String,
     body: String,
+    fetched_at: u64,
+}
+
+fn parse_fetched_at(json: &str) -> Option<u64> {
+    // 値は "epoch:NNN" 形式。先頭の "epoch:" を剥がして u64 化。
+    // None を返した場合は load_raw 側でカウントし、ドリフト集計の歪みを回避。
+    let v = parse_json_field(json, "fetched_at");
+    if v.is_empty() {
+        return None;
+    }
+    let s = v.strip_prefix("epoch:").unwrap_or(&v).trim();
+    s.parse::<u64>().ok()
 }
 
 fn parse_json_field(json: &str, key: &str) -> String {
@@ -435,6 +447,7 @@ fn load_raw() -> Vec<AnonMsg> {
         .collect();
     entries.sort_by_key(|e| e.path());
     let mut out = Vec::new();
+    let mut malformed_ts = 0usize;
     for e in entries {
         let p = e.path();
         if p.extension().map_or(false, |x| x == "json") {
@@ -443,15 +456,27 @@ fn load_raw() -> Vec<AnonMsg> {
             let from_hash = parse_json_field(&s, "from_hash");
             let subject = parse_json_field(&s, "subject");
             let body = parse_json_field(&s, "body");
+            let fetched_at = match parse_fetched_at(&s) {
+                Some(v) => v,
+                None => {
+                    malformed_ts += 1;
+                    eprintln!("WARN: malformed fetched_at in {}", p.display());
+                    continue;
+                }
+            };
             if !body.is_empty() {
                 out.push(AnonMsg {
                     idx,
                     from_hash,
                     subject,
                     body,
+                    fetched_at,
                 });
             }
         }
+    }
+    if malformed_ts > 0 {
+        eprintln!("WARN: skipped {malformed_ts} rows with malformed fetched_at");
     }
     out
 }
@@ -602,6 +627,162 @@ fn pairwise_vs_others(buckets: &[Bucket]) -> Vec<(String, u32, u32, Vec<u32>)> {
         out.push((b.from_hash.clone(), m, d, spec));
     }
     out
+}
+
+// ── 時系列ドリフト (バケット × 時間ビン) ────────────────────
+//
+// 群間動態のみを観測する設計: 個別文書の指紋は使わず、
+// 各ハッシュバケット b と時間ビン t について
+//   A_{b,t} = XOR_{d : d.from_hash=b ∧ d.fetched_at ∈ bin_t} F_d
+// を集計し、popcount と各ビン同士の cyclic_spectrum で
+// 文体の周期成分の変化を追跡する。
+//
+// 出力:
+//   - results/drift_popcount_heatmap.png  (バケット × 時間ビン)
+//   - results/drift_cyclic_b{rank}.png    (時間ビン × 回転オフセット k, 上位バケット毎)
+//   - results/bucket_drift.tsv
+
+const DRIFT_BINS: usize = 8;
+const DRIFT_KMAX: usize = 32;
+const DRIFT_TOPN: usize = 6;
+
+fn time_bin_of(ts: u64, t_min: u64, t_max: u64, nbins: usize) -> usize {
+    if t_max <= t_min || nbins == 0 {
+        return 0;
+    }
+    let span = t_max - t_min + 1;
+    let idx = ((ts - t_min) as u128 * nbins as u128 / span as u128) as usize;
+    idx.min(nbins - 1)
+}
+
+/// バケット × 時間ビンの集約指紋テーブル。空ビンは None。
+fn drift_bucket_fps(
+    msgs: &[AnonMsg],
+    fps: &[u64],
+    buckets: &[Bucket],
+) -> (Vec<u64>, Vec<Vec<Option<u64>>>) {
+    let t_min = msgs.iter().map(|m| m.fetched_at).min().unwrap_or(0);
+    let t_max = msgs.iter().map(|m| m.fetched_at).max().unwrap_or(0);
+    // 全タイムスタンプが同一のとき span=0 になり bin_edges が縮退する。
+    // 退化を避けるため最低 1 を確保し、TSV 上の t_hi が t_lo を下回らないようにする。
+    let span = (t_max - t_min).max(1);
+    let bin_edges: Vec<u64> = (0..=DRIFT_BINS)
+        .map(|i| t_min + (span as u128 * i as u128 / DRIFT_BINS as u128) as u64)
+        .collect();
+    let mut table: Vec<Vec<Option<u64>>> = vec![vec![None; DRIFT_BINS]; buckets.len()];
+    for (bi, b) in buckets.iter().enumerate() {
+        for &i in &b.indices {
+            let t = time_bin_of(msgs[i].fetched_at, t_min, t_max, DRIFT_BINS);
+            let cur = table[bi][t].unwrap_or(0);
+            table[bi][t] = Some(cur ^ fps[i]);
+        }
+    }
+    (bin_edges, table)
+}
+
+fn drift_report(msgs: &[AnonMsg], fps: &[u64], buckets: &[Bucket]) {
+    if msgs.is_empty() || buckets.is_empty() {
+        return;
+    }
+    let (bin_edges, table) = drift_bucket_fps(msgs, fps, buckets);
+
+    // (a) popcount ヒートマップ (バケット行 × 時間ビン列, 空ビンは 0)
+    let mut pop_mat: Vec<Vec<f64>> = vec![vec![0.0; DRIFT_BINS]; buckets.len()];
+    for (bi, row) in table.iter().enumerate() {
+        for (t, cell) in row.iter().enumerate() {
+            pop_mat[bi][t] = cell.map(|f| f.count_ones() as f64).unwrap_or(0.0);
+        }
+    }
+    plot_heatmap_labeled(
+        &format!("{ROOT}/results/drift_popcount_heatmap.png"),
+        &pop_mat,
+        "bucket × time-bin: popcount(agg_fp)",
+        "time-bin",
+        "bucket-rank",
+    );
+
+    // (b) 上位 N バケットについて cyclic_spectrum の時間ドリフト (時間ビン × k)
+    //     基準は当該バケット内で最初に観測された非空ビン。
+    let topn = DRIFT_TOPN.min(buckets.len());
+    for bi in 0..topn {
+        let baseline = match table[bi].iter().find_map(|c| *c) {
+            Some(v) => v,
+            None => continue,
+        };
+        let mut cyc: Vec<Vec<f64>> = vec![vec![0.0; DRIFT_KMAX + 1]; DRIFT_BINS];
+        for t in 0..DRIFT_BINS {
+            if let Some(v) = table[bi][t] {
+                let spec = cyclic_spectrum(baseline, v, DRIFT_KMAX);
+                for (k, s) in spec.iter().enumerate() {
+                    cyc[t][k] = *s as f64;
+                }
+            }
+        }
+        let title = format!(
+            "bucket #{bi} ({}…) cyclic_spectrum drift vs baseline-bin",
+            &buckets[bi].from_hash[..8.min(buckets[bi].from_hash.len())]
+        );
+        plot_heatmap_labeled(
+            &format!("{ROOT}/results/drift_cyclic_b{bi}.png"),
+            &cyc,
+            &title,
+            "rotate-k",
+            "time-bin",
+        );
+    }
+
+    // (c) TSV 出力: 各 (bucket, bin) → popcount, baseline 比較 xnor / cyclic_peak
+    let mut tsv = String::from(
+        "bucket_rank\tfrom_hash\tn_msgs\tbin\tt_lo\tt_hi\tagg_fp_hex\tpopcount\txnor_vs_baseline\tcyclic_peak_vs_baseline\n",
+    );
+    for (bi, b) in buckets.iter().enumerate() {
+        let baseline = table[bi].iter().find_map(|c| *c);
+        for t in 0..DRIFT_BINS {
+            let lo = bin_edges[t];
+            let hi = bin_edges[t + 1].saturating_sub(1);
+            match table[bi][t] {
+                Some(v) => {
+                    let pc = v.count_ones();
+                    let (mt, peak) = match baseline {
+                        Some(bv) => (
+                            xnor_match(bv, v),
+                            *cyclic_spectrum(bv, v, DRIFT_KMAX).iter().max().unwrap_or(&0),
+                        ),
+                        None => (0, 0),
+                    };
+                    tsv.push_str(&format!(
+                        "{bi}\t{}\t{}\t{t}\t{lo}\t{hi}\t{:016x}\t{pc}\t{mt}\t{peak}\n",
+                        b.from_hash,
+                        b.indices.len(),
+                        v
+                    ));
+                }
+                None => {
+                    tsv.push_str(&format!(
+                        "{bi}\t{}\t{}\t{t}\t{lo}\t{hi}\tNA\t0\t0\t0\n",
+                        b.from_hash,
+                        b.indices.len()
+                    ));
+                }
+            }
+        }
+    }
+    fs::write(format!("{ROOT}/results/bucket_drift.tsv"), tsv).unwrap();
+    let nonempty: usize = table.iter().flatten().filter(|c| c.is_some()).count();
+    let t_lo = bin_edges.first().copied().unwrap_or(0);
+    let t_hi = bin_edges.last().copied().unwrap_or(0);
+    println!(
+        "drift: {} buckets × {} time-bins, range {}..{} (span={}s), non-empty cells={}",
+        buckets.len(),
+        DRIFT_BINS,
+        t_lo,
+        t_hi,
+        t_hi.saturating_sub(t_lo),
+        nonempty,
+    );
+    if nonempty == 0 {
+        eprintln!("WARN: drift table is fully empty — fetched_at metadata may be missing");
+    }
 }
 
 // ── スコア・生成 ─────────────────────────────────────────────
@@ -875,6 +1056,52 @@ fn plot_heatmap(path: &str, mat: &[Vec<f64>]) {
     }
 }
 
+/// テキスト描画なし (plotters のフォントに依存しない) で大判ヒートマップを描く。
+/// タイトル・軸ラベルは同名 `.caption.txt` サイドカーへ別途出力する。
+fn plot_heatmap_labeled(path: &str, mat: &[Vec<f64>], title: &str, xlab: &str, ylab: &str) {
+    let n = mat.len();
+    let m = if n == 0 { 0 } else { mat[0].len() };
+    if n == 0 || m == 0 {
+        return;
+    }
+    let cell = 24u32;
+    let w = (cell * m as u32).max(360) + 40;
+    let h = (cell * n as u32).max(240) + 40;
+    let area = BitMapBackend::new(path, (w, h)).into_drawing_area();
+    area.fill(&WHITE).unwrap();
+    let max_v = mat
+        .iter()
+        .flat_map(|r| r.iter())
+        .copied()
+        .fold(0.0_f64, f64::max)
+        .max(1.0);
+    let mut chart = ChartBuilder::on(&area)
+        .margin(10)
+        .x_label_area_size(0)
+        .y_label_area_size(0)
+        .build_cartesian_2d(0..m, 0..n)
+        .unwrap();
+    chart.configure_mesh().disable_mesh().draw().unwrap();
+    for (i, row) in mat.iter().enumerate() {
+        for (j, &v) in row.iter().enumerate() {
+            let t = (v / max_v).clamp(0.0, 1.0);
+            let r = (255.0 * t) as u8;
+            let b = (255.0 * (1.0 - t)) as u8;
+            let c = RGBColor(r, 64, b);
+            chart
+                .draw_series(std::iter::once(Rectangle::new(
+                    [(j, n - 1 - i), (j + 1, n - i)],
+                    c.filled(),
+                )))
+                .unwrap();
+        }
+    }
+    let caption = format!(
+        "{title}\nx-axis ({m}): {xlab}\ny-axis ({n}): {ylab}\nvalue range: 0..{max_v}\ncolormap: blue(low) → red(high)\n"
+    );
+    let _ = fs::write(format!("{path}.caption.txt"), caption);
+}
+
 fn plot_grouped_bars(
     path: &str,
     groups: &[(String, Vec<f64>)],
@@ -1054,6 +1281,9 @@ fn cmd_pipeline() {
         &pairs.iter().map(|p| p.2 as f64).collect::<Vec<_>>(),
         &RED,
     );
+
+    // ハッシュバケット間の時系列ドリフト (fetched_at × bucket × cyclic_spectrum)
+    drift_report(&msgs, &fps_with, &buckets);
 
     let mut bmeta = String::from(
         "from_hash\tn_msgs\tagg_fp_hex\tidf2_weight\tvs_others_xnor\tvs_others_popdist\n",
@@ -1493,6 +1723,17 @@ r#"# E82 結果
 
 `scope=whole` (全80件) と `scope=single` (最頻ハッシュバケット {n_single} 件集約)
 の両方で reports/ + compressed/ を独立に生成し、Cerebras 評価まで実施。
+
+## 時系列ドリフト
+
+`fetched_at` を時間軸に取り、各ハッシュバケットの集約指紋
+A_{{b,t}} = XOR_{{d ∈ b ∧ d.fetched_at ∈ bin_t}} F_d を 8 個の
+時間ビンへ集計。bucket × time-bin の popcount ヒートマップを
+`results/drift_popcount_heatmap.png`、上位 6 バケット各々について
+時間ビン × 回転オフセット k の cyclic_spectrum 変化を
+`results/drift_cyclic_b{{0..5}}.png` に出力。詳細値は
+`results/bucket_drift.tsv` (bucket × bin で popcount, baseline 比較
+xnor_match, cyclic_peak)。これは個人特定でなく群間動態の観測。
 
 ## DOE 因子と主効果
 
