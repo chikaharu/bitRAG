@@ -768,6 +768,10 @@ fn drift_report(msgs: &[AnonMsg], fps: &[u64], buckets: &[Bucket]) {
         }
     }
     fs::write(format!("{ROOT}/results/bucket_drift.tsv"), tsv).unwrap();
+
+    // (d) 各バケットの popcount(t) 系列に対する回転相関 (XCORR over t-axis)
+    period_report(buckets, &pop_mat);
+
     let nonempty: usize = table.iter().flatten().filter(|c| c.is_some()).count();
     let t_lo = bin_edges.first().copied().unwrap_or(0);
     let t_hi = bin_edges.last().copied().unwrap_or(0);
@@ -782,6 +786,112 @@ fn drift_report(msgs: &[AnonMsg], fps: &[u64], buckets: &[Bucket]) {
     );
     if nonempty == 0 {
         eprintln!("WARN: drift table is fully empty — fetched_at metadata may be missing");
+    }
+}
+
+/// 各バケットの popcount(t) 系列に対し、時間軸まわりの**回転相関**
+/// (circular auto-correlation, XCORR over t-axis) を計算する。
+/// これは popcount 系列をフーリエ風に分解する素朴な代替であり、
+/// ハッシュバケットごとの活動リズム (営業時間バースト/週次傾向 等) を
+/// 定量比較するための基底成分とみなせる。
+///
+/// 出力:
+///   - results/bucket_period.tsv         (bucket × lag k=1..N-1 の正規化相関)
+///   - results/drift_period_peaks.png    (バケット毎の最大スコアと周期 棒グラフ)
+///   - results/drift_period_heatmap.png  (バケット × 周期 lag の正規化相関 ヒートマップ)
+fn period_report(buckets: &[Bucket], pop_mat: &[Vec<f64>]) {
+    if pop_mat.is_empty() || pop_mat[0].is_empty() {
+        return;
+    }
+    let nb = pop_mat[0].len();
+    // 正規化回転相関: r(k) = (1/N) * Σ_t (x[t]-μ)(x[(t+k)%N]-μ) / σ²
+    // σ²=0 (定数列) のときは r(k)=0 とする。r(0) は常に 1 (定数列以外) となる。
+    let nrows = buckets.len();
+    let mut corr: Vec<Vec<f64>> = vec![vec![0.0; nb]; nrows];
+    let mut peak_lag: Vec<usize> = vec![0; nrows];
+    let mut peak_score: Vec<f64> = vec![0.0; nrows];
+    for (bi, x) in pop_mat.iter().enumerate() {
+        let mean: f64 = x.iter().sum::<f64>() / nb as f64;
+        let var: f64 = x.iter().map(|&v| (v - mean).powi(2)).sum::<f64>() / nb as f64;
+        if var <= 0.0 {
+            // 定数列: 相関は定義不能。peak は 0 のままにする。
+            continue;
+        }
+        for k in 0..nb {
+            let mut acc = 0.0;
+            for t in 0..nb {
+                acc += (x[t] - mean) * (x[(t + k) % nb] - mean);
+            }
+            corr[bi][k] = acc / (nb as f64 * var);
+        }
+        // peak は k=1..N-1 の中から探す (k=0 は自明に 1)。
+        let mut best_k = 0usize;
+        let mut best_v = f64::NEG_INFINITY;
+        for k in 1..nb {
+            if corr[bi][k] > best_v {
+                best_v = corr[bi][k];
+                best_k = k;
+            }
+        }
+        peak_lag[bi] = best_k;
+        peak_score[bi] = best_v.max(0.0);
+    }
+
+    // (1) TSV: bucket × lag (k=1..N-1) の正規化相関、および peak_lag/peak_score
+    let mut tsv = String::from("bucket_rank\tfrom_hash\tn_msgs\tpeak_lag\tpeak_score");
+    for k in 1..nb {
+        tsv.push_str(&format!("\tr_lag{k}"));
+    }
+    tsv.push('\n');
+    for (bi, b) in buckets.iter().enumerate() {
+        tsv.push_str(&format!(
+            "{bi}\t{}\t{}\t{}\t{:.4}",
+            b.from_hash,
+            b.indices.len(),
+            peak_lag[bi],
+            peak_score[bi],
+        ));
+        for k in 1..nb {
+            tsv.push_str(&format!("\t{:.4}", corr[bi][k]));
+        }
+        tsv.push('\n');
+    }
+    fs::write(format!("{ROOT}/results/bucket_period.tsv"), tsv).unwrap();
+
+    // (2) 棒グラフ: 上位 N バケットの peak_score (peak_lag をサイドカーへ)
+    let topn = DRIFT_TOPN.min(nrows);
+    let bars: Vec<f64> = (0..topn).map(|bi| peak_score[bi]).collect();
+    let bar_path = format!("{ROOT}/results/drift_period_peaks.png");
+    plot_bars(&bar_path, &bars, &RGBColor(64, 128, 200));
+    let mut cap = String::from(
+        "drift_period_peaks: bucket × peak circular auto-correlation of popcount(t)\n",
+    );
+    cap.push_str(&format!("x-axis ({topn}): bucket-rank (top by n_msgs)\n"));
+    cap.push_str("y-axis: peak normalized r(k>=1)  (1.0 = perfect periodic)\n");
+    for bi in 0..topn {
+        cap.push_str(&format!(
+            "  bucket #{bi} ({}…) n_msgs={} peak_lag={} peak_score={:.4}\n",
+            &buckets[bi].from_hash[..8.min(buckets[bi].from_hash.len())],
+            buckets[bi].indices.len(),
+            peak_lag[bi],
+            peak_score[bi],
+        ));
+    }
+    let _ = fs::write(format!("{bar_path}.caption.txt"), cap);
+
+    // (3) ヒートマップ: bucket × lag (k=1..N-1) の正規化相関スコア比較
+    //     負値はクリップして 0 とし、色は blue(low)→red(high)。
+    if nb >= 2 {
+        let mat: Vec<Vec<f64>> = (0..nrows)
+            .map(|bi| (1..nb).map(|k| corr[bi][k].max(0.0)).collect())
+            .collect();
+        plot_heatmap_labeled(
+            &format!("{ROOT}/results/drift_period_heatmap.png"),
+            &mat,
+            "bucket × lag k: circular auto-corr of popcount(t) (clipped ≥0)",
+            "lag k (1..N-1)",
+            "bucket-rank",
+        );
     }
 }
 
@@ -1897,6 +2007,13 @@ A_{{b,t}} = XOR_{{d ∈ b ∧ d.fetched_at ∈ bin_t}} F_d を 8 個の
 `results/drift_cyclic_b{{0..5}}.png` に出力。詳細値は
 `results/bucket_drift.tsv` (bucket × bin で popcount, baseline 比較
 xnor_match, cyclic_peak)。これは個人特定でなく群間動態の観測。
+
+さらに各バケットの popcount(t) 系列をフーリエ風に分解するため、
+時間軸まわりの**回転相関** (circular auto-correlation, XCORR over t-axis)
+r(k) = (1/N) Σ_t (x[t]-μ)(x[(t+k)%N]-μ) / σ² を計算。peak lag/score 一覧を
+`results/bucket_period.tsv`、上位バケットの peak_score 棒グラフを
+`results/drift_period_peaks.png`、バケット × lag k の正規化相関ヒートマップを
+`results/drift_period_heatmap.png` に出力し、活動リズムを定量比較する。
 
 ## DOE 因子と主効果
 
