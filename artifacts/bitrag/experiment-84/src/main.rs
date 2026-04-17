@@ -66,7 +66,26 @@ fn verify_primitives() {
     for x in 0u8..16 {
         assert_eq!((x ^ inv4(x)) & 0xF, 0xF, "inv4 XNOR property x={x}");
     }
-    println!("verify_primitives: OK (spot-check matches E83 sub1 spec.md §2)");
+    // ctz4 の全 16 値網羅 (E83 sub1 spec.md §2 定義との完全一致)
+    // 期待値: LBS から MBS 方向への連続 0 数
+    let ctz4_ref: [u8; 16] = [4, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 1, 0];
+    for x in 0u8..16 {
+        assert_eq!(
+            ctz4(x), ctz4_ref[x as usize],
+            "ctz4 full parity mismatch at x=0b{x:04b}: got {} expected {}",
+            ctz4(x), ctz4_ref[x as usize]
+        );
+    }
+    // clz4 の全 16 値網羅
+    let clz4_ref: [u8; 16] = [4, 3, 2, 2, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+    for x in 0u8..16 {
+        assert_eq!(
+            clz4(x), clz4_ref[x as usize],
+            "clz4 full parity mismatch at x=0b{x:04b}: got {} expected {}",
+            clz4(x), clz4_ref[x as usize]
+        );
+    }
+    println!("verify_primitives: OK (clz4/ctz4 all 16 values + inv4 XNOR property)");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
