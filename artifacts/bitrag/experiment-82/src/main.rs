@@ -1289,6 +1289,67 @@ fn plot_heatmap_labeled(path: &str, mat: &[Vec<f64>], title: &str, xlab: &str, y
     let _ = fs::write(format!("{path}.caption.txt"), caption);
 }
 
+fn plot_histogram_with_marker(
+    path: &str,
+    samples: &[f64],
+    marker: f64,
+    n_bins: usize,
+    _title_text: &str,
+) {
+    if samples.is_empty() {
+        return;
+    }
+    let lo = samples
+        .iter()
+        .copied()
+        .fold(f64::INFINITY, f64::min)
+        .min(marker);
+    let hi = samples
+        .iter()
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max)
+        .max(marker);
+    let span = (hi - lo).max(1.0);
+    let lo = lo - span * 0.05;
+    let hi = hi + span * 0.05;
+    let n_bins = n_bins.max(2);
+    let w = (hi - lo) / n_bins as f64;
+    let mut counts = vec![0u32; n_bins];
+    for &v in samples {
+        let mut b = ((v - lo) / w).floor() as isize;
+        if b < 0 {
+            b = 0;
+        }
+        if b as usize >= n_bins {
+            b = n_bins as isize - 1;
+        }
+        counts[b as usize] += 1;
+    }
+    let max_c = *counts.iter().max().unwrap_or(&1) as f64;
+    let area = BitMapBackend::new(path, (900, 400)).into_drawing_area();
+    area.fill(&WHITE).unwrap();
+    let mut chart = ChartBuilder::on(&area)
+        .margin(10)
+        .x_label_area_size(0)
+        .y_label_area_size(0)
+        .build_cartesian_2d(lo..hi, 0.0_f64..(max_c * 1.15).max(1.0))
+        .unwrap();
+    chart.configure_mesh().disable_mesh().draw().unwrap();
+    chart
+        .draw_series(counts.iter().enumerate().map(|(i, &c)| {
+            let x0 = lo + i as f64 * w;
+            let x1 = x0 + w;
+            Rectangle::new([(x0, 0.0), (x1, c as f64)], BLUE.mix(0.55).filled())
+        }))
+        .unwrap();
+    chart
+        .draw_series(LineSeries::new(
+            vec![(marker, 0.0), (marker, max_c * 1.1)],
+            RED.stroke_width(3),
+        ))
+        .unwrap();
+}
+
 fn plot_grouped_bars(
     path: &str,
     groups: &[(String, Vec<f64>)],
@@ -1572,10 +1633,13 @@ fn cmd_pipeline() {
         "metempsychotic refcount under nmi storm",
         "hyperdimensional vfio drift compensator",
     ];
-    let mut rng_q: u64 = 0xa5a5_5a5a_dead_beef;
+    const N_BASELINE: usize = 100;
     let mut gen_scores_real: Vec<f64> = Vec::new();
     let mut gen_scores_rand: Vec<f64> = Vec::new();
     let mut gen_labels: Vec<String> = Vec::new();
+    let mut test_csv = String::from(
+        "query,n_baseline,real_score,baseline_min,baseline_mean,baseline_std,baseline_max,p_one_sided_ge,z_score\n",
+    );
     for (qi, q) in rare_queries.iter().enumerate() {
         let fictional = rare_grams_in_query(q, &fps_with);
         let g_whole = generate(q, &with_v, &fps_with, &idf2_with, &fictional, 12);
@@ -1596,32 +1660,14 @@ fn cmd_pipeline() {
             ),
         )
         .unwrap();
-        // ランダム baseline: 文を無スコアでランダム選択
+        // ランダム baseline 分布: N=100 独立シードで文をランダム抽出 →
+        // 各サンプルの文体スコア分布を作り、bitRAG 生成スコアの p 値風位置を計算
         let mut all_sents: Vec<String> = Vec::new();
         for d in &with_v {
             for s in split_sentences(d) {
                 all_sents.push(s);
             }
         }
-        let mut picked_rand = Vec::new();
-        for _ in 0..12 {
-            if all_sents.is_empty() {
-                break;
-            }
-            rng_q = rng_q
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let idx = (rng_q as usize) % all_sents.len();
-            picked_rand.push(all_sents[idx].clone());
-        }
-        let g_rand = picked_rand.join("\n\n");
-        fs::write(
-            format!("{ROOT}/generations/q{}_random_baseline.txt", qi),
-            format!("# query: {q}\n# scope: random baseline (no scoring)\n\n{g_rand}\n"),
-        )
-        .unwrap();
-        // 文体スコア = 文ごとに score_doc(q_fp, sent_fp, idf2) を平均
-        // (全体指紋は飽和しがちなため文単位で識別力を確保)
         let q_fp = ngram4_bits(q);
         let score = |t: &str| -> f64 {
             let sents = split_sentences(t);
@@ -1635,10 +1681,99 @@ fn cmd_pipeline() {
             }
             sum / sents.len() as f64
         };
-        gen_scores_real.push(score(&g_whole));
-        gen_scores_rand.push(score(&g_rand));
+        let real_score = score(&g_whole);
+        // 試行ごとに独立シードを (qi, s_i) から決定論的に派生 (再現可能な独立サンプリング)
+        let mut baseline_scores: Vec<f64> = Vec::with_capacity(N_BASELINE);
+        let mut first_sample_text = String::new();
+        for s_i in 0..N_BASELINE {
+            let trial_seed: u64 = 0xa5a5_5a5a_dead_beef
+                ^ ((qi as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+                ^ ((s_i as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9));
+            let mut rng_q: u64 = trial_seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let mut picked_rand: Vec<String> = Vec::with_capacity(12);
+            for _ in 0..12 {
+                if all_sents.is_empty() {
+                    break;
+                }
+                rng_q = rng_q
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let idx = (rng_q as usize) % all_sents.len();
+                picked_rand.push(all_sents[idx].clone());
+            }
+            let g_rand = picked_rand.join("\n\n");
+            baseline_scores.push(score(&g_rand));
+            if s_i == 0 {
+                first_sample_text = g_rand;
+            }
+        }
+        // 後方互換: 単一サンプルファイルは初回シードのものを保持
+        fs::write(
+            format!("{ROOT}/generations/q{}_random_baseline.txt", qi),
+            format!(
+                "# query: {q}\n# scope: random baseline (no scoring; first of {N_BASELINE} seeds)\n\n{first_sample_text}\n",
+            ),
+        )
+        .unwrap();
+        // 分布統計
+        let n = baseline_scores.len() as f64;
+        let mean = baseline_scores.iter().sum::<f64>() / n.max(1.0);
+        let var = baseline_scores
+            .iter()
+            .map(|x| (x - mean).powi(2))
+            .sum::<f64>()
+            / n.max(1.0);
+        let std = var.sqrt();
+        let bmin = baseline_scores
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        let bmax = baseline_scores
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
+        // 片側 (右側) p 値風: P(baseline >= real)
+        let n_ge = baseline_scores.iter().filter(|&&x| x >= real_score).count();
+        let p_ge = (n_ge as f64 + 1.0) / (n + 1.0); // Laplace 補正
+        let z = if std > 0.0 { (real_score - mean) / std } else { 0.0 };
+        // 全 N サンプルの CSV
+        let mut samp_csv = String::from("seed_idx,score\n");
+        for (i, s) in baseline_scores.iter().enumerate() {
+            samp_csv.push_str(&format!("{i},{s}\n"));
+        }
+        fs::write(
+            format!("{ROOT}/generations/q{}_baseline_distribution.csv", qi),
+            samp_csv,
+        )
+        .unwrap();
+        // ヒストグラム + 実生成マーカー
+        plot_histogram_with_marker(
+            &format!("{ROOT}/results/baseline_distribution_q{}.png", qi),
+            &baseline_scores,
+            real_score,
+            20,
+            &format!(
+                "q{qi}: baseline N={N_BASELINE} (blue) vs bitRAG (red) | z={z:.2} p_ge={p_ge:.4}"
+            ),
+        );
+        test_csv.push_str(&format!(
+            "{q},{N_BASELINE},{real_score},{bmin},{mean},{std},{bmax},{p_ge},{z}\n",
+        ));
+        let outside = real_score > bmax;
+        println!(
+            "  q{qi}: real={real_score:.2} baseline μ={mean:.2} σ={std:.2} max={bmax:.2} z={z:.2} p_ge={p_ge:.4} outside_max={outside}",
+        );
+        gen_scores_real.push(real_score);
+        gen_scores_rand.push(mean);
         gen_labels.push(format!("q{qi}"));
     }
+    fs::write(
+        format!("{ROOT}/results/generation_baseline_test.csv"),
+        test_csv,
+    )
+    .unwrap();
     // ランダム vs 実生成 比較プロット (グループ棒)
     let groups_gen: Vec<(String, Vec<f64>)> = vec![
         ("rare-vocab generation".to_string(), gen_scores_real.clone()),

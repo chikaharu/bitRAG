@@ -1,26 +1,26 @@
 # query: metempsychotic refcount under nmi storm
-# scope: random baseline (no scoring)
+# scope: random baseline (no scoring; first of 100 seeds)
 
--			sprintf(sgs[i].
+we need to control for GPU.
 
-c b/drivers/reset/reset-imx7.
+yaml b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/clock/qcom,milos-gxclkctl.
 
-<1> 687     Yes   WARNING: locking bug in kvm_xen_set_evtchn_fast
+sched_cmdline_ref && !
 
-psci: CPU3 killed (polled 0 ms)
+'L' : 'S');
 
-@@ -755,9 +755,9 @@ void trace_event_enable_tgid_record(bool enable)
+@@ -1512,6 +1798,22 @@ static void ad9910_release(void *data)
 
--	size_t priority_size, condition_size, select_size;
++	(&(const struct attribute_group){\
 
-+		if (tgu_attr->reg_num < drvdata->num_condition_select)
+pre-programmed state or sequence across clock cycles, subsequently
 
-with order-0.
+'S' : ' ');
 
-const struct regmap_config *regmap_conf;
+--- a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/input/cpcap-pwrbutton.
 
-/devicetree/bindings/arm/qcom,tgu.
+no answer has been received.
 
-Add "select" node for each step to determine if another step is taken,
+arch/um/drivers/vfio_user.
 
-@@ -150,6 +199,8 @@ enum operation_index {
+@@ -190,7 +254,8 @@ static const struct file_operations minstrel_ht_stat_fops = {
