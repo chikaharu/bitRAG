@@ -50,10 +50,23 @@ dataset-rustc-ui/
 
 | 列 | 内容 |
 |----|------|
-| `path` | ファイルパス (dataset-rustc-ui/ 相対) |
+| `path` | ファイルパス (リポジトリルート相対、例: `artifacts/bitrag/dataset-rustc-ui/pass/foo.rs`) |
 | `label` | `pass` または `fail` |
 | `actual_ok` | rustc 実行結果 (`true`=コンパイル成功) |
 | `bytes` | ファイルサイズ (バイト) |
 | `line_count` | 行数 |
 | `has_feature` | `#![feature(` の有無 (常に false) |
 | `annotations` | 検出したアノテーション種別 |
+
+## rustc 検証コマンドの詳細
+
+```
+rustc --edition 2021 --crate-type <TYPE> -A warnings --emit=metadata -o <tmp>
+```
+
+`<TYPE>` は以下の規則で選択 (UI-testディレクティブ除去後のソースを検査):
+- `fn main()` を含む → `bin`
+- それ以外 → `lib`
+
+pass/fail ディレクトリにコピーされたファイルは、UI-testディレクティブ (`//~`, `//@ ...`) の
+行を除去した上で上記コマンドで検証されています。
