@@ -105,10 +105,13 @@ fn classify(path: &Path) -> Option<FileInfo> {
         return None;
     }
 
-    // 補助ファイル依存があるものはスキップ
+    // 補助ファイル・外部クレート依存があるものはスキップ (rustc 単体で完結しない)
     if content.contains("//@ aux-build:")
         || content.contains("// aux-build:")
         || content.contains("//@ build-aux-docs")
+        || content.contains("//@ aux-crate")
+        || content.contains("// aux-crate")
+        || content.contains("extern crate ")
     {
         return None;
     }
@@ -219,7 +222,7 @@ fn rustc_check(src_path: &Path) -> bool {
         .args([
             "--edition", "2021",
             "--crate-type", crate_type,
-            "--cap-lints", "allow",
+            "-A", "warnings",
             "--emit=metadata",
             "-o", &tmp,
             &tmp_src,
