@@ -25,6 +25,8 @@
 ///   results/result.md
 
 use plotters::prelude::*;
+use plotters::style::FontStyle;
+use bitrag_core::fonts::{register_all_fonts, FAM_JP_SANS, FAM_LATIN};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
@@ -308,29 +310,90 @@ fn compile_aux(src_path: &str, out_rlib: &str, extern_args: &[(&str, &str)]) -> 
 
 fn plot_errors_dag(err_idf: &[u32], err_dag: &[u32], err_seq: &[u32], name: &str) {
     let path = format!("{OUT_DIR}/errors_dag_{name}.png");
-    let root = BitMapBackend::new(&path, (800, 400)).into_drawing_area();
+    // 解像度を上げてラベルが潰れないようにする (1600x900)
+    let root = BitMapBackend::new(&path, (1600, 900)).into_drawing_area();
     root.fill(&WHITE).unwrap();
+
+    // 上部にタイトル領域を確保
+    let (title_area, body) = root.split_vertically(110);
+    title_area
+        .titled(
+            &format!("E79: チャンク適用順別 rustc エラー軌跡 — {name}"),
+            (FAM_JP_SANS, 36, FontStyle::Bold).into_font().color(&BLACK),
+        )
+        .expect("title");
+
     let max_e = err_idf.iter().chain(err_dag.iter()).chain(err_seq.iter())
         .copied().max().unwrap_or(1) as f64 + 0.5;
     let n = err_idf.len();
-    let mut chart = ChartBuilder::on(&root)
-        .margin(20).x_label_area_size(0).y_label_area_size(0)
-        .build_cartesian_2d(0usize..n.max(2), 0.0f64..max_e).unwrap();
-    chart.configure_mesh().disable_mesh().draw().unwrap();
-    chart.draw_series(LineSeries::new(
-        err_idf.iter().enumerate().map(|(i, &v)| (i, v as f64)), &RED,
-    )).unwrap();
-    chart.draw_series(LineSeries::new(
-        err_dag.iter().enumerate().map(|(i, &v)| (i, v as f64)), &BLUE,
-    )).unwrap();
-    chart.draw_series(LineSeries::new(
-        err_seq.iter().enumerate().map(|(i, &v)| (i, v as f64)), &GREEN,
-    )).unwrap();
+    let mut chart = ChartBuilder::on(&body)
+        .margin(20)
+        .x_label_area_size(80)
+        .y_label_area_size(100)
+        .caption(
+            "適用ステップ数 vs rustc エラー数 (3 つの順序戦略の比較)",
+            (FAM_JP_SANS, 24, FontStyle::Normal).into_font().color(&RGBColor(60, 60, 60)),
+        )
+        .build_cartesian_2d(0usize..n.max(2), 0.0f64..max_e)
+        .unwrap();
+    chart
+        .configure_mesh()
+        .x_desc("適用ステップ (チャンク適用回数)")
+        .y_desc("rustc エラー件数")
+        .axis_desc_style((FAM_JP_SANS, 22, FontStyle::Normal).into_font().color(&BLACK))
+        .label_style((FAM_LATIN, 18, FontStyle::Normal).into_font().color(&BLACK))
+        .x_labels(10)
+        .y_labels(8)
+        .light_line_style(RGBColor(230, 230, 230))
+        .bold_line_style(RGBColor(180, 180, 180))
+        .draw()
+        .unwrap();
+
+    let red_style = ShapeStyle { color: RED.to_rgba(), filled: false, stroke_width: 3 };
+    let blue_style = ShapeStyle { color: BLUE.to_rgba(), filled: false, stroke_width: 3 };
+    let green_style = ShapeStyle { color: GREEN.to_rgba(), filled: false, stroke_width: 3 };
+
+    chart
+        .draw_series(LineSeries::new(
+            err_idf.iter().enumerate().map(|(i, &v)| (i, v as f64)),
+            red_style,
+        ))
+        .unwrap()
+        .label("IDF² 降順 (チャンク重要度)")
+        .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 30, y)], red_style));
+
+    chart
+        .draw_series(LineSeries::new(
+            err_dag.iter().enumerate().map(|(i, &v)| (i, v as f64)),
+            blue_style,
+        ))
+        .unwrap()
+        .label("DAG トポロジカル順 (依存解析)")
+        .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 30, y)], blue_style));
+
+    chart
+        .draw_series(LineSeries::new(
+            err_seq.iter().enumerate().map(|(i, &v)| (i, v as f64)),
+            green_style,
+        ))
+        .unwrap()
+        .label("diff 出現順 (素朴ベースライン)")
+        .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 30, y)], green_style));
+
+    chart
+        .configure_series_labels()
+        .background_style(WHITE.mix(0.85))
+        .border_style(BLACK)
+        .label_font((FAM_JP_SANS, 20, FontStyle::Normal).into_font().color(&BLACK))
+        .position(SeriesLabelPosition::UpperRight)
+        .draw()
+        .unwrap();
 }
 
 // ── メイン ───────────────────────────────────────────────────────────────────
 
 fn main() {
+    register_all_fonts();
     fs::create_dir_all(OUT_DIR).unwrap();
     fs::create_dir_all(TMP_DIR).unwrap();
 

@@ -6,6 +6,9 @@ pub mod matrix;
 pub mod eval;
 pub mod nibble_hash;
 
+#[cfg(feature = "plot-fonts")]
+pub mod fonts;
+
 pub use corpus::load_corpus;
 pub use ngram::{ngrams, gram_set};
 pub use bitset::DocBits;

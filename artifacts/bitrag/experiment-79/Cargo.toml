@@ -8,7 +8,8 @@ name = "e79_entangle"
 path = "src/main.rs"
 
 [dependencies]
-plotters = { version = "0.3", default-features = false, features = ["bitmap_backend", "bitmap_encoder", "full_palette", "line_series", "point_series"] }
+plotters = { version = "0.3", default-features = false, features = ["bitmap_backend", "bitmap_encoder", "full_palette", "line_series", "point_series", "ab_glyph"] }
+bitrag-core = { path = "../bitrag-core", features = ["plot-fonts"] }
 
 [profile.release]
 opt-level = 3

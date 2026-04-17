@@ -3,6 +3,8 @@
 //! 必須入力の読み失敗は loud panic、silent fallback 禁止。
 
 use plotters::prelude::*;
+use plotters::style::FontStyle;
+use bitrag_core::fonts::{register_all_fonts, FAM_JP_SANS, FAM_LATIN};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -191,9 +193,31 @@ fn l1_distance(a: &[u64], b: &[u64]) -> u64 {
     a.iter().zip(b.iter()).map(|(x, y)| x.abs_diff(*y)).sum()
 }
 
-fn plot_lines_no_text(path: &str, series: &[(String, Vec<u64>)], w: u32, h: u32) {
+/// 折れ線グラフを日本語タイトル/軸ラベル/凡例つきで描画する。
+fn plot_lines_titled(
+    path: &str,
+    series: &[(String, Vec<u64>)],
+    w: u32,
+    h: u32,
+    title: &str,
+    x_desc: &str,
+    y_desc: &str,
+    x_tick_labels: Option<&[String]>,
+) {
+    // 解像度を 1.5 倍にしてラベルが潰れないようにする
+    let w = (w as f32 * 1.5) as u32;
+    let h = (h as f32 * 1.5) as u32;
     let backend = BitMapBackend::new(path, (w, h)).into_drawing_area();
     backend.fill(&WHITE).unwrap();
+
+    let (title_area, body) = backend.split_vertically(80);
+    title_area
+        .titled(
+            title,
+            (FAM_JP_SANS, 28, FontStyle::Bold).into_font().color(&BLACK),
+        )
+        .expect("title");
+
     let max_y = series
         .iter()
         .flat_map(|(_, v)| v.iter())
@@ -202,27 +226,83 @@ fn plot_lines_no_text(path: &str, series: &[(String, Vec<u64>)], w: u32, h: u32)
         .unwrap_or(1)
         .max(1) as f64;
     let max_x = series.iter().map(|(_, v)| v.len()).max().unwrap_or(1);
-    let mut chart = ChartBuilder::on(&backend)
-        .margin(8)
-        .x_label_area_size(0)
-        .y_label_area_size(0)
-        .build_cartesian_2d(0usize..max_x, 0f64..max_y * 1.05)
+    let mut chart = ChartBuilder::on(&body)
+        .margin(20)
+        .x_label_area_size(70)
+        .y_label_area_size(90)
+        .build_cartesian_2d(0usize..max_x.max(1), 0f64..max_y * 1.05)
         .unwrap();
+
+    let owned_x_labels: Vec<String> = x_tick_labels.map(|s| s.to_vec()).unwrap_or_default();
+    let has_x_labels = x_tick_labels.is_some();
+    let fmt = move |i: &usize| {
+        if has_x_labels {
+            owned_x_labels.get(*i).cloned().unwrap_or_default()
+        } else {
+            i.to_string()
+        }
+    };
+    chart
+        .configure_mesh()
+        .x_desc(x_desc)
+        .y_desc(y_desc)
+        .axis_desc_style((FAM_JP_SANS, 20, FontStyle::Normal).into_font().color(&BLACK))
+        .label_style((FAM_LATIN, 16, FontStyle::Normal).into_font().color(&BLACK))
+        .x_labels(10)
+        .y_labels(8)
+        .light_line_style(RGBColor(230, 230, 230))
+        .bold_line_style(RGBColor(180, 180, 180))
+        .x_label_formatter(&fmt)
+        .draw()
+        .unwrap();
+
     let colors: [&RGBColor; 6] = [&RED, &BLUE, &GREEN, &MAGENTA, &CYAN, &BLACK];
-    for (i, (_, v)) in series.iter().enumerate() {
+    for (i, (label, v)) in series.iter().enumerate() {
         let c = colors[i % colors.len()];
+        let style = ShapeStyle { color: c.to_rgba(), filled: false, stroke_width: 3 };
         chart
             .draw_series(LineSeries::new(
                 v.iter().enumerate().map(|(x, &y)| (x, y as f64)),
-                c,
+                style,
             ))
-            .unwrap();
+            .unwrap()
+            .label(label.clone())
+            .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 30, y)], style));
     }
+    chart
+        .configure_series_labels()
+        .background_style(WHITE.mix(0.85))
+        .border_style(BLACK)
+        .label_font((FAM_JP_SANS, 18, FontStyle::Normal).into_font().color(&BLACK))
+        .position(SeriesLabelPosition::UpperRight)
+        .draw()
+        .unwrap();
 }
 
-fn plot_bars_no_text(path: &str, values: &[u64], color: &RGBColor, threshold: Option<u64>) {
-    let backend = BitMapBackend::new(path, (900, 480)).into_drawing_area();
+/// 棒グラフを日本語タイトル/軸ラベル/凡例つきで描画する。
+fn plot_bars_titled(
+    path: &str,
+    values: &[u64],
+    color: &RGBColor,
+    threshold: Option<u64>,
+    title: &str,
+    x_desc: &str,
+    y_desc: &str,
+    x_tick_labels: Option<&[String]>,
+    bar_label: &str,
+    threshold_label: &str,
+) {
+    let backend = BitMapBackend::new(path, (1350, 720)).into_drawing_area();
     backend.fill(&WHITE).unwrap();
+
+    let (title_area, body) = backend.split_vertically(80);
+    title_area
+        .titled(
+            title,
+            (FAM_JP_SANS, 28, FontStyle::Bold).into_font().color(&BLACK),
+        )
+        .expect("title");
+
     let max_y = values
         .iter()
         .copied()
@@ -230,25 +310,62 @@ fn plot_bars_no_text(path: &str, values: &[u64], color: &RGBColor, threshold: Op
         .unwrap_or(1)
         .max(threshold.unwrap_or(0))
         .max(1) as f64;
-    let mut chart = ChartBuilder::on(&backend)
-        .margin(8)
-        .x_label_area_size(0)
-        .y_label_area_size(0)
-        .build_cartesian_2d(0..values.len(), 0f64..max_y * 1.1)
+    let mut chart = ChartBuilder::on(&body)
+        .margin(20)
+        .x_label_area_size(70)
+        .y_label_area_size(90)
+        .build_cartesian_2d(0..values.len().max(1), 0f64..max_y * 1.1)
         .unwrap();
+
+    let owned_x_labels: Vec<String> = x_tick_labels.map(|s| s.to_vec()).unwrap_or_default();
+    let has_x_labels = x_tick_labels.is_some();
+    let fmt = move |i: &usize| {
+        if has_x_labels {
+            owned_x_labels.get(*i).cloned().unwrap_or_default()
+        } else {
+            i.to_string()
+        }
+    };
+    chart
+        .configure_mesh()
+        .x_desc(x_desc)
+        .y_desc(y_desc)
+        .axis_desc_style((FAM_JP_SANS, 20, FontStyle::Normal).into_font().color(&BLACK))
+        .label_style((FAM_JP_SANS, 16, FontStyle::Normal).into_font().color(&BLACK))
+        .x_labels(values.len().max(1))
+        .y_labels(8)
+        .light_line_style(RGBColor(230, 230, 230))
+        .bold_line_style(RGBColor(180, 180, 180))
+        .x_label_formatter(&fmt)
+        .draw()
+        .unwrap();
+
+    let bar_style = color.mix(0.6).filled();
     chart
         .draw_series(values.iter().enumerate().map(|(i, &v)| {
-            Rectangle::new([(i, 0f64), (i + 1, v as f64)], color.mix(0.6).filled())
+            Rectangle::new([(i, 0f64), (i + 1, v as f64)], bar_style)
         }))
-        .unwrap();
+        .unwrap()
+        .label(bar_label.to_string())
+        .legend(move |(x, y)| Rectangle::new([(x, y - 6), (x + 24, y + 6)], bar_style));
     if let Some(t) = threshold {
         chart
             .draw_series(LineSeries::new(
                 (0..=values.len()).map(|i| (i, t as f64)),
                 RED.stroke_width(2),
             ))
-            .unwrap();
+            .unwrap()
+            .label(threshold_label.to_string())
+            .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 30, y)], RED.stroke_width(2)));
     }
+    chart
+        .configure_series_labels()
+        .background_style(WHITE.mix(0.85))
+        .border_style(BLACK)
+        .label_font((FAM_JP_SANS, 18, FontStyle::Normal).into_font().color(&BLACK))
+        .position(SeriesLabelPosition::UpperRight)
+        .draw()
+        .unwrap();
 }
 
 /// XNOR popcount alignment: best score over all positions
@@ -467,6 +584,7 @@ fn auto_stub_for(crate_name: &str, search_dirs: &[&str]) -> (String, String, boo
 #[allow(dead_code)]
 
 fn main() {
+    register_all_fonts();
     fs::create_dir_all(OUT).unwrap();
     fs::create_dir_all(PROOF).unwrap();
 
@@ -535,25 +653,61 @@ fn main() {
     }
 
     // ── 2. spectrum_delta.png ──
-    plot_lines_no_text(&format!("{OUT}/spectrum_delta.png"), &delta_series, 1100, 560);
+    plot_lines_titled(
+        &format!("{OUT}/spectrum_delta.png"),
+        &delta_series,
+        1100,
+        560,
+        "E80: XNOR 巡回スペクトルの差分 |A_buggy[k] − A_gold[k]|",
+        "巡回シフト k (cyclic shift, 0..=512)",
+        "差分 |ΔA[k]| (popcount)",
+        None,
+    );
 
     // ── 5. 修復軌跡 PNG (spectrum-steepest vs IDF²) ──
     for (name, traj_spec, traj_idf2) in &trajectories {
         let series = vec![
-            (format!("{name}_spec"), traj_spec.clone()),
-            (format!("{name}_idf2"), traj_idf2.clone()),
+            (
+                "spectrum-steepest 順 (L1 最急降下)".to_string(),
+                traj_spec.clone(),
+            ),
+            (
+                "IDF² 降順 (nibble 重要度)".to_string(),
+                traj_idf2.clone(),
+            ),
         ];
-        plot_lines_no_text(&format!("{OUT}/repair_{name}.png"), &series, 1000, 520);
+        plot_lines_titled(
+            &format!("{OUT}/repair_{name}.png"),
+            &series,
+            1000,
+            520,
+            &format!("E80: チャンク修復軌跡 ({name}) — L1(spectrum, gold)"),
+            "適用ステップ (チャンク数)",
+            "L1 距離 Σ|A_cur[k] − A_gold[k]|",
+            None,
+        );
     }
     // 代表軌跡を repair_spectrum.png に
     // 仕様: repair_spectrum.png は type-ascription をカノニカル比較対象とする
     let canonical = "type-ascription";
     if let Some((_, ts, ti)) = trajectories.iter().find(|(n, _, _)| n == canonical) {
         let series = vec![
-            (format!("{canonical}_spec_steepest"), ts.clone()),
-            (format!("{canonical}_idf2"), ti.clone()),
+            (
+                "spectrum-steepest 順 (L1 最急降下)".to_string(),
+                ts.clone(),
+            ),
+            ("IDF² 降順 (nibble 重要度)".to_string(), ti.clone()),
         ];
-        plot_lines_no_text(&format!("{OUT}/repair_spectrum.png"), &series, 1000, 520);
+        plot_lines_titled(
+            &format!("{OUT}/repair_spectrum.png"),
+            &series,
+            1000,
+            520,
+            "E80: 代表修復軌跡 — type-ascription (カノニカル比較)",
+            "適用ステップ (チャンク数)",
+            "L1 距離 Σ|A_cur[k] − A_gold[k]|",
+            None,
+        );
     } else {
         panic!("canonical target {canonical} missing in trajectories");
     }
@@ -599,11 +753,18 @@ fn main() {
         score_values.push(s as u64);
     }
     fs::write(format!("{OUT}/codetype_auto.txt"), classify_txt).unwrap();
-    plot_bars_no_text(
+    let target_labels: Vec<String> = TARGETS.iter().map(|s| s.to_string()).collect();
+    plot_bars_titled(
         &format!("{OUT}/alignment_main.png"),
         &score_values,
         &BLUE,
         Some(thresh),
+        "E80: 「fn main()」XNOR popcount アライメント (バイナリ判定)",
+        "対象ファイル",
+        "XNOR popcount スコア (max = 9 byte × 8 bit = 72)",
+        Some(&target_labels),
+        "整列スコア (高いほど fn main() に近い)",
+        &format!("判定閾値 = {} (満点の85%)", thresh),
     );
 
     // ── 4. extern crate XNOR 検出 + スタブ合成 (フォールバック付) ──
