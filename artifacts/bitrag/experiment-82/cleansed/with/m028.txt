@@ -1,0 +1,49 @@
+From: <NAME:53ace7b91a7158ea65bd521277bb7a01aa7b6ac7632908579c9e27f40263f155> <NAME:ae991bca2451f29b38ce1c1e162736dcdfbee0b5150d8ccc3fa5ee92e6d61de7> <<EMAIL:1758677c6700b7dc6e148ba498fd59aba8eebffee16a2cffa4ba75f3db0f02c9>>
+
+UEFI on Surface2 sets pll_p_out1 to 48MHz which is not supported
+by kernel and causes BUG() early on. Fix this by adding 48MHz
+clock support for pll_p_out1 along with 48MHz support for pll_a,
+main pll_p_out1 descendant.
+
+Signed-off-by: <NAME:53ace7b91a7158ea65bd521277bb7a01aa7b6ac7632908579c9e27f40263f155> <NAME:ae991bca2451f29b38ce1c1e162736dcdfbee0b5150d8ccc3fa5ee92e6d61de7> <<EMAIL:1758677c6700b7dc6e148ba498fd59aba8eebffee16a2cffa4ba75f3db0f02c9>>
+Signed-off-by: <NAME:bf74e4a280affafbdf6692bc6a9f3d66b03094fbfb4a91589bc7fd6b32664fdb> <NAME:4bd88ae5439abdf3bcb35d8353060da1448081ff527b26f452c5f8c02c17afd6> <<EMAIL:822cdca415d621433251d7471544df44b81f22ef38c966cf7e8cc3559efe03d0>>
+Signed-off-by: <NAME:3d63a063d40fd1c12ed33a4646c93a46a92b63b2514d7d048cf567fe193e465f> <NAME:d5185d68b2bb51e18f9a1fef09b0b963f5eb187df56be92ebd9d756b92dabee2> <<EMAIL:71185b39ad1e94c0d0ce423bcaeb6210d65ffa23c69718a11da4e99ffd36c034>>
+---
+ drivers/clk/tegra/clk-pll.c      | 1 +
+ drivers/clk/tegra/clk-tegra114.c | 6 ++++--
+ 2 files changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/clk/tegra/clk-pll.c b/drivers/clk/tegra/clk-pll.c
+index d86003b6d94f..eae732320bec 100644
+--- a/drivers/clk/tegra/clk-pll.c
++++ b/drivers/clk/tegra/clk-pll.c
+@@ -564,6 +564,7 @@ static int _calc_rate(struct clk_hw *hw, struct tegra_clk_pll_freq_table *cfg,
+ 	switch (parent_rate) {
+ 	case<PHONE:93769500adc9dec1f17f2a507afbf67c2c3791974d798fc305413b153d9a808e>:
+ 	case<PHONE:bccc4278f07b60e723cc8bdf4e788926266aef71dfef7bac0daefef4e1d20257>:
++	case<PHONE:a393504acb9cdd66d1b2218c4dcb62af41e3f3ab21365cebe672db2e78d756ba>:
+ 		cfreq = (rate <=<PHONE:6cce36d9f8a9e151b100234af75cca89d55bcb94c153f51847debdf1f39cae45> * 1000) ?<PHONE:6cce36d9f8a9e151b100234af75cca89d55bcb94c153f51847debdf1f39cae45> :<PHONE:dd80d7a873341d491936c851964a9793195f37e646f6809dd546e2946f46d283>;
+ 		break;
+ 	case<PHONE:2bd83e3385200b95033e44683d2ee7df5c14a43c3b67cdf871f716b1fff11016>:
+diff --git a/drivers/clk/tegra/clk-tegra114.c b/drivers/clk/tegra/clk-tegra114.c
+index a4f40533cc43..6a77742aaad<PHONE:2030a0bcdbaf342ec6a2bef182c421a3545f1d2904aca35d6cd9bb1add455550>
+--- a/drivers/clk/tegra/clk-tegra114.c
++++ b/drivers/clk/tegra/clk-tegra114.c
+@@ -363,13 +363,15 @@ static struct tegra_clk_pll_freq_table pll_a_freq_table[] = {
+ 	{<PHONE:ae18a408f093c1165989cd283c77b405ef9d5d07a15f9994bf9f52dcad0618ac>,<PHONE:b4c0106b5547ef97c7c133d56592bdd53e35a9fe8f3566c55517f6b4ff263922>, 245, 25, 1, 8 },
+ 	{<PHONE:ae18a408f093c1165989cd283c77b405ef9d5d07a15f9994bf9f52dcad0618ac>,<PHONE:c8d9e7f5d0497b267dca9513c7993fc2e2c20b7328b86b6beee9c811b4e16d22>, 320, 25, 1, 8 },
+ 	{<PHONE:ae18a408f093c1165989cd283c77b405ef9d5d07a15f9994bf9f52dcad0618ac>,<PHONE:5c5b4bf9933527d5f8068609cb0101059ebdc72413fecc8517f6fd9970438a6f>, 200, 24, 1, 8 },
++	{<PHONE:a393504acb9cdd66d1b2218c4dcb62af41e3f3ab21365cebe672db2e78d756ba>,<PHONE:b4c0106b5547ef97c7c133d56592bdd53e35a9fe8f3566c55517f6b4ff263922>, 147, 25, 1, 8 },
++	{<PHONE:a393504acb9cdd66d1b2218c4dcb62af41e3f3ab21365cebe672db2e78d756ba>,<PHONE:c8d9e7f5d0497b267dca9513c7993fc2e2c20b7328b86b6beee9c811b4e16d22>, 192, 25, 1, 8 },
++	{<PHONE:a393504acb9cdd66d1b2218c4dcb62af41e3f3ab21365cebe672db2e78d756ba>,<PHONE:6478b9c579f4081c3a5f24231094a00cb51e3eedc5bb4433f44753a4d6487cd3>, 294, 25, 1, 8 },
+ 	{        0,         0,   0,  0, 0, 0 },
+ };
+ 
+-
+ static struct tegra_clk_pll_params pll_a_params = {
+ 	.input_min =<PHONE:dd80d7a873341d491936c851964a9793195f37e646f6809dd546e2946f46d283>,
+-	.input_max =<PHONE:2e54dae35b6706c8ffb17f9cdda5187fb08787f8752df013b836ce256eecf2af>,
++	.input_max =<PHONE:a393504acb9cdd66d1b2218c4dcb62af41e3f3ab21365cebe672db2e78d756ba>,
+ 	.cf_min =<PHONE:6cce36d9f8a9e151b100234af75cca89d55bcb94c153f51847debdf1f39cae45>,
+ 	.cf_max =<PHONE:515ea18bb057ce8c5e0ed73153cc95db567ce071db9ea38731704fc11f06e0f2>,
+ 	.vco_min =<PHONE:0d679bc68326dea934ef01c33165fb98423adf7996cae630ad1356f1e4514775>,

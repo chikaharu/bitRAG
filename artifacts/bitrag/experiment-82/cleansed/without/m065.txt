@@ -1,0 +1,396 @@
+Add a documentation file <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto.rst which
+provides a high-level overview of lib/crypto/.
+
+Also add several sub-pages which include the kerneldoc for the
+algorithms that have it.  This makes the existing, quite extensive
+kerneldoc start being included in the HTML documentation.
+
+Note that the intent is very much *not* that everyone has to read these
+<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/ files.  The library is intended to be straightforward and
+use familiar conventions; generally it should be possible to dive right
+into the kerneldoc.  <NAME:bb0347a468d97e98a9c00e37cebec1ab930f6f1221cae0f1fbb92b07e1900ba2> shouldn't need to read a lot of documentation
+to just call `sha256()`, for example, or to run the unit tests if you're
+already familiar with KUnit.  (This differs from the traditional crypto
+API which has a larger barrier to entry.)
+
+<NAME:45ecebb38d4c1fd79a19f3d2186abec1a461decbb4f5cf0dab5564ba7ef3f602>, this seems worth adding.  <NAME:1ab570937cdaba78223edb5fd0c4ec3c63a8c198f423ae2741c4105c990e2d26> it is useful and makes
+LWN no longer consider the library to be "meticulously undocumented".
+
+Signed-off-by: <NAME:6f9edcd3408cbda14a837e6a44fc5b7f64ccc9a2477c1498fcb13c777ffb9605> <NAME:67e358304c6b1208d5a53ee30e364e8baf8e57d9d344314e786afd7e3e19b406> <<EMAIL:6e5d97ee051d56905bca89ccc2b1d731b34cbd28b6bf4a481a4304b50eaa4fc2>>
+---
+ <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/index.rst                |   2 +-
+ .../crypto/libcrypto-blockcipher.rst          |  19 ++
+ <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-hash.rst       |  86 +++++++++
+ <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-signature.rst  |  11 ++
+ <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-utils.rst      |   6 +
+ <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto.rst            | 167 ++++++++++++++++++
+ <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/sha3.rst                 |   2 +
+ 7 files changed, 292 insertions(+), 1 deletion(-)
+ create mode 100644 <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-blockcipher.rst
+ create mode 100644 <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-hash.rst
+ create mode 100644 <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-signature.rst
+ create mode 100644 <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-utils.rst
+ create mode 100644 <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto.rst
+
+diff --git a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/index.rst b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/index.rst
+index 4ee667c446f99..705f186d662ba 100644
+--- a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/index.rst
++++ b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/index.rst
+@@ -11,10 +11,11 @@ for cryptographic use cases, as well as programming examples.
+ 
+ .. toctree::
+    :caption: <NAME:0d4fc4a78d3706edccafb665a8b2fdd9309e82c78625bb0f2b8e7bb9e1c4d21c> of contents
+    :maxdepth: 2
+ 
++   libcrypto
+    intro
+    api-intro
+    architecture
+ 
+    async-tx-api
+@@ -25,6 +26,5 @@ for cryptographic use cases, as well as programming examples.
+    api
+    api-samples
+    descore-readme
+    device_drivers/index
+    krb5
+-   sha3
+diff --git a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-blockcipher.rst b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-blockcipher.rst
+new file mode 100644
+index<PHONE:af53aaf87656940fccd31afc9a799fb65b14ca21ceacfe3a4536951a8699b78a>..dd5ce2f8b5151
+--- /dev/null
++++ b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-blockcipher.rst
+@@ -0,0 +1,19 @@
++.. SPDX-<NAME:cc1d3b0234846714b0aeda6cc34b057b4305bb83dd447fb88f816efeb59a4e96>-<NAME:285437db8c5e1541aa49708b4abd51642a065b66e4bac0901e75b44ce2d0cebe>: GPL-2.0-or-later
++
++<NAME:496aca80e4d8f29fb8e8cd816c3afb48d3f103970b3a2ee1600c08ca67326dee> ciphers
++=============
++
++AES
++---
++
++<NAME:a18603086e5bdf9df88ccc9f5a083fed093e819976e87456b74dafcbd7011114> for the AES block cipher.
++
++.. kernel-doc:: include/crypto/aes.h
++
++DES
++---
++
++<NAME:a18603086e5bdf9df88ccc9f5a083fed093e819976e87456b74dafcbd7011114> for the DES block cipher.  This algorithm is obsolete and is supported
++only for backwards compatibility.
++
++.. kernel-doc:: include/crypto/des.h
+diff --git a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-hash.rst b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-hash.rst
+new file mode 100644
+index<PHONE:af53aaf87656940fccd31afc9a799fb65b14ca21ceacfe3a4536951a8699b78a>..ccffe8c3398eb
+--- /dev/null
++++ b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-hash.rst
+@@ -0,0 +1,86 @@
++.. SPDX-<NAME:cc1d3b0234846714b0aeda6cc34b057b4305bb83dd447fb88f816efeb59a4e96>-<NAME:285437db8c5e1541aa49708b4abd51642a065b66e4bac0901e75b44ce2d0cebe>: GPL-2.0-or-later
++
++<NAME:d04b98f48e8f8bcc15c6ae5ac050801cd6dcfd428fb5f9e65c4e16e7807340fa> functions, MACs, and XOFs
++==============================
++
++BLAKE2s
++-------
++
++<NAME:a18603086e5bdf9df88ccc9f5a083fed093e819976e87456b74dafcbd7011114> for the BLAKE2s cryptographic hash function.
++
++.. kernel-doc:: include/crypto/blake2s.h
++
++BLAKE2b
++-------
++
++<NAME:a18603086e5bdf9df88ccc9f5a083fed093e819976e87456b74dafcbd7011114> for the BLAKE2b cryptographic hash function.
++
++.. kernel-doc:: include/crypto/blake2b.h
++
++AES-CMAC and AES-XCBC
++---------------------
++
++<NAME:a18603086e5bdf9df88ccc9f5a083fed093e819976e87456b74dafcbd7011114> for the AES-CMAC and AES-XCBC message authentication codes.
++
++.. kernel-doc:: include/crypto/aes-cbc-macs.h
++
++GHASH and POLYVAL
++-----------------
++
++<NAME:a18603086e5bdf9df88ccc9f5a083fed093e819976e87456b74dafcbd7011114> for the GHASH and POLYVAL universal hash functions.  These algorithms
++are used only as internal components of other algorithms.
++
++.. kernel-doc:: include/crypto/gf128hash.h
++
++MD5
++---
++
++<NAME:a18603086e5bdf9df88ccc9f5a083fed093e819976e87456b74dafcbd7011114> for the MD5 cryptographic hash function and HMAC-MD5.  This algorithm is
++obsolete and is supported only for backwards compatibility.
++
++.. kernel-doc:: include/crypto/md5.h
++
++NH
++--
++
++<NAME:a18603086e5bdf9df88ccc9f5a083fed093e819976e87456b74dafcbd7011114> for the NH universal hash function.  This algorithm is used only as an
++internal component of other algorithms.
++
++.. kernel-doc:: include/crypto/nh.h
++
++Poly1305
++--------
++
++<NAME:a18603086e5bdf9df88ccc9f5a083fed093e819976e87456b74dafcbd7011114> for the Poly1305 universal hash function.  This algorithm is used only
++as an internal component of other algorithms.
++
++.. kernel-doc:: include/crypto/poly1305.h
++
++SHA-1
++-----
++
++<NAME:a18603086e5bdf9df88ccc9f5a083fed093e819976e87456b74dafcbd7011114> for the SHA-1 cryptographic hash function and HMAC-SHA1.  This algorithm
++is obsolete and is supported only for backwards compatibility.
++
++.. kernel-doc:: include/crypto/sha1.h
++
++SHA-2
++-----
++
++<NAME:a18603086e5bdf9df88ccc9f5a083fed093e819976e87456b74dafcbd7011114> for the SHA-2 family of cryptographic hash functions, including SHA-224,
++SHA-256, SHA-384, and SHA-512.  Also support for their corresponding HMACs:
++HMAC-SHA224, HMAC-SHA256, HMAC-SHA384, and HMAC-SHA512.
++
++.. kernel-doc:: include/crypto/sha2.h
++
++SHA-3
++-----
++
++The SHA-3 functions are documented in :ref:`sha3`.
++
++SM3
++---
++
++<NAME:a18603086e5bdf9df88ccc9f5a083fed093e819976e87456b74dafcbd7011114> for the SM3 cryptographic hash function.
++
++.. kernel-doc:: include/crypto/sm3.h
+diff --git a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-signature.rst b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-signature.rst
+new file mode 100644
+index<PHONE:af53aaf87656940fccd31afc9a799fb65b14ca21ceacfe3a4536951a8699b78a>..e80d59fa51b6a
+--- /dev/null
++++ b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-signature.rst
+@@ -0,0 +1,11 @@
++.. SPDX-<NAME:cc1d3b0234846714b0aeda6cc34b057b4305bb83dd447fb88f816efeb59a4e96>-<NAME:285437db8c5e1541aa49708b4abd51642a065b66e4bac0901e75b44ce2d0cebe>: GPL-2.0-or-later
++
++<NAME:cda3c373f19f1c5114f0f6ece4762cab9c78dd494191d19252e1ef5f4342a146> signature algorithms
++============================
++
++ML-DSA
++------
++
++<NAME:a18603086e5bdf9df88ccc9f5a083fed093e819976e87456b74dafcbd7011114> for the ML-DSA digital signature algorithm.
++
++.. kernel-doc:: include/crypto/mldsa.h
+diff --git a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-utils.rst b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-utils.rst
+new file mode 100644
+index<PHONE:af53aaf87656940fccd31afc9a799fb65b14ca21ceacfe3a4536951a8699b78a>..9d833f47ed390
+--- /dev/null
++++ b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto-utils.rst
+@@ -0,0 +1,6 @@
++.. SPDX-<NAME:cc1d3b0234846714b0aeda6cc34b057b4305bb83dd447fb88f816efeb59a4e96>-<NAME:285437db8c5e1541aa49708b4abd51642a065b66e4bac0901e75b44ce2d0cebe>: GPL-2.0-or-later
++
++<NAME:57ffcc28d4b999760e3ccf1e65a07d585275d8138d9db41818cdcf63cd5478a8> functions
++=================
++
++.. kernel-doc:: include/crypto/utils.h
+diff --git a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto.rst b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto.rst
+new file mode 100644
+index<PHONE:af53aaf87656940fccd31afc9a799fb65b14ca21ceacfe3a4536951a8699b78a>..32bb61df9e4c3
+--- /dev/null
++++ b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto.rst
+@@ -0,0 +1,167 @@
++.. SPDX-<NAME:cc1d3b0234846714b0aeda6cc34b057b4305bb83dd447fb88f816efeb59a4e96>-<NAME:285437db8c5e1541aa49708b4abd51642a065b66e4bac0901e75b44ce2d0cebe>: GPL-2.0-or-later
++
++==============
++<NAME:da2f073e06f78938166f247273729dfe465bf7e46105c13ce7cc651047bf0ca4> library
++==============
++
++``lib/crypto/`` provides faster and easier access to cryptographic algorithms
++than the traditional crypto API.
++
++<NAME:bec1687971e36be51a298f172aa898ab48a465012ae40e6292825c432d7d82b8> cryptographic algorithm is supported via a set of dedicated functions.
++"<NAME:da2f073e06f78938166f247273729dfe465bf7e46105c13ce7cc651047bf0ca4> agility", where needed, is left to calling code.
++
++The crypto library functions are intended to be boring and straightforward, and
++to follow familiar conventions.  Their primary documentation is their (fairly
++extensive) kerneldoc.  This page just provides some extra high-level context.
++
++Note that the crypto library is not entirely new.  ``lib/`` has contained some
++crypto functions since 2005.  <NAME:d1ffaf0265bbf7e10a65fae67307ad446f9afa562a851428d004e5b682c448d7>, it's just an approach that's been expanded
++over time as it's been found to work well.  It also largely just matches how the
++kernel already does things elsewhere.
++
++<NAME:5f161c9149882e0e10124bc5dd5c11f0fbe8ec452edd52bcec76b01e9252cb33> and intended audience
++===========================
++
++The crypto library documentation is primarily meant for kernel developers who
++need to use a particular cryptographic algorithm(s) in kernel code.  For
++example, "I just need to compute a SHA-256 hash."  A secondary audience is
++developers working on the crypto algorithm implementations themselves.
++
++If you're looking for more general information about cryptography, like the
++differences between the different crypto algorithms or how to select an
++appropriate algorithm, you should refer to external sources which cover that
++type of information much more comprehensively.  If you need help selecting
++algorithms for a new kernel feature that doesn't already have its algorithms
++predefined, please reach out to ``<EMAIL:40e31b156395aa8bbf627b8c0c7d93284bfe1cc9505088cc359d98f0f8fc7f79>`` for advice.
++
++<NAME:5694d08a2e53ffcae0c3103e5ad6f6076abd960eb1f8a56577040bc1028f702b> organization
++=================
++
++- ``lib/crypto/*.c``: the crypto algorithm implementations
++
++- ``lib/crypto/$(SRCARCH)/``: architecture-specific code for crypto algorithms.
++  It is here rather than somewhere in ``arch/`` partly because this allows
++  generic and architecture-optimized code to be easily built into a single
++  loadable module (when the algorithm is set to 'm' in the kconfig).
++
++- ``lib/crypto/tests/``: KUnit tests for the crypto algorithms
++
++- ``include/crypto/``: crypto headers, both for the crypto library and the
++  traditional crypto API
++
++<NAME:8ed42f97cfcba562d7258c7a14a06d41b53c672ea7d5b78473b8065967aa8403>, there is one kernel module per algorithm.  Sometimes related
++algorithms are grouped into one module.  There is intentionally no common
++framework, though there are some utility functions that multiple algorithms use.
++
++<NAME:bec1687971e36be51a298f172aa898ab48a465012ae40e6292825c432d7d82b8> algorithm module is controlled by a tristate kconfig symbol
++``CRYPTO_LIB_$(ALGORITHM)``.  As is the norm for library functions in the
++kernel, these are hidden symbols which don't show up in the kconfig menu.
++<NAME:99262a0284ae7670f20fbfe4f87e8d7befdb5bc3431c5ea08dbd84d7206cf395>, they are just selected by all the kconfig symbols that need them.
++
++<NAME:1137b15c7797aa84ec24e8dca5cb966dd016624374a09cb2ecaa9ac3229f5ccc> of the algorithms have multiple implementations: a generic implementation
++and architecture-optimized implementation(s).  <NAME:bec1687971e36be51a298f172aa898ab48a465012ae40e6292825c432d7d82b8> module initialization
++function, or initcall in the built-in case, automatically enables the best
++implementation based on the available CPU features.
++
++Note that the crypto library doesn't use the ``crypto/``,
++``arch/$(SRCARCH)/crypto/``, or ``drivers/crypto/`` directories.  These
++directories are used by the traditional crypto API.  When possible, algorithms
++in the traditional crypto API are implemented by calls into the library.
++
++<NAME:b224524cd3b6c909dfec419c3feaea5744d27bfd036dcae14a2c0cdc277cb562>
++==========
++
++Some of the advantages of the library over the traditional crypto API are:
++
++- The library functions tend to be much easier to use.  For example, a hash
++  value can be computed using only a single function call.
++
++- The library functions are usually faster, especially for short inputs.  They
++  call the crypto algorithms directly without inefficient indirect calls, memory
++  allocations, string parsing, lookups in an algorithm registry, and other
++  unnecessary API overhead.  <NAME:4ca303a3bf7ddf7be8652031ff027f351973a205cddafbffa580750f61bc93ce>-optimized code is enabled by default.
++
++- <NAME:24ea913efda289dc1b17d80ab567c21e0f051b26f7a4bb65b1e70817febb6b4f> of the library functions return void and never fail.  Thus, in most cases
++  callers don't need to handle errors.
++
++- <NAME:24ea913efda289dc1b17d80ab567c21e0f051b26f7a4bb65b1e70817febb6b4f> of the library functions operate on standard virtual addresses, rather
++  than scatterlists which are difficult and less efficient to work with.
++
++- The library functions use standard link-time dependencies instead of
++  error-prone dynamic loading by name.
++
++- The library focuses on the approach that works the best on the vast majority
++  of systems: CPU-based implementations of the crypto algorithms, utilizing
++  on-CPU acceleration (such as AES instructions) when available.
++
++- The library uses standard KUnit tests, rather than custom ad-hoc tests.
++
++- The library tends to have higher assurance implementations of the crypto
++  algorithms.  This is both due to its simpler design and because more of its
++  code is being regularly tested.
++
++- The library supports features that don't fit into the rigid framework of the
++  traditional crypto API, for example interleaved hashing and XOFs.
++
++When to use it
++==============
++
++In-kernel users should use the library (rather than the traditional crypto API)
++whenever possible.  <NAME:1137b15c7797aa84ec24e8dca5cb966dd016624374a09cb2ecaa9ac3229f5ccc> subsystems have already been converted.  It usually
++simplifies their code significantly and improves performance.
++
++Some kernel features allow userspace to provide an arbitrary string that selects
++an arbitrary algorithm from the traditional crypto API by name.  These features
++generally will have to keep using the traditional crypto API for backwards
++compatibility.
++
++Note: new kernel features should not support every algorithm, but rather make a
++deliberate choice about what algorithm(s) to support.  <NAME:259aa8ef98a8b91de574cd904138ef643240c23080cf24da4793a6f10a43fa9d> has shown that
++making a deliberate, thoughtful choice greatly simplifies code maintenance,
++reduces the chance for mistakes (such as using an obsolete, insecure, or
++inappropriate algorithm), and makes your feature easier to use.
++
++<NAME:cf80cd8aed482d5d1527d7dc72fceff84e6326592848447d2dc0b0e87dfc9a90>
++=======
++
++The crypto library uses standard KUnit tests.  <NAME:cab2644828bcc1f220612fde559864da2c5bf0c6eebdcadbb4a4c88c9fcf3927> many of the kernel's other
++KUnit tests, they are included in the set of tests that are run by
++``tools/testing/kunit/kunit.py run --alltests``.
++
++A ``.kunitconfig`` file is also provided to run just the crypto library tests.
++For example, here's how to run them in user-mode Linux:
++
++.. code-block::
++
++    tools/testing/kunit/kunit.py run --kunitconfig=lib/crypto/
++
++<NAME:1137b15c7797aa84ec24e8dca5cb966dd016624374a09cb2ecaa9ac3229f5ccc> of the crypto algorithms have architecture-optimized implementations.
++<NAME:cf80cd8aed482d5d1527d7dc72fceff84e6326592848447d2dc0b0e87dfc9a90> those requires building an appropriate kernel and running the tests
++either in QEMU or on appropriate hardware.  <NAME:fcec91509759ad995c2cd14bcb26b2720993faf61c29d379b270d442d92290eb>'s one example with QEMU:
++
++.. code-block::
++
++    tools/testing/kunit/kunit.py run --kunitconfig=lib/crypto/ --arch=arm64 --make_options LLVM=1
++
++<NAME:6ee1bce9367ceddf300fb00d4c5262ca8bf8fb056d0a5522f9f70bf35a2e02ef> on the code being tested, flags may need to be provided to QEMU to
++emulate the correct type of hardware for the code to be reached.
++
++<NAME:6b5a3ded016ab78269898c6e38d09f71e71e9311d53569f668e76378de0a798a> correctness is essential in cryptographic code, new architecture-optimized
++code is accepted only if it can be tested in QEMU.
++
++Note: the crypto library also includes FIPS 140 self-tests.  These are
++lightweight, are designed specifically to meet FIPS 140 requirements, and exist
++*only* to meet those requirements.  <NAME:317b32c143692b9939c197f6a5df54f9698df9a4882fe8bf19608968662be4fa> testing done by kernel developers and
++integrators should use the much more comprehensive KUnit tests instead.
++
++API documentation
++=================
++
++.. toctree::
++   :maxdepth: 2
++
++   libcrypto-blockcipher
++   libcrypto-hash
++   libcrypto-signature
++   libcrypto-utils
++   sha3
+diff --git a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/sha3.rst b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/sha3.rst
+index 37640f295118b..250669c98f6ba 100644
+--- a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/sha3.rst
++++ b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/sha3.rst
+@@ -1,7 +1,9 @@
+ .. SPDX-<NAME:cc1d3b0234846714b0aeda6cc34b057b4305bb83dd447fb88f816efeb59a4e96>-<NAME:285437db8c5e1541aa49708b4abd51642a065b66e4bac0901e75b44ce2d0cebe>: GPL-2.0-or-later
+ 
++.. _sha3:
++
+ ==========================
+ SHA-3 <NAME:b1eb2ec8ac9f31ff7918231e67f96e6deda83a9ff33ed2c67443f1df81e5ed14> <NAME:fa7496e4ae840306df41bd658800392e24db8ac4767159d6bdf8a23b28c44ea0>
+ ==========================
+ 
+ .. contents::
+-- 
+2.53.0
+
+
+
+

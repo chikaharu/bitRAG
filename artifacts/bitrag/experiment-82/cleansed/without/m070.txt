@@ -1,0 +1,16 @@
+SSD2825 being RGB-DSI bridge should inherit dsi-controller properties same
+way other DSI controllers and DSI bridges do.
+
+<NAME:3d63a063d40fd1c12ed33a4646c93a46a92b63b2514d7d048cf567fe193e465f> <NAME:d5185d68b2bb51e18f9a1fef09b0b963f5eb187df56be92ebd9d756b92dabee2> (1):
+  dt-bindings: display: bridge: ssd2825: inherit dsi-controller
+    properties
+
+ .../devicetree/bindings/display/bridge/solomon,ssd2825.yaml    | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+-- 
+2.51.0
+
+
+
+

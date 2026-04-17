@@ -1,0 +1,129 @@
+systeminfo_gpci_request() and
+affinity_domain_via_partition_result_parse() hex-encode hypervisor data
+into the single-page sysfs read buffer with sprintf(buf + *n, ...).
+<NAME:ff7772053abf7d817d6eec229a09e14f0d1552f1cb0aeedb2ac73784ac2d2e39> helpers only check PAGE_SIZE after the formatting loops have already
+advanced past the end of the buffer.
+
+<NAME:78b49fb2cc2d2ed6c1bb8383b3d267b3bc623a8a0fb4aff4aa5d3db74c3b4967> these appends to sysfs_emit_at() and stop once the sysfs buffer is
+full.
+
+Fixes: 71f1c39647d8 ("powerpc/hv_gpci: Add sysfs file inside hv_gpci device to show processor bus topology information")
+Fixes: a15e0d6a6929 ("powerpc/hv_gpci: Add sysfs file inside hv_gpci device to show affinity domain via partition information")
+Cc: <EMAIL:94a714ca8749b8618781042750b70db8f962386c212ca05a7658638b7a00cad8>
+
+Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>
+---
+ arch/powerpc/perf/hv-gpci.c | 56 +++++++++++++++++++++++++++++++------
+ 1 file changed, 47 insertions(+), 9 deletions(-)
+
+diff --git a/arch/powerpc/perf/hv-gpci.c b/arch/powerpc/perf/hv-gpci.c
+index 5cac2cf3bd1e..325b80f<PHONE:2617521ab1fd9e71293b6c91325f85514b4ff552d9b246766c0c8320ae81250b>
+--- a/arch/powerpc/perf/hv-gpci.c
++++ b/arch/powerpc/perf/hv-gpci.c
+@@ -11,6 +11,7 @@
+ 
+ #include <linux/init.h>
+ #include <linux/perf_event.h>
++#include <linux/sysfs.h>
+ #include <asm/firmware.h>
+ #include <asm/hvcall.h>
+ #include <asm/io.h>
+@@ -134,6 +135,7 @@ static unsigned long systeminfo_gpci_request(u32 req, u32 starting_index,
+ 			size_t *n, struct hv_gpci_request_buffer *arg)
+ {
+ 	unsigned long ret;
++	int len;
+ 	size_t i, j;
+ 
+ 	arg->params.counter_request = cpu_to_be32(req);
+@@ -176,9 +178,17 @@ static unsigned long systeminfo_gpci_request(u32 req, u32 starting_index,
+ 	for (i = 0; i < be16_to_cpu(arg->params.returned_values); i++) {
+ 		j = i * be16_to_cpu(arg->params.cv_element_size);
+ 
+-		for (; j < (i + 1) * be16_to_cpu(arg->params.cv_element_size); j++)
+-			*n += sprintf(buf + *n,  "%02x", (u8)arg->bytes[j]);
+-		*n += sprintf(buf + *n,  "\n");
++		for (; j < (i + 1) * be16_to_cpu(arg->params.cv_element_size);
++		     j++) {
++			len = sysfs_emit_at(buf, *n, "%02x", (u8)arg->bytes[j]);
++			if (!len)
++				return -EFBIG;
++			*n += len;
++		}
++		len = sysfs_emit_at(buf, *n, "\n");
++		if (!len)
++			return -EFBIG;
++		*n += len;
+ 	}
+ 
+ 	if (*n >= PAGE_SIZE) {
+@@ -465,6 +475,7 @@ static void affinity_domain_via_partition_result_parse(int returned_values,
+ 			int element_size, char *buf, size_t *last_element,
+ 			size_t *n, struct hv_gpci_request_buffer *arg)
+ {
++	int len;
+ 	size_t i = 0, j = 0;
+ 	size_t k, l, m;
+ 	uint16_t total_affinity_domain_ele, size_of_each_affinity_domain_ele;
+@@ -483,22 +494,49 @@ static void affinity_domain_via_partition_result_parse(int returned_values,
+ 	 */
+ 	while (i < returned_values) {
+ 		k = j;
+-		for (; k < j + element_size; k++)
+-			*n += sprintf(buf + *n,  "%02x", (u8)arg->bytes[k]);
+-		*n += sprintf(buf + *n,  "\n");
++		for (; k < j + element_size; k++) {
++			len = sysfs_emit_at(buf, *n, "%02x", (u8)arg->bytes[k]);
++			if (!len) {
++				*n = PAGE_SIZE;
++				return;
++			}
++			*n += len;
++		}
++		len = sysfs_emit_at(buf, *n, "\n");
++		if (!len) {
++			*n = PAGE_SIZE;
++			return;
++		}
++		*n += len;
+ 
+ 		total_affinity_domain_ele = (u8)arg->bytes[k - 2] << 8 | (u8)arg->bytes[k - 3];
+ 		size_of_each_affinity_domain_ele = (u8)arg->bytes[k] << 8 | (u8)arg->bytes[k - 1];
+ 
+ 		for (l = 0; l < total_affinity_domain_ele; l++) {
+ 			for (m = 0; m < size_of_each_affinity_domain_ele; m++) {
+-				*n += sprintf(buf + *n,  "%02x", (u8)arg->bytes[k]);
++				len = sysfs_emit_at(buf, *n, "%02x",
++						    (u8)arg->bytes[k]);
++				if (!len) {
++					*n = PAGE_SIZE;
++					return;
++				}
++				*n += len;
+ 				k++;
+ 			}
+-			*n += sprintf(buf + *n,  "\n");
++			len = sysfs_emit_at(buf, *n, "\n");
++			if (!len) {
++				*n = PAGE_SIZE;
++				return;
++			}
++			*n += len;
+ 		}
+ 
+-		*n += sprintf(buf + *n,  "\n");
++		len = sysfs_emit_at(buf, *n, "\n");
++		if (!len) {
++			*n = PAGE_SIZE;
++			return;
++		}
++		*n += len;
+ 		i++;
+ 		j = k;
+ 	}
+-- 
+2.50.1 (<NAME:3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b> <NAME:9a881b9b9f23849475296a8cd768ea1965bc3152df7118e60c145975af6aa58a>-155)
+
+
+
+

@@ -1,0 +1,84 @@
+From: <NAME:bea2cc74f9bcdf55c534338711be802b2f4d9f2a14714f9a318d51a3c5397d52> <NAME:d76b414895c821ac0c61dd07dcae5a5ff1dde81c32db18872113c0995fc9e319> <<EMAIL:b0603be001918a9e3326b2173e07e0352ed6aa282c5db907b216fcfdfed657dc>>
+
+NO_OP_CHIP_ERASE flag is no longer used.
+Remove definition and references of the flag in core and debugfs.
+
+Reviewed-by: <NAME:07a06feaaf9beac6f3ed3e822a008d9193504f726503d4bc23c0d3fe3ae56917> <NAME:e276f6540443a14b512bdb292a9e5f4fab2b60cfe5f56f8117400fa9237061bf> <<EMAIL:5d67df29c32c020987628129c241ba5cf36f4c889b2d67b5f3f26e4d0c229cb2>>
+Signed-off-by: <NAME:bea2cc74f9bcdf55c534338711be802b2f4d9f2a14714f9a318d51a3c5397d52> <NAME:d76b414895c821ac0c61dd07dcae5a5ff1dde81c32db18872113c0995fc9e319> <<EMAIL:b0603be001918a9e3326b2173e07e0352ed6aa282c5db907b216fcfdfed657dc>>
+---
+<NAME:d0b4ba2311b3e84977dc4bb320fe72cd85426f5cf14b487a4c5352ae3ad8cb37> in v2:
+- <NAME:81824c90f8a5276bc87ecd88f9a5903277a636589a38f6bbc34a2b991fb2a095> R-b from <NAME:07a06feaaf9beac6f3ed3e822a008d9193504f726503d4bc23c0d3fe3ae56917>
+- Just drop NO_OP_CHIP_ERASE and leave the rest of bit assignment as is
+- <NAME:6f5a6034e770acbfb3f797e6a7eb7948d470d45f9928f92b7d72dc7c45e6d0cd> to <<EMAIL:428edb1c237228f10d2a538d77c87606456bab817d5e76836ed33933836fcecc>>
+---
+ drivers/mtd/spi-nor/core.c    | 3 +--
+ drivers/mtd/spi-nor/core.h    | 6 ++++--
+ drivers/mtd/spi-nor/debugfs.c | 7 ++-----
+ 3 files changed, 7 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/mtd/spi-nor/core.c b/drivers/mtd/spi-nor/core.c
+index e6c1fda61f57..278b3fd0996e 100644
+--- a/drivers/mtd/spi-nor/core.c
++++ b/drivers/mtd/spi-nor/core.c
+@@ -1787,8 +1787,7 @@ static int spi_nor_erase(struct mtd_info *mtd, struct erase_info *instr)
+ 		return ret;
+ 
+ 	/* chip (die) erase? */
+-	if ((len == mtd->size && !(nor->flags & SNOR_F_NO_OP_CHIP_ERASE)) ||
+-	    multi_die_erase) {
++	if (len == mtd->size || multi_die_erase) {
+ 		ret = spi_nor_erase_dice(nor, addr, len, die_size);
+ 		if (ret)
+ 			goto erase_err;
+diff --git a/drivers/mtd/spi-nor/core.h b/drivers/mtd/spi-nor/core.h
+index e838c40a2589..fd9475ca<PHONE:1b690be1472743419fbadf93a6b01893ce6fcb221e2ead975dc373e934a36bb3>
+--- a/drivers/mtd/spi-nor/core.h
++++ b/drivers/mtd/spi-nor/core.h
+@@ -121,10 +121,12 @@
+ 		   SPI_MEM_OP_NO_ADDR,					\
+ 		   SPI_MEM_OP_NO_DATA)
+ 
+-/* Keep these in sync with the list in debugfs.c */
++/*
++ * This could contain holes, if adding a new flag use the first free spot.
++ * Keep the flags in sync with the list in debugfs.c
++ */
+ enum spi_nor_option_flags {
+ 	SNOR_F_HAS_SR_TB	= BIT(0),
+-	SNOR_F_NO_OP_CHIP_ERASE	= BIT(1),
+ 	SNOR_F_BROKEN_RESET	= BIT(2),
+ 	SNOR_F_4B_OPCODES	= BIT(3),
+ 	SNOR_F_HAS_4BAIT	= BIT(4),
+diff --git a/drivers/mtd/spi-nor/debugfs.c b/drivers/mtd/spi-nor/debugfs.c
+index fa<PHONE:881130831bebdc21db00a1f83b4e86e3d4a03b84038bfcc4b2f27add119c87cb>d2e..7505cbab75d<PHONE:bcc7833e6a665e4cb2097bb26cd5826319ff2d11c6f3f7eb5d1a69c8847eb052>
+--- a/drivers/mtd/spi-nor/debugfs.c
++++ b/drivers/mtd/spi-nor/debugfs.c
+@@ -12,7 +12,6 @@
+ #define SNOR_F_NAME(name) [ilog2(SNOR_F_##name)] = #name
+ static const char *const snor_f_names[] = {
+ 	SNOR_F_NAME(HAS_SR_TB),
+-	SNOR_F_NAME(NO_OP_CHIP_ERASE),
+ 	SNOR_F_NAME(BROKEN_RESET),
+ 	SNOR_F_NAME(4B_OPCODES),
+ 	SNOR_F_NAME(HAS_4BAIT),
+@@ -136,10 +135,8 @@ static int spi_nor_params_show(struct seq_file *s, void *data)
+ 		}
+ 	}
+ 
+-	if (!(nor->flags & SNOR_F_NO_OP_CHIP_ERASE)) {
+-		string_get_size(params->size, 1, STRING_UNITS_2, buf, sizeof(buf));
+-		seq_printf(s, " %02x (%s)\n", nor->params->die_erase_opcode, buf);
+-	}
++	string_get_size(params->size, 1, STRING_UNITS_2, buf, sizeof(buf));
++	seq_printf(s, " %02x (%s)\n", nor->params->die_erase_opcode, buf);
+ 
+ 	seq_puts(s, "\nsector map\n");
+ 	seq_puts(s, " region (in hex)   | erase mask | overlaid\n");
+
+---
+base-commit: ed7f4ffeda2d93a97bdfd11f5c9b2d3fe9c3e837
+change-id:<PHONE:f8cecf67b6171b60459132a56849d41460642912f6877856a28ac1784ebf9946>-die-erase-fix-e35a5221fdb0
+
+Best regards,
+--  
+<NAME:bea2cc74f9bcdf55c534338711be802b2f4d9f2a14714f9a318d51a3c5397d52> <NAME:d76b414895c821ac0c61dd07dcae5a5ff1dde81c32db18872113c0995fc9e319> <<EMAIL:b0603be001918a9e3326b2173e07e0352ed6aa282c5db907b216fcfdfed657dc>>

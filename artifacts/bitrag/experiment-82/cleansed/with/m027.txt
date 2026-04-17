@@ -1,0 +1,11 @@
+UEFI on Surface2 sets pll_p_out1 to 48MHz which is not supported
+by kernel and causes BUG() early on. Fix this by adding 48MHz
+clock support for pll_p_out1 along with 48MHz support for pll_a,
+main pll_p_out1 descendant.
+
+<NAME:53ace7b91a7158ea65bd521277bb7a01aa7b6ac7632908579c9e27f40263f155> <NAME:ae991bca2451f29b38ce1c1e162736dcdfbee0b5150d8ccc3fa5ee92e6d61de7> (1):
+  clk: tegra: support 48MHz clock for pll_p_out1
+
+ drivers/clk/tegra/clk-pll.c      | 1 +
+ drivers/clk/tegra/clk-tegra114.c | 6 ++++--
+ 2 files changed, 5 insertions(+), 2 deletions(-)

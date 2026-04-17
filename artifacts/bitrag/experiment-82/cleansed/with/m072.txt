@@ -1,0 +1,64 @@
+From: <NAME:3227fe6bde46249b0aae4b69ef6efd806422a46788e281d050d32d0d9fbde723> Fu <<EMAIL:9abdec312a0be5d364a4ba634e270e1013cd596adb14e98aaf0c9c4b40faebbd>>
+
+Add interrupt-parent and interrupts properties to the PDB PCA9555
+nodes in the anacapa DTS.
+
+Signed-off-by: <NAME:3227fe6bde46249b0aae4b69ef6efd806422a46788e281d050d32d0d9fbde723> Fu <<EMAIL:9abdec312a0be5d364a4ba634e270e1013cd596adb14e98aaf0c9c4b40faebbd>>
+---
+<NAME:947f187506f7629c81c81879a2cb2256455038e4ac770091d897fa0a8b945e3b> DTS update for the PDB PCA9555 interrupt wiring on anacapa.
+---
+ arch/arm/boot/dts/aspeed/aspeed-bmc-facebook-anacapa.dts | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/arch/arm/boot/dts/aspeed/aspeed-bmc-facebook-anacapa.dts b/arch/arm/boot/dts/aspeed/aspeed-bmc-facebook-anacapa.dts
+index 2cb7bd128d24..7319f2319bb<PHONE:f16d7932439ec75c764976127b02ff30a4d48b1036ef99349d618ce5d215c343>
+--- a/arch/arm/boot/dts/aspeed/aspeed-bmc-facebook-anacapa.dts
++++ b/arch/arm/boot/dts/aspeed/aspeed-bmc-facebook-anacapa.dts
+@@ -481,6 +481,9 @@ <EMAIL:49ad0946c846b5a049cab60bd6378972dd1d60e4b296518fd0c606072eccaec3> {
+ 				gpio-controller;
+ 				#gpio-cells = <2>;
+ 
++				interrupt-parent = <&sgpiom0>;
++				interrupts = <174 IRQ_TYPE_LEVEL_LOW>;
++
+ 				gpio-line-names =
+ 					"RPDB_FAN_FULL_SPEED_R_N", "RPDB_I2C_TEMP75_U8_ALERT_R_N",
+ 					"RPDB_I2C_TMP432_U29_ALERT_R_N", "RPDB_GLOBAL_WP",
+@@ -500,6 +503,9 @@ <EMAIL:c3e21f198b9951f444e2acc2e3d751f67127b686887a765280cda90e18efee48> {
+ 				gpio-controller;
+ 				#gpio-cells = <2>;
+ 
++				interrupt-parent = <&sgpiom0>;
++				interrupts = <174 IRQ_TYPE_LEVEL_LOW>;
++
+ 				gpio-line-names =
+ 					"RPDB_EAM2_PRSNT_MOS_N_R", "RPDB_EAM3_PRSNT_MOS_N_R",
+ 					"RPDB_PWRGD_P50V_HSC4_SYS_R",
+@@ -529,6 +535,9 @@ <EMAIL:49ad0946c846b5a049cab60bd6378972dd1d60e4b296518fd0c606072eccaec3> {
+ 				gpio-controller;
+ 				#gpio-cells = <2>;
+ 
++				interrupt-parent = <&sgpiom0>;
++				interrupts = <174 IRQ_TYPE_LEVEL_LOW>;
++
+ 				gpio-line-names =
+ 					"LPDB_FAN_FULL_SPEED_R_N","LPDB_I2C_TEMP75_U8_ALERT_R_N",
+ 					"LPDB_I2C_TMP432_U29_ALERT_R_N","LPDB_GLOBAL_WP",
+@@ -546,6 +555,9 @@ <EMAIL:c3e21f198b9951f444e2acc2e3d751f67127b686887a765280cda90e18efee48> {
+ 				gpio-controller;
+ 				#gpio-cells = <2>;
+ 
++				interrupt-parent = <&sgpiom0>;
++				interrupts = <174 IRQ_TYPE_LEVEL_LOW>;
++
+ 				gpio-line-names =
+ 					"LPDB_P50V_FAN1_R2_PG","LPDB_P50V_FAN2_R2_PG",
+ 					"LPDB_P50V_FAN3_R2_PG","LPDB_P50V_FAN4_R2_PG",
+
+---
+base-commit: 76b4ec8efdc3887cdbf730da2e55881fc1a18770
+change-id:<PHONE:3807905656db06910d25f90390756b42b143bae2549a1d7e8df7e154366342cb>-anacapa-pca9555-irq-3090d<PHONE:c86d0b3364366322a5915e0186075690b607a23d94b8e7b0d6478cd061be1eb4>
+
+Best regards,
+--  
+<NAME:3227fe6bde46249b0aae4b69ef6efd806422a46788e281d050d32d0d9fbde723> Fu <<EMAIL:9abdec312a0be5d364a4ba634e270e1013cd596adb14e98aaf0c9c4b40faebbd>>

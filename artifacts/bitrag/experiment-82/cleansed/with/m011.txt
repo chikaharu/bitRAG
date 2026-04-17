@@ -1,0 +1,102 @@
+of_console_init() allocates a fixed 256-byte buffer for the console path
+and then formats "%pOF" into it with sprintf(), optionally appending
+":a" or ":b" with strcat().
+
+The full OF path is not bounded to fit in that early buffer, so the
+console path formatting can overrun the allocation before the buffer is
+published globally.
+
+Use snprintf()/strlcat() and halt early if the console path does not fit
+in the fixed early allocation.
+
+Fixes: c73fcc846c91 ("[SPARC]: Fix serial console device detection.")
+Fixes: a412c85aa82a ("sparc: <NAME:c47579671ec3e9f349f9d36f1f7259b3cf42e5d38e67b888b23c0e248e52178f> to using %pOF instead of full_name")
+
+Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>
+---
+ arch/sparc/kernel/prom_32.c | 65 +++++++++++++++++++++++++------------
+ 1 file changed, 45 insertions(+), 20 deletions(-)
+
+diff --git a/arch/sparc/kernel/prom_32.c b/arch/sparc/kernel/prom_32.c
+index cd94f1e8d644..7bfede7e64d<PHONE:2030a0bcdbaf342ec6a2bef182c421a3545f1d2904aca35d6cd9bb1add455550>
+--- a/arch/sparc/kernel/prom_32.c
++++ b/arch/sparc/kernel/prom_32.c
+@@ -245,15 +245,23 @@ void __init of_console_init(void)
+ 		if (!dp) {
+ 			prom_printf("<NAME:9a43b6dac466089780a2087bab24e7d30bbf56313b2f1b93ab455204696cfd96> find PROM_V0 console node.\n");
+ 			prom_halt();
+-		}
+-		of_console_device = dp;
++			}
++			of_console_device = dp;
+ 
+-		sprintf(of_console_path, "%pOF", dp);
+-		if (!strcmp(type, "serial")) {
+-			strcat(of_console_path,
+-			       (skip ? ":b" : ":a"));
+-		}
+-		break;
++			if (snprintf(of_console_path, of_console_path_sz,
++				     "%pOF", dp) >= of_console_path_sz) {
++				prom_printf("PROM_V0 console path is too long.\n");
++				prom_halt();
++			}
++			if (!strcmp(type, "serial")) {
++				if (strlcat(of_console_path, skip ? ":b" : ":a",
++					    of_console_path_sz) >=
++				    of_console_path_sz) {
++					prom_printf("PROM_V0 console path options are too long.\n");
++					prom_halt();
++				}
++			}
++			break;
+ 
+ 	default:
+ 	case PROM_V2:
+@@ -279,18 +287,35 @@ void __init of_console_init(void)
+ 			prom_halt();
+ 		}
+ 
+-		of_console_device = dp;
+-
+-		if (prom_vers == PROM_V2) {
+-			sprintf(of_console_path, "%pOF", dp);
+-			switch (*romvec->pv_stdout) {
+-			case PROMDEV_TTYA:
+-				strcat(of_console_path, ":a");
+-				break;
+-			case PROMDEV_TTYB:
+-				strcat(of_console_path, ":b");
+-				break;
+-			}
++			of_console_device = dp;
++
++			if (prom_vers == PROM_V2) {
++				if (snprintf(of_console_path, of_console_path_sz,
++					     "%pOF", dp) >=
++				    of_console_path_sz) {
++					prom_printf("PROM_V2 console path is too long.\n");
++					prom_halt();
++				}
++				switch (*romvec->pv_stdout) {
++				case PROMDEV_TTYA:
++					if (strlcat(of_console_path, ":a",
++						    of_console_path_sz) >=
++					    of_console_path_sz) {
++						prom_printf("%s",
++							    "PROM_V2 console path options are too long.\n");
++						prom_halt();
++					}
++					break;
++				case PROMDEV_TTYB:
++					if (strlcat(of_console_path, ":b",
++						    of_console_path_sz) >=
++					    of_console_path_sz) {
++						prom_printf("%s",
++							    "PROM_V2 console path options are too long.\n");
++						prom_halt();
++					}
++					break;
++				}
+ 		} else {
+ 			const char *path;

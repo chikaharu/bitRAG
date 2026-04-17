@@ -1,0 +1,59 @@
+The initial goal was only to add support for the CPCAP used in the <NAME:01459f1a01f08e6e86474d76f4240d2089cfe4f1bd30be9eb8f88247d7b54015>
+Tegra20 board; however, since the documentation was already partially
+converted, I decided to complete the conversion to schema too.
+
+The CPCAP regulator, leds, rtc, pwrbutton and core files were converted
+from TXT to YAML while preserving the original structure. <NAME:01459f1a01f08e6e86474d76f4240d2089cfe4f1bd30be9eb8f88247d7b54015> board
+compatibility was added to the regulator and core schema. <NAME:6b5a3ded016ab78269898c6e38d09f71e71e9311d53569f668e76378de0a798a> these
+were one-line patches, they were not separated into dedicated commits;
+however, the commit message notes this for both cases.
+
+<NAME:205c3e16c66ff0b845700155d0394219f64e9eb6ed9db9f7758382bb4106eb11>, the CPCAP MFD was slightly refactored to improve support for
+multiple subcell compositions.
+
+---
+<NAME:d0b4ba2311b3e84977dc4bb320fe72cd85426f5cf14b487a4c5352ae3ad8cb37> in v2:
+- fixed code style
+- rtc conversion was picked, so patch dropped
+- added audio ports description into mfd schema
+- splitted schema conversion and compatible addition
+- minor style improvements and typo fixes
+
+<NAME:d0b4ba2311b3e84977dc4bb320fe72cd85426f5cf14b487a4c5352ae3ad8cb37> in v3:
+- added regulator node names list into pattern
+- filled spi_device_id with driver data
+- ADC patches were picked, so changes dropped
+
+<NAME:d0b4ba2311b3e84977dc4bb320fe72cd85426f5cf14b487a4c5352ae3ad8cb37> in v4:
+- dropped regulator patches (applied)
+---
+
+<NAME:3d63a063d40fd1c12ed33a4646c93a46a92b63b2514d7d048cf567fe193e465f> <NAME:d5185d68b2bb51e18f9a1fef09b0b963f5eb187df56be92ebd9d756b92dabee2> (6):
+  dt-bindings: leds: leds-cpcap: convert to DT schema
+  dt-bindings: input: cpcap-pwrbutton: convert to DT schema
+  dt-bindings: mfd: motorola-cpcap: convert to DT schema
+  dt-bindings: mfd: motorola-cpcap: document <NAME:e81805e97304a3c058eb01d999f3a263cf7fcba80c8ff61309c2c9ed9feed279> and <NAME:01459f1a01f08e6e86474d76f4240d2089cfe4f1bd30be9eb8f88247d7b54015> CPCAP
+  mfd: motorola-cpcap: diverge configuration per-board
+  mfd: motorola-cpcap: add support for <NAME:01459f1a01f08e6e86474d76f4240d2089cfe4f1bd30be9eb8f88247d7b54015> CPCAP composition
+
+ .../bindings/input/cpcap-pwrbutton.txt        |  20 -
+ .../input/motorola,cpcap-pwrbutton.yaml       |  32 ++
+ .../devicetree/bindings/leds/leds-cpcap.txt   |  29 --
+ .../bindings/leds/motorola,cpcap-leds.yaml    |  42 ++
+ .../bindings/mfd/motorola,cpcap.yaml          | 416 ++++++++++++++++++
+ .../bindings/mfd/motorola-cpcap.txt           |  78 ----
+ drivers/mfd/motorola-cpcap.c                  | 151 ++++++-
+ 7 files changed, 623 insertions(+), 145 deletions(-)
+ delete mode 100644 <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/input/cpcap-pwrbutton.txt
+ create mode 100644 <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/input/motorola,cpcap-pwrbutton.yaml
+ delete mode 100644 <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/leds/leds-cpcap.txt
+ create mode 100644 <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/leds/motorola,cpcap-leds.yaml
+ create mode 100644 <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/mfd/motorola,cpcap.yaml
+ delete mode 100644 <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/mfd/motorola-cpcap.txt
+
+-- 
+2.51.0
+
+
+
+

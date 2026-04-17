@@ -1,0 +1,24 @@
+Use new PM_RUNTIME_ACQUIRE() and PM_RUNTIME_ACQUIRE_ERR() wrapper macros
+to make the code look more straightforward.
+
+No intentional functional impact.
+
+Signed-off-by: <NAME:11a8f98dd652f614fd4a3d0b338f25ea8d4e7a508b333398c1e61700661ee3e3> <NAME:8c13c3e88316efdb26a7c71a6c151c87376d649882a4b24470ead9552a92ec97> <<EMAIL:21a1f7ee379f5b95dd3eb30650c570336cb0793216ec090b1d2857148f77ecb3>>
+---
+ drivers/i2c/busses/i2c-designware-common.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/i2c/busses/i2c-designware-common.c b/drivers/i2c/busses/i2c-designware-common.c
+index 4dc57fd56170..4bb0abda0a<PHONE:17f7fbedc2527ddbe0445f7ae0635d3a278432eef0a41cd470cd10184ce5fd22>
+--- a/drivers/i2c/busses/i2c-designware-common.c
++++ b/drivers/i2c/busses/i2c-designware-common.c
+@@ -958,8 +958,8 @@ int i2c_dw_probe(struct dw_i2c_dev *dev)
+ 	 * registered to the device core and immediate resume in case bus has
+ 	 * registered I2C slaves that do I2C transfers in their probe.
+ 	 */
+-	ACQUIRE(pm_runtime_noresume, pm)(dev->dev);
+-	ret = ACQUIRE_ERR(pm_runtime_noresume, &pm);
++	PM_RUNTIME_ACQUIRE(dev->dev, pm);
++	ret = PM_RUNTIME_ACQUIRE_ERR(&pm);
+ 	if (ret)
+ 		return ret;

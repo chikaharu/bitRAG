@@ -1,0 +1,7 @@
+Which statically cannot happen, so no.
+
+<NAME:56ccc4dcfc96534b06fc0c08a301be24f13b491484d5d984953cc0dba9bbb89a> review your changes for actually being relevant *before* posting
+them, otherwise I'm just going to start rejecting *all* your patches
+without looking.
+
+johannes

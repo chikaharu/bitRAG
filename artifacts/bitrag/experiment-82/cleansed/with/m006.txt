@@ -1,0 +1,56 @@
+struct tipc_aead_key carries alg_name in a fixed 32-byte field, but both
+the generic netlink validation path and the MSG_CRYPTO receive path pass
+that field straight to crypto_has_alg(), strcmp(), and
+crypto_alloc_aead() without first proving that it contains a terminating
+NUL.
+
+<NAME:084e990a49ba65e622926853785e0ed05c63fc7fbf798a26e8242b5ee3d7ce9f> locally supplied and received keys whose algorithm name fills the
+entire fixed-width field without a terminator.
+
+Fixes: fc1b6d6de220 ("tipc: introduce TIPC encryption & authentication")
+Cc: <EMAIL:94a714ca8749b8618781042750b70db8f962386c212ca05a7658638b7a00cad8>
+
+Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>
+---
+ net/tipc/crypto.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/net/tipc/crypto.c b/net/tipc/crypto.c
+index 6d3b6b89b1d1..60110ea0fe7c 100644
+--- a/net/tipc/crypto.c
++++ b/net/tipc/crypto.c
+@@ -307,6 +307,11 @@ static void tipc_crypto_work_tx(struct work_struct *work);
+ static void tipc_crypto_work_rx(struct work_struct *work);
+ static int tipc_aead_key_generate(struct tipc_aead_key *skey);
+ 
++static bool tipc_aead_alg_name_valid(const char *alg_name)
++{
++	return strnlen(alg_name, TIPC_AEAD_ALG_NAME) < TIPC_AEAD_ALG_NAME;
++}
++
+ #define is_tx(crypto) (!(crypto)->node)
+ #define is_rx(crypto) (!is_tx(crypto))
+ 
+@@ -335,6 +340,11 @@ int tipc_aead_key_validate(struct tipc_aead_key *ukey, struct genl_info *info)
+ {
+ 	int keylen;
+ 
++	if (unlikely(!tipc_aead_alg_name_valid(ukey->alg_name))) {
++		GENL_SET_ERR_MSG(info, "algorithm name is not NUL-terminated");
++		return -EINVAL;
++	}
++
+ 	/* <NAME:20f65c28671b40937c5bf23acc7c6f37e5a5ec0622e347b57685725df5ba9e50> if algorithm exists */
+ 	if (unlikely(!crypto_has_alg(ukey->alg_name, 0, 0))) {
+ 		GENL_SET_ERR_MSG(info, "unable to load the algorithm (module existed?)");
+@@ -2298,6 +2308,10 @@ static bool tipc_crypto_key_rcv(struct tipc_crypto *rx, struct tipc_msg *hdr)
+ 		pr_debug("%s: invalid MSG_CRYPTO key size\n", rx->name);
+ 		goto exit;
+ 	}
++	if (unlikely(!tipc_aead_alg_name_valid(data))) {
++		pr_debug("%s: invalid MSG_CRYPTO algorithm name\n", rx->name);
++		goto exit;
++	}
+ 
+ 	spin_lock(&rx->lock);
+ 	if (unlikely(rx->skey || (key_gen == rx->key_gen && rx->key.keys))) {

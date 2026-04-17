@@ -1,0 +1,31 @@
+The RX channel can be aliased to the TX channel if it has a different
+MMIO. This special case needs to be handled when freeing the channels
+otherwise a double-free occurs.
+
+Fixes: 8ea4484d0c2b ("mailbox: Add generic mechanism for testing <NAME:92bea4d52a1d53f0c8111edf39e26a89cc9e691edcf7da6ad3593cda431ae4c8> <NAME:98138992690303befcadad81902661622b4e9a46f7d22973a7f81d26298830ca>")
+Signed-off-by: <NAME:b84744db0cc7c549885ef1b13316978fb3222d7b24f8f9baaca164c0cb58a3d1> <NAME:f28d18c311d2ddfec22673b086153fbdf91ea3b13175453076a143b494608d24> <<EMAIL:5e46d16f7b4e5f757cce602c873c0c930c78a6de711453158750ff452a9b73bc>>
+---
+ drivers/mailbox/mailbox-test.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/mailbox/mailbox-test.c b/drivers/mailbox/mailbox-test.c
+index daf4b6f27d11..0a56b593fcac 100644
+--- a/drivers/mailbox/mailbox-test.c
++++ b/drivers/mailbox/mailbox-test.c
+@@ -427,7 +427,7 @@ static int mbox_test_probe(struct platform_device *pdev)
+ err_free_chans:
+ 	if (tdev->tx_channel)
+ 		mbox_free_channel(tdev->tx_channel);
+-	if (tdev->rx_channel)
++	if (tdev->rx_channel && tdev->rx_channel != tdev->tx_channel)
+ 		mbox_free_channel(tdev->rx_channel);
+ 	return ret;
+ }
+@@ -440,7 +440,7 @@ static void mbox_test_remove(struct platform_device *pdev)
+ 
+ 	if (tdev->tx_channel)
+ 		mbox_free_channel(tdev->tx_channel);
+-	if (tdev->rx_channel)
++	if (tdev->rx_channel && tdev->rx_channel != tdev->tx_channel)
+ 		mbox_free_channel(tdev->rx_channel);
+ }

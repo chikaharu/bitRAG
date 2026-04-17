@@ -1,0 +1,11 @@
+# Anonymized Kernel Review Report (external)
+
+# scope: 技術詳細を抑え合意点と公開済み事実のみ
+
+# fallback_no_filter: false
+
+From: <NAME:c9fd92c735c7609969a0ab48b6dc2fda85a06e135196571c06708222baf5a2e7> <NAME:f69a19da14babc8e0ce896ba51717749b80453b361e41c643d007d89ff6815f5> <<EMAIL:bc570c0d120c17dd4cea0f763bd2f5b09c61860f71ee65d47822930b37e30ad4>>
+
+Add RAM control channel, which includes:
+
+- RAM data loading via firmware upload interface;

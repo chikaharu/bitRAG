@@ -1,0 +1,11 @@
+{
+  "idx":18,
+  "fetched_at":"epoch:1776414241",
+  "source_url":"https://www.spinics.net/lists/kernel/msg6158513.html",
+  "from_hash":"d9bab4ec55f90c21a8ffc058f9130079c1b275711af0b4585f177c8d7987d980",
+  "email_hashes":["28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a"],
+  "phone_hashes":["f67645a45830bafd3a4cc33c98cf5e4d8394f93f2094fd76781877a10886ec73"],
+  "name_token_hashes":["0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14", "f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7", "e904c9ccfa425ff0b055d2c533462314d35a529b055e8abe41d49bb46d827427", "0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14", "f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7"],
+  "subject":"e: [PATCH] mac80211: debugfs: bound queue state formatting to PAGE_SIZE",
+  "body":"On Fri,<PHONE:f67645a45830bafd3a4cc33c98cf5e4d8394f93f2094fd76781877a10886ec73> at 15:46 +0800, <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> wrote:\n><i> queues_read() formats all queue state lines into a fixed stack buffer</i>\n><i> that budgets only 20 bytes per queue and appends each line with</i>\n><i> sprintf().</i>\n><i> </i>\n><i> The queue-stop reason bitmap is printed with %#.8lx, whose width is not</i>\n><i> capped on 64-bit builds, and the pending queue length field can add more</i>\n><i> digits still. The cumulative output can therefore run past the end of</i>\n><i> the fixed stack buffer.</i>\n\nI'd agree the code isn't optimal, but this simply isn't true.\n\n><i> <NAME:e904c9ccfa425ff0b055d2c533462314d35a529b055e8abe41d49bb46d827427> the output into a PAGE_SIZE heap buffer with scnprintf() and stop</i>\n><i> once the debugfs read buffer is full.</i>\n\nAnd the fix is just strange.\n\n><i> Fixes: db2e6bd4e966 (\"mac80211: add queue debugfs file\")</i>\n><i> </i>\n><i> Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>></i>\n\nThere also should be no blank line there.\n\njohannes\n\n\n\n\n"
+}

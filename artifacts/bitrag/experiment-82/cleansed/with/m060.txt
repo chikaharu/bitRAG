@@ -1,0 +1,11 @@
+The design of this code is that if we have an -ENOMEM here the caller,
+atomisp_update_grid_info(), calls atomisp_css_free_stat_buffers() which
+calls ia_css_dvs2_coefficients_free().  I can't tell if adding a second
+ia_css_dvs2_coefficients_free() here leads to a double free.
+
+I call this style of error handling One <NAME:0ce2d4c7087733c06b1087b28db95e114d7caeb515b841c6cdec8960cf884654> <NAME:611496f412cac947be720d17a0ee6d7463221d14731fbc18244756271e8f5189> <NAME:78f9ac018e554365069108352dacabb7fbd15246edf19400677e3b54fe24e126>.  It's
+always buggy...
+<a  rel="nofollow" href="https://staticthinking.wordpress.com/2025/03/31/reviewing-magical-cleanup-functions/">https://staticthinking.wordpress.com/2025/03/31/reviewing-magical-cleanup-functions/</a>
+
+regards,
+dan carpenter

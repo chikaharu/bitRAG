@@ -1,0 +1,5 @@
+<NAME:24065231df1b28929df88139f986d509bc2aed39f17c7566cea5d0f25e7f299f> my point about NULLification... I asked that question twice and
+no answer has been received. :-( I believe the atomisp must not be given
+as the material for "the first contribution to the Linux kernel" mentored
+by anybody. This driver is quite heavy (100kLoC) and very complex with all
+magic inside.

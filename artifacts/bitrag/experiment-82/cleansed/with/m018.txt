@@ -1,0 +1,54 @@
+opal_sensor_groups_init() stores each sensor-group name in a fixed
+char[20] field and formats it with "%pOFn" or "%pOFn%d".
+
+The node name comes from firmware and is not bounded to fit in 20 bytes,
+so formatting the fully qualified group name can write past the end of
+the embedded buffer.
+
+<NAME:33b7bcc005217d257f0ee15bc9ac58455fae85cab529e6bd0bce8a191502c596> the group name string to fit the formatted result instead of
+storing it in a fixed-size array.
+
+Fixes: bf<PHONE:e13ecff42d5b8abd16bf9ec05375fc491659c6910fdf76434246c010de0b3c0d>f52 ("powerpc/powernv: Add support to clear sensor groups data")
+Cc: <EMAIL:94a714ca8749b8618781042750b70db8f962386c212ca05a7658638b7a00cad8>
+
+Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>
+---
+ arch/powerpc/platforms/powernv/opal-sensor-groups.c | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/arch/powerpc/platforms/powernv/opal-sensor-groups.c b/arch/powerpc/platforms/powernv/opal-sensor-groups.c
+index 87fd6d7769e9..f940c223f1b<PHONE:3498b2a272da028cd07425d6361273675faf48dfb670e1141eacd2cd16692c4b>
+--- a/arch/powerpc/platforms/powernv/opal-sensor-groups.c
++++ b/arch/powerpc/platforms/powernv/opal-sensor-groups.c
+@@ -23,7 +23,7 @@ struct sg_attr {
+ };
+ 
+ static struct sensor_group {
+-	char name[20];
++	char *name;
+ 	struct attribute_group sg;
+ 	struct sg_attr *sgattrs;
+ } *sgs;
+@@ -207,9 +207,12 @@ void __init opal_sensor_groups_init(void)
+ 		}
+ 
+ 		if (!of_property_read_u32(node, "ibm,chip-id", &chipid))
+-			sprintf(sgs[i].name, "%pOFn%d", node, chipid);
++			sgs[i].name = kasprintf(GFP_KERNEL, "%pOFn%d",
++						node, chipid);
+ 		else
+-			sprintf(sgs[i].name, "%pOFn", node);
++			sgs[i].name = kasprintf(GFP_KERNEL, "%pOFn", node);
++		if (!sgs[i].name)
++			goto out_sgs_sgattrs;
+ 
+ 		sgs[i].sg.name = sgs[i].name;
+ 		if (add_attr_group(ops, len, &sgs[i], sgid)) {
+@@ -225,6 +228,7 @@ void __init opal_sensor_groups_init(void)
+ 
+ out_sgs_sgattrs:
+ 	while (--i >= 0) {
++		kfree(sgs[i].name);
+ 		kfree(sgs[i].sgattrs);
+ 		kfree(sgs[i].sg.attrs);
+ 	}

@@ -1,0 +1,35 @@
+From: <NAME:df59c257785d70706a411e70e123aff2844d6d57eb19f3a071afc8e019f5f2d8> <NAME:52f71cdfc241842557a4081c4aa22a36081afe347dc3c6fc143b55d5272386b5> <<EMAIL:32f1757f1c186d3743d82e0764d467c458dbd9ee0385a1e31fefc54a6d3b44cb>>
+
+[ <NAME:1581e27de87bffae0bd4d745cd7964e68528d7a83e2e4c259a782d275df6f558> commit 5d55ed19d4190d2c210ac05ac7a53f800a8c6fe5 ]
+
+Those can be triggered trivially by userspace.
+
+Signed-off-by: <NAME:df59c257785d70706a411e70e123aff2844d6d57eb19f3a071afc8e019f5f2d8> <NAME:52f71cdfc241842557a4081c4aa22a36081afe347dc3c6fc143b55d5272386b5> <<EMAIL:32f1757f1c186d3743d82e0764d467c458dbd9ee0385a1e31fefc54a6d3b44cb>>
+Reviewed-by: <NAME:4135aa9dc1b842a653dea846903ddb95bfb8c5a10c504a7fa16e10bc31d1fdf0> <NAME:b6595db8d9ba4b8b54e472c7b52a7c679728192e1074a3a0851bade5d369eacb> <<EMAIL:b5b4b416ed0695c191e5a6a33d2b6211662ddc7a28574a1d3551c65e62228dfa>>
+Acked-by: <NAME:314d3c18c6f2b3f8e96181ff900235ea586c392bbb5382dcab96556ad25a23d2> <NAME:871d62e72978422f31260abe12144a64ddd818d2a9494e5c35de3c27805fdecf> <<EMAIL:ff997b3a85ee5af6800c21a615810329f554b077e293c7657ba79fa1f0b2912c>>
+Signed-off-by: <NAME:4135aa9dc1b842a653dea846903ddb95bfb8c5a10c504a7fa16e10bc31d1fdf0> <NAME:b6595db8d9ba4b8b54e472c7b52a7c679728192e1074a3a0851bade5d369eacb> <<EMAIL:b5b4b416ed0695c191e5a6a33d2b6211662ddc7a28574a1d3551c65e62228dfa>>
+[ <NAME:b80012851cf027c6d8adda328907d400c95773958fb4fec3e544a02cd5eeab0e> to gfx_v11_0.c only. ]
+Signed-off-by: <NAME:4007d46292298e83da10d0763d95d5139fe0c157148d0587aa912170414ccba6> <NAME:e9b71991b7f947a3467fff8aeb5f6944a34cb9c5f9ab9e605411dd3655190c6c> <<EMAIL:57415483e9ee302f363b1567087488dcda25bbd57ba121036943d3809710c17f>>
+---
+ drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c | 2 --
+ 1 file changed, 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c b/drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c
+index 37f793f7d4d2..6e3a<PHONE:a6a51015125fbea8680b8834147c0aeaf5d72099f1fa243d79613d8b9dad722e>
+--- a/drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c
++++ b/drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c
+@@ -5380,8 +5380,6 @@ static void gfx_v11_0_ring_emit_ib_gfx(struct amdgpu_ring *ring,
+ 	unsigned vmid = AMDGPU_JOB_GET_VMID(job);
+ 	u32 header, control = 0;
+ 
+-	BUG_ON(ib->flags & AMDGPU_IB_FLAG_CE);
+-
+ 	header = PACKET3(PACKET3_INDIRECT_BUFFER, 2);
+ 
+ 	control |= ib->length_dw | (vmid << 24);
+-- 
+2.34.1
+
+
+
+

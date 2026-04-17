@@ -1,0 +1,79 @@
+eeh_force_recover_write() and pnv_eeh_ei_write() copy raw userspace
+bytes into fixed stack buffers with simple_write_to_buffer() and then
+pass those buffers straight to sscanf().
+
+When userspace fills the buffer completely, the copied command is not
+NUL-terminated and sscanf() can read past the end of the stack buffer.
+
+<NAME:084e990a49ba65e622926853785e0ed05c63fc7fbf798a26e8242b5ee3d7ce9f> oversized writes and reserve one byte for a terminating NUL before
+parsing the command string.
+
+Fixes: 954bd99435b8 ("powerpc/eeh: Add eeh_force_recover to debugfs")
+Fixes: 4cf<PHONE:a60cd79a9a63dc92adcf35cde4f8bf770d2674426fe5a42eebc18f203de22a40>("powerpc/powernv: Drop PHB operation post_init()")
+
+Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>
+---
+ arch/powerpc/kernel/eeh.c                    | 11 +++++++++--
+ arch/powerpc/platforms/powernv/eeh-powernv.c | 11 +++++++++--
+ 2 files changed, 18 insertions(+), 4 deletions(-)
+
+diff --git a/arch/powerpc/kernel/eeh.c b/arch/powerpc/kernel/eeh.c
+index bb836f02101c..681701ffbf<PHONE:9e696d6a4dd04ea971a90619991ca323fd04c16899238c4b000e58089980ff02>
+--- a/arch/powerpc/kernel/eeh.c
++++ b/arch/powerpc/kernel/eeh.c
+@@ -1729,11 +1729,18 @@ static ssize_t eeh_force_recover_write(struct file *filp,
+ 	uint32_t phbid, pe_no;
+ 	struct eeh_pe *pe;
+ 	char buf[20];
+-	int ret;
++	ssize_t ret;
++
++	if (*ppos != 0 || count >= sizeof(buf))
++		return -EINVAL;
+ 
+-	ret = simple_write_to_buffer(buf, sizeof(buf), ppos, user_buf, count);
++	ret = simple_write_to_buffer(buf, sizeof(buf) - 1, ppos, user_buf,
++				     count);
++	if (ret < 0)
++		return ret;
+ 	if (!ret)
+ 		return -EFAULT;
++	buf[ret] = '\0';
+ 
+ 	/*
+ 	 * When PE is NULL the event is a "special" event. <NAME:d1ffaf0265bbf7e10a65fae67307ad446f9afa562a851428d004e5b682c448d7> than
+diff --git a/arch/powerpc/platforms/powernv/eeh-powernv.c b/arch/powerpc/platforms/powernv/eeh-powernv.c
+index db3370d1673c..88a4acc<PHONE:e4540d23ef268b5c76386049cc913304b45cb6561b6856e549af6de428d45929>
+--- a/arch/powerpc/platforms/powernv/eeh-powernv.c
++++ b/arch/powerpc/platforms/powernv/eeh-powernv.c
+@@ -71,15 +71,22 @@ static ssize_t pnv_eeh_ei_write(struct file *filp,
+ 	int pe_no, type, func;
+ 	unsigned long addr, mask;
+ 	char buf[50];
+-	int ret;
++	ssize_t ret;
+ 
+ 	if (!eeh_ops || !eeh_ops->err_inject)
+ 		return -ENXIO;
+ 
++	if (*ppos != 0 || count >= sizeof(buf))
++		return -EINVAL;
++
+ 	/* <NAME:6f5a6034e770acbfb3f797e6a7eb7948d470d45f9928f92b7d72dc7c45e6d0cd> over argument buffer */
+-	ret = simple_write_to_buffer(buf, sizeof(buf), ppos, user_buf, count);
++	ret = simple_write_to_buffer(buf, sizeof(buf) - 1, ppos, user_buf,
++				     count);
++	if (ret < 0)
++		return ret;
+ 	if (!ret)
+ 		return -EFAULT;
++	buf[ret] = '\0';
+ 
+ 	/* <NAME:50f2a151d15e0459729a505a154ec3a5669872602e68021f0a3151c75bc17703> parameters */
+ 	ret = sscanf(buf, "%x:%x:%x:%lx:%lx",
+-- 
+2.50.1 (<NAME:3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b> <NAME:9a881b9b9f23849475296a8cd768ea1965bc3152df7118e60c145975af6aa58a>-155)
+
+
+
+

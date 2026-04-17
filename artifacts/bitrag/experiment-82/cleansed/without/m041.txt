@@ -1,0 +1,43 @@
+tomoyo_parse_envp() assumes that the left-hand side still ends with the
+closing '"' and ']' from an exec.envp["..."] condition and immediately
+backs up from strlen(left) - 1 to verify that suffix.
+
+If policy input leaves an empty or one-byte string here, the parser
+reads before the start of the token while checking for the suffix.
+
+<NAME:084e990a49ba65e622926853785e0ed05c63fc7fbf798a26e8242b5ee3d7ce9f> left-hand strings that are too short to contain the required '"]'
+terminator before dereferencing the trailing characters.
+
+Fixes: 5b636857fee6 ("TOMOYO: <NAME:410083735735a10e658a19edd1704e606c9dd112e225825b63fafeded766c8b9> using argv[]/envp[] of execve() as conditions.")
+Cc: <EMAIL:94a714ca8749b8618781042750b70db8f962386c212ca05a7658638b7a00cad8>
+
+Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>
+---
+ security/tomoyo/condition.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/security/tomoyo/condition.c b/security/tomoyo/condition.c
+index f8bcc083bb0d..1fa8343df4b<PHONE:8f993d308adb9896fa53bf96b652d2371458861f121833c9e906f1b6f6aed199>
+--- a/security/tomoyo/condition.c
++++ b/security/tomoyo/condition.c
+@@ -320,7 +320,13 @@ static bool tomoyo_parse_envp(char *left, char *right,
+ {
+ 	const struct tomoyo_path_info *name;
+ 	const struct tomoyo_path_info *value;
+-	char *cp = left + strlen(left) - 1;
++	size_t len = strlen(left);
++	char *cp;
++
++	if (len < 2)
++		goto out;
++
++	cp = left + len - 1;
+ 
+ 	if (*cp-- != ']' || *cp != '"')
+ 		goto out;
+-- 
+2.50.1 (<NAME:3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b> <NAME:9a881b9b9f23849475296a8cd768ea1965bc3152df7118e60c145975af6aa58a>-155)
+
+
+
+

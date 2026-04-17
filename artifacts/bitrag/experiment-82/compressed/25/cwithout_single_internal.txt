@@ -1,0 +1,11 @@
+# Anonymized Kernel Review Report (internal)
+
+# scope: 実装課題と次の作業項目
+
+# fallback_no_filter: false
+
+bytes into fixed stack buffers with simple_write_to_buffer() and then
+
+Fixes: 954bd99435b8 ("powerpc/eeh: Add eeh_force_recover to debugfs")
+
+Fixes: 4cf<PHONE:a60cd79a9a63dc92adcf35cde4f8bf770d2674426fe5a42eebc18f203de22a40>("powerpc/powernv: Drop PHB operation post_init()")

@@ -1,0 +1,70 @@
+<NAME:5e87d17c805b17b8> might initialize the charge threshold with 0 to signal that
+said threshold is uninitialized. Detect this and replace said value
+with 100 to signal the EC that we want to take control of battery
+charging. Also set the threshold to 100 if the EC-provided value
+is invalid.
+
+Fixes: d<PHONE:ce299f5ba9c77780>bb ("platform/x86: <NAME:054301c83d4b69ec> laptop driver")
+Reviewed-by: <NAME:c0a6bbf466e43e44> <<EMAIL:7c11b4745b716271>>
+Signed-off-by: <NAME:d4592bef50e9647a> <<EMAIL:88524167ed1c3c93>>
+---
+ drivers/platform/x86/uniwill/uniwill-acpi.c | 28 ++++++++++++++++++++-
+ 1 file changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/platform/x86/uniwill/uniwill-acpi.c b/drivers/platform/x86/uniwill/uniwill-acpi.c
+index faade4cf08be..8f16c94221aa 100644
+--- a/drivers/platform/x86/uniwill/uniwill-acpi.c
++++ b/drivers/platform/x86/uniwill/uniwill-acpi.c
+@@ -1404,7 +1404,12 @@ static int uniwill_get_property(struct power_supply *psy, const struct power_sup
+ 		if (ret < 0)
+ 			return ret;
+ 
+-		val->intval = clamp_val(FIELD_GET(CHARGE_CTRL_MASK, regval), 0, 100);
++		regval = FIELD_GET(CHARGE_CTRL_MASK, regval);
++		if (!regval)
++			val->intval = 100;
++		else
++			val->intval = min(regval, 100);
++
+ 		return 0;
+ 	default:
+ 		return -EINVAL;
+@@ -1499,11 +1504,32 @@ static int uniwill_remove_battery(struct power_supply *battery, struct acpi_batt
+ 
+ static int uniwill_battery_init(struct uniwill_data *data)
+ {
++	unsigned int value, threshold;
+ 	int ret;
+ 
+ 	if (!uniwill_device_supports(data, UNIWILL_FEATURE_BATTERY))
+ 		return 0;
+ 
++	ret = regmap_read(data->regmap, EC_ADDR_CHARGE_CTRL, &value);
++	if (ret < 0)
++		return ret;
++
++	/*
++	 * The charge control threshold might be initialized with 0 by
++	 * the EC to signal that said threshold is uninitialized. We thus
++	 * need to replace this value with 100 to signal that we want to
++	 * take control of battery charging. For the sake of completeness
++	 * we also set the charging threshold to 100 if the EC-provided
++	 * value is invalid.
++	 */
++	threshold = FIELD_GET(CHARGE_CTRL_MASK, value);
++	if (threshold == 0 || threshold > 100) {
++		FIELD_MODIFY(CHARGE_CTRL_MASK, &value, 100);
++		ret = regmap_write(data->regmap, EC_ADDR_CHARGE_CTRL, value);
++		if (ret < 0)
++			return ret;
++	}
++
+ 	ret = devm_mutex_init(data->dev, &data->battery_lock);
+ 	if (ret < 0)
+ 		return ret;
+-- 
+2.39.5
+
+
+
+

@@ -1,0 +1,40 @@
+uml_vfio_user_get_group_id() builds the iommu_group sysfs path in a
+PATH_MAX buffer with sprintf() and an unvalidated device string.
+
+If the device component is long enough, the formatted path runs past the
+end of the heap buffer before readlink() is attempted.
+
+Use snprintf() and reject device strings whose formatted path does not
+fit in PATH_MAX.
+
+Fixes: a0e2cb6a9063 ("um: Add VFIO-based virtual PCI driver")
+
+Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>
+---
+ arch/um/drivers/vfio_user.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/drivers/vfio_user.c b/arch/um/drivers/vfio_user.c
+index 6a45d8e14582..5230e18b5b<PHONE:3600b548278a8969d6064926417a7063b21f0a20ad409a977f3ca66df0034445>
+--- a/arch/um/drivers/vfio_user.c
++++ b/arch/um/drivers/vfio_user.c
+@@ -81,7 +81,12 @@ int uml_vfio_user_get_group_id(const char *device)
+ 	if (!path)
+ 		return -ENOMEM;
+ 
+-	sprintf(path, "/sys/bus/pci/devices/%s/iommu_group", device);
++	r = snprintf(path, PATH_MAX, "/sys/bus/pci/devices/%s/iommu_group",
++		     device);
++	if (r >= PATH_MAX) {
++		r = -ENAMETOOLONG;
++		goto free_path;
++	}
+ 
+ 	buf = uml_kmalloc(PATH_MAX + 1, UM_GFP_KERNEL);
+ 	if (!buf) {
+-- 
+2.50.1 (<NAME:3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b> <NAME:9a881b9b9f23849475296a8cd768ea1965bc3152df7118e60c145975af6aa58a>-155)
+
+
+
+

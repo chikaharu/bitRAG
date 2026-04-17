@@ -1,0 +1,11 @@
+{
+  "idx":29,
+  "fetched_at":"epoch:1776414245",
+  "source_url":"https://www.spinics.net/lists/kernel/msg6158477.html",
+  "from_hash":"c23f9e57ae1859386e88278a6e2ec5a6696f36f5643cdcf202c510a127d44235",
+  "email_hashes":[],
+  "phone_hashes":[],
+  "name_token_hashes":["53ace7b91a7158ea65bd521277bb7a01aa7b6ac7632908579c9e27f40263f155", "ae991bca2451f29b38ce1c1e162736dcdfbee0b5150d8ccc3fa5ee92e6d61de7"],
+  "subject":"PATCH v1 0/1] clk: tegra: support 48MHz clock for pll_p_out1",
+  "body":"UEFI on Surface2 sets pll_p_out1 to 48MHz which is not supported\nby kernel and causes BUG() early on. Fix this by adding 48MHz\nclock support for pll_p_out1 along with 48MHz support for pll_a,\nmain pll_p_out1 descendant.\n\n<NAME:53ace7b91a7158ea65bd521277bb7a01aa7b6ac7632908579c9e27f40263f155> <NAME:ae991bca2451f29b38ce1c1e162736dcdfbee0b5150d8ccc3fa5ee92e6d61de7> (1):\n  clk: tegra: support 48MHz clock for pll_p_out1\n\n drivers/clk/tegra/clk-pll.c      | 1 +\n drivers/clk/tegra/clk-tegra114.c | 6 ++++--\n 2 files changed, 5 insertions(+), 2 deletions(-)\n\n-- \n2.51.0\n\n\n\n\n"
+}

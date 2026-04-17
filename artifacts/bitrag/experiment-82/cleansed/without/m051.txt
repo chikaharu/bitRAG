@@ -1,0 +1,102 @@
+<NAME:c47579671ec3e9f349f9d36f1f7259b3cf42e5d38e67b888b23c0e248e52178f> LEDs devicetree bindings for the <NAME:0c44be9f7948957db073a1f24c266b07508b127ec030b328269ad052d7213aa7> CPCAP MFD from TXT to
+YAML format. This patch does not change any functionality; the bindings
+remain the same.
+
+Signed-off-by: <NAME:3d63a063d40fd1c12ed33a4646c93a46a92b63b2514d7d048cf567fe193e465f> <NAME:d5185d68b2bb51e18f9a1fef09b0b963f5eb187df56be92ebd9d756b92dabee2> <<EMAIL:71185b39ad1e94c0d0ce423bcaeb6210d65ffa23c69718a11da4e99ffd36c034>>
+Reviewed-by: <NAME:84313ef39b0a979f0608491608870b3f2065f447d73e4373ba75ae2330aa82b5> <NAME:7e4cde4698a304896b964710627b237045a9c907942213a5de7af492caa39930> (<NAME:ddf7ff5ebd9d66ce161466c1c0262430fa04de32b0e420ee3f489e2e2112e386>) <<EMAIL:478dd22041e53ea6802d2d1fdc1a70e370f69b44d6478db2d1a1159245cfa014>>
+---
+ .../devicetree/bindings/leds/leds-cpcap.txt   | 29 -------------
+ .../bindings/leds/motorola,cpcap-leds.yaml    | 42 +++++++++++++++++++
+ 2 files changed, 42 insertions(+), 29 deletions(-)
+ delete mode 100644 <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/leds/leds-cpcap.txt
+ create mode 100644 <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/leds/motorola,cpcap-leds.yaml
+
+diff --git a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/leds/leds-cpcap.txt b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/leds/leds-cpcap.txt
+deleted file mode 100644
+index ebf7cdc7f70c.<PHONE:3816467d344ed0558a685ed5c9eac407fd91576160ac7bd43bb2b19924cac195>
+--- a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/leds/leds-cpcap.txt
++++ /dev/null
+@@ -1,29 +0,0 @@
+-<NAME:0c44be9f7948957db073a1f24c266b07508b127ec030b328269ad052d7213aa7> CPCAP PMIC LEDs
+-------------------------
+-
+-This module is part of the CPCAP. For more details about the whole
+-chip see <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/mfd/motorola-cpcap.txt.
+-
+-<NAME:b9014eaab626647d8cbb266e1e87c18be0ddd847def16bfbd4e25f7097555d88> node properties:
+-- compatible: should be one of
+-   * "motorola,cpcap-led-mdl"		(<NAME:0d6e4079e36703ebd37c00722f5891d28b0e2811dc114b129215123adcce3605> <NAME:dfbb889cf19bda82ed8deadf82de232979aa4ecc83238625c6453dc4c597b43a> <NAME:72059e4ae63a5e1fd696c8817d6ec88d89f9c9bb05ba8cc90a99a35654516986>)
+-   * "motorola,cpcap-led-kl"		(<NAME:91f060a9ad4b39eb228d9537292fab19d252faed06c169d0fdcb4a90560f5676> <NAME:72059e4ae63a5e1fd696c8817d6ec88d89f9c9bb05ba8cc90a99a35654516986>)
+-   * "motorola,cpcap-led-adl"		(<NAME:321f68140efca2b301c8c9e9cd67f0e0e3f89a6b24ca923c13bade1ee6552073> <NAME:dfbb889cf19bda82ed8deadf82de232979aa4ecc83238625c6453dc4c597b43a> <NAME:72059e4ae63a5e1fd696c8817d6ec88d89f9c9bb05ba8cc90a99a35654516986>)
+-   * "motorola,cpcap-led-red"		(<NAME:b1f51a511f1da0cd348b8f8598db32e61cb963e5fc69e2b41485bf99590ed75a> <NAME:95f0ea82ed81420ff9908c0f89328ecf20fc7bcc7d862aca7699b4290ad6866f>)
+-   * "motorola,cpcap-led-green"		(<NAME:ba4788b226aa8dc2e6dc74248bb9f618cfa8c959e0c26c147be48f6839a0b088> <NAME:95f0ea82ed81420ff9908c0f89328ecf20fc7bcc7d862aca7699b4290ad6866f>)
+-   * "motorola,cpcap-led-blue"		(<NAME:16477688c0e00699c6cfa4497a3612d7e83c532062b64b250fed8908128ed548> <NAME:95f0ea82ed81420ff9908c0f89328ecf20fc7bcc7d862aca7699b4290ad6866f>)
+-   * "motorola,cpcap-led-cf"		(<NAME:89e8b9518d92279489bbdee26f3dc646d921d89a15afbd3a3e0ad695328a3da0> <NAME:851e43bd44a2c3d30e5f3acadc9240c12d9f1c610dba34761e8c47ba82d1daea>)
+-   * "motorola,cpcap-led-bt"		(<NAME:a828d1db82af60f9557131426657d34eedac519cb98b0af957d7ff9b433c22b2>)
+-   * "motorola,cpcap-led-cp"		(<NAME:89e8b9518d92279489bbdee26f3dc646d921d89a15afbd3a3e0ad695328a3da0> <NAME:a4cc6bc01a927e2a78fd3bec51e865ac0d85e4daab6f988d5d33d056e125b1c3> LED)
+-- label: see <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/leds/common.txt
+-- vdd-supply: A phandle to the regulator powering the LED
+-
+-<NAME:50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c>:
+-
+-&cpcap {
+-	cpcap_led_red: red-led {
+-		compatible = "motorola,cpcap-led-red";
+-		label = "cpcap:red";
+-		vdd-supply = <&sw5>;
+-	};
+-};
+diff --git a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/leds/motorola,cpcap-leds.yaml b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/leds/motorola,cpcap-leds.yaml
+new file mode 100644
+index<PHONE:f7b11509f4d675c3c44f0dd37ca830bb02e8cfa58f04c46283c4bfcbdce1ff45>..c8e7b88a05cc
+--- /dev/null
++++ b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/leds/motorola,cpcap-leds.yaml
+@@ -0,0 +1,42 @@
++# SPDX-<NAME:cc1d3b0234846714b0aeda6cc34b057b4305bb83dd447fb88f816efeb59a4e96>-<NAME:285437db8c5e1541aa49708b4abd51642a065b66e4bac0901e75b44ce2d0cebe>: (GPL-2.0 OR BSD-2-<NAME:9d96e17fd46eb91085fe8e47f714bd58f95300e1a6eb7792fb30d3efdf85446c>)
++%YAML 1.2
++---
++$id: <a  rel="nofollow" href="http://devicetree.org/schemas/leds/motorola,cpcap-leds.yaml#">http://devicetree.org/schemas/leds/motorola,cpcap-leds.yaml#</a>
++$schema: <a  rel="nofollow" href="http://devicetree.org/meta-schemas/core.yaml#">http://devicetree.org/meta-schemas/core.yaml#</a>
++
++title: <NAME:0c44be9f7948957db073a1f24c266b07508b127ec030b328269ad052d7213aa7> CPCAP PMIC LEDs
++
++maintainers:
++  - <NAME:3d63a063d40fd1c12ed33a4646c93a46a92b63b2514d7d048cf567fe193e465f> <NAME:d5185d68b2bb51e18f9a1fef09b0b963f5eb187df56be92ebd9d756b92dabee2> <<EMAIL:71185b39ad1e94c0d0ce423bcaeb6210d65ffa23c69718a11da4e99ffd36c034>>
++
++description:
++  This module is part of the <NAME:0c44be9f7948957db073a1f24c266b07508b127ec030b328269ad052d7213aa7> CPCAP MFD device. For more details
++  see <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/mfd/motorola,cpcap.yaml. LEDs are
++  represented as sub-nodes of the PMIC node on the device tree.
++
++allOf:
++  - $ref: /schemas/leds/common.yaml#
++
++properties:
++  compatible:
++    enum:
++      - motorola,cpcap-led-adl # <NAME:dfbb889cf19bda82ed8deadf82de232979aa4ecc83238625c6453dc4c597b43a> <NAME:72059e4ae63a5e1fd696c8817d6ec88d89f9c9bb05ba8cc90a99a35654516986>
++      - motorola,cpcap-led-blue # <NAME:16477688c0e00699c6cfa4497a3612d7e83c532062b64b250fed8908128ed548> <NAME:95f0ea82ed81420ff9908c0f89328ecf20fc7bcc7d862aca7699b4290ad6866f>
++      - motorola,cpcap-led-bt # <NAME:a828d1db82af60f9557131426657d34eedac519cb98b0af957d7ff9b433c22b2>
++      - motorola,cpcap-led-cf # <NAME:89e8b9518d92279489bbdee26f3dc646d921d89a15afbd3a3e0ad695328a3da0> <NAME:851e43bd44a2c3d30e5f3acadc9240c12d9f1c610dba34761e8c47ba82d1daea>
++      - motorola,cpcap-led-cp # <NAME:89e8b9518d92279489bbdee26f3dc646d921d89a15afbd3a3e0ad695328a3da0> <NAME:a4cc6bc01a927e2a78fd3bec51e865ac0d85e4daab6f988d5d33d056e125b1c3> LED
++      - motorola,cpcap-led-green # <NAME:ba4788b226aa8dc2e6dc74248bb9f618cfa8c959e0c26c147be48f6839a0b088> <NAME:95f0ea82ed81420ff9908c0f89328ecf20fc7bcc7d862aca7699b4290ad6866f>
++      - motorola,cpcap-led-kl # <NAME:91f060a9ad4b39eb228d9537292fab19d252faed06c169d0fdcb4a90560f5676> <NAME:72059e4ae63a5e1fd696c8817d6ec88d89f9c9bb05ba8cc90a99a35654516986>
++      - motorola,cpcap-led-mdl # <NAME:0d6e4079e36703ebd37c00722f5891d28b0e2811dc114b129215123adcce3605> <NAME:dfbb889cf19bda82ed8deadf82de232979aa4ecc83238625c6453dc4c597b43a> <NAME:72059e4ae63a5e1fd696c8817d6ec88d89f9c9bb05ba8cc90a99a35654516986>
++      - motorola,cpcap-led-red # <NAME:b1f51a511f1da0cd348b8f8598db32e61cb963e5fc69e2b41485bf99590ed75a> <NAME:95f0ea82ed81420ff9908c0f89328ecf20fc7bcc7d862aca7699b4290ad6866f>
++
++  vdd-supply: true
++
++required:
++  - compatible
++  - label
++  - vdd-supply
++
++unevaluatedProperties: false
++
++...
+-- 
+2.51.0
+
+
+
+

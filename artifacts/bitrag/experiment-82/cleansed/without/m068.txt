@@ -1,0 +1,53 @@
+From: <NAME:1275302e01cef631a7f8180c513d119a4e81fa7c160f337155da254d4f093e7d> <NAME:ea99478402e766279fc57c11a8f335b4e4723dfe19a8c2e3147964d0edb5dcf2> <<EMAIL:dc4e344d0b63a3b6c9a3edc146b099bb9137452fb987592f35fc53d5f0a18958>>
+
+The DSI link must be powered up to let panel driver to talk to the panel
+during prepare() callback execution. Set the prepare_prev_first flag to
+guarantee this.
+
+Fixes: 9e15123eca79 ("drm/msm/dsi: <NAME:6c45cb72a36e63d522aa54ed8adbd7a29a989474f2f77e0458af8800564ef3cb> unconditionally powering up DSI hosts at modeset")
+Signed-off-by: <NAME:1275302e01cef631a7f8180c513d119a4e81fa7c160f337155da254d4f093e7d> <NAME:ea99478402e766279fc57c11a8f335b4e4723dfe19a8c2e3147964d0edb5dcf2> <<EMAIL:dc4e344d0b63a3b6c9a3edc146b099bb9137452fb987592f35fc53d5f0a18958>>
+Signed-off-by: <NAME:07d046d5fac12b3f82daf5035b9aae86db5adc8275ebfbf05ec83005a4a8ba3e> <NAME:45348d3a90fea81d55fef53b780c14944d597fefb8ebaf078cb8c0c13dd7ea79> <<EMAIL:809cf229a5ad1df99226f3b04a028f1568c6035cfb331049db0d4858d2e893c7>>
+---
+<NAME:d0b4ba2311b3e84977dc4bb320fe72cd85426f5cf14b487a4c5352ae3ad8cb37> in v2:
+- Move the prepare_prev_first before drm_panel_add(). (<NAME:a0ec927b1044a5e945fbd9cf4370b4be1bc1ebc93bca51bc37f02a8814196bde>)
+- <NAME:b1b1bdb480c61d075300d9bff7d9cb69cf31695ea048e478facadf426e8d0fb0> to v1: <a  rel="nofollow" href="https://lore.kernel.org/r/<EMAIL:3659f32b1babbf45da5df95a1dbbd4eba44d0ae4e4183a5c04d953cbb39246b6>">https://lore.kernel.org/r/<EMAIL:3659f32b1babbf45da5df95a1dbbd4eba44d0ae4e4183a5c04d953cbb39246b6></a>
+---
+ drivers/gpu/drm/panel/panel-visionox-rm69299.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/gpu/drm/panel/panel-visionox-rm69299.c b/drivers/gpu/drm/panel/panel-visionox-rm69299.c
+index e5e688cf98fdc..f<PHONE:794d5c40090e110e436b5ac24ed3b6cf1acdd7d0d22630ea4288c568a80179f0>ff<PHONE:0abb937d5fe767af0d9df0ba009410e773ed79ee5d0d9a364d9a9cf950f1d3e7>
+--- a/drivers/gpu/drm/panel/panel-visionox-rm69299.c
++++ b/drivers/gpu/drm/panel/panel-visionox-rm69299.c
+@@ -371,16 +371,18 @@ static int visionox_rm69299_probe(struct mipi_dsi_device *dsi)
+ 		return ret;
+ 
+ 	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
+ 	if (IS_ERR(ctx->reset_gpio)) {
+ 		dev_err(dev, "cannot get reset gpio %ld\n", PTR_ERR(ctx->reset_gpio));
+ 		return PTR_ERR(ctx->reset_gpio);
+ 	}
+ 
++	ctx->panel.prepare_prev_first = true;
++
+ 	ctx->panel.backlight = visionox_rm69299_create_backlight(ctx);
+ 	if (IS_ERR(ctx->panel.backlight))
+ 		return dev_err_probe(dev, PTR_ERR(ctx->panel.backlight),
+ 				     "<NAME:5d28a90f4498a81461efbaf6f628a19d9778390bb5c81a393dd936181cc3d826> to create backlight\n");
+ 
+ 	drm_panel_add(&ctx->panel);
+ 
+ 	dsi->lanes = 4;
+
+---
+base-commit: e6efabc0afca02efa263aba533f35d90117ab283
+change-id:<PHONE:5692265a0d9cfde08f6f12322968320b5f0d7a160a438afc2821530b95c172e6>-axolotl-display-715ce416e5c8
+
+Best regards,
+-- 
+<NAME:07d046d5fac12b3f82daf5035b9aae86db5adc8275ebfbf05ec83005a4a8ba3e> <NAME:45348d3a90fea81d55fef53b780c14944d597fefb8ebaf078cb8c0c13dd7ea79> <<EMAIL:809cf229a5ad1df99226f3b04a028f1568c6035cfb331049db0d4858d2e893c7>>
+
+
+
+
+

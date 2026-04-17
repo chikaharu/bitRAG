@@ -1,0 +1,11 @@
+{
+  "idx":47,
+  "fetched_at":"epoch:1776414251",
+  "source_url":"https://www.spinics.net/lists/kernel/msg6158450.html",
+  "from_hash":"d1232a1db83856c21042aa105343241a996a23356a6ef4693eadf4006761e1ad",
+  "email_hashes":["94a714ca8749b8618781042750b70db8f962386c212ca05a7658638b7a00cad8", "28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a"],
+  "phone_hashes":["3498b2a272da028cd07425d6361273675faf48dfb670e1141eacd2cd16692c4b"],
+  "name_token_hashes":["0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14", "f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7", "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b", "9a881b9b9f23849475296a8cd768ea1965bc3152df7118e60c145975af6aa58a"],
+  "subject":"PATCH] ARM: setup: NUL-terminate the fpe emulator type",
+  "body":"fpe_setup() copies up to 8 bytes from the boot command line into the\nfixed fpe_type[8] buffer with memcpy() and leaves the array without a\nterminating NUL when the parameter is exactly 8 bytes long.\n\nfpe_init() later compares that buffer against \"nwfpe\" with strcmp(),\nwhich can read past the end of fpe_type.\n\nUse strscpy() so the boot parameter stays NUL-terminated before it is\nused as a C string.\n\nFixes: 1da177e4c3f4 (\"Linux-2.6.12-rc2\")\nCc: <EMAIL:94a714ca8749b8618781042750b70db8f962386c212ca05a7658638b7a00cad8>\n\nSigned-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>\n---\n arch/arm/kernel/setup.c | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n\ndiff --git a/arch/arm/kernel/setup.c b/arch/arm/kernel/setup.c\nindex 0bfd66c7ada0..c07bc6a380c<PHONE:3498b2a272da028cd07425d6361273675faf48dfb670e1141eacd2cd16692c4b>\n--- a/arch/arm/kernel/setup.c\n+++ b/arch/arm/kernel/setup.c\n@@ -69,7 +69,7 @@ char fpe_type[8];\n \n static int __init fpe_setup(char *line)\n {\n-\tmemcpy(fpe_type, line, 8);\n+\tstrscpy(fpe_type, line, sizeof(fpe_type));\n \treturn 1;\n }\n \n-- \n2.50.1 (<NAME:3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b> <NAME:9a881b9b9f23849475296a8cd768ea1965bc3152df7118e60c145975af6aa58a>-155)\n\n\n\n\n"
+}

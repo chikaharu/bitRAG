@@ -1,0 +1,31 @@
+Add compatibles for <NAME:e81805e97304a3c058eb01d999f3a263cf7fcba80c8ff61309c2c9ed9feed279> and <NAME:01459f1a01f08e6e86474d76f4240d2089cfe4f1bd30be9eb8f88247d7b54015> CPCAP subdevice compositions. <NAME:ff7772053abf7d817d6eec229a09e14f0d1552f1cb0aeedb2ac73784ac2d2e39>
+variations cannot use st,<PHONE:a55895a3629314fca9947a8e161f4be3521c7fbe4d49e3d46eecf649c9f3e681> fallback since they may be based on
+different controllers.
+
+Signed-off-by: <NAME:3d63a063d40fd1c12ed33a4646c93a46a92b63b2514d7d048cf567fe193e465f> <NAME:d5185d68b2bb51e18f9a1fef09b0b963f5eb187df56be92ebd9d756b92dabee2> <<EMAIL:71185b39ad1e94c0d0ce423bcaeb6210d65ffa23c69718a11da4e99ffd36c034>>
+Reviewed-by: <NAME:84313ef39b0a979f0608491608870b3f2065f447d73e4373ba75ae2330aa82b5> <NAME:7e4cde4698a304896b964710627b237045a9c907942213a5de7af492caa39930> (<NAME:ddf7ff5ebd9d66ce161466c1c0262430fa04de32b0e420ee3f489e2e2112e386>) <<EMAIL:478dd22041e53ea6802d2d1fdc1a70e370f69b44d6478db2d1a1159245cfa014>>
+---
+ .../devicetree/bindings/mfd/motorola,cpcap.yaml       | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/mfd/motorola,cpcap.yaml b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/mfd/motorola,cpcap.yaml
+index eea5b2efa80c..487e<PHONE:45a4b345580c94e8945d372dfc5d65b394902ba4cbed8caf86bb004692ae9ffc>b 100644
+--- a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/mfd/motorola,cpcap.yaml
++++ b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/mfd/motorola,cpcap.yaml
+@@ -14,9 +14,14 @@ allOf:
+ 
+ properties:
+   compatible:
+-    items:
+-      - const: motorola,cpcap
+-      - const: st,<PHONE:a55895a3629314fca9947a8e161f4be3521c7fbe4d49e3d46eecf649c9f3e681>
++    oneOf:
++      - enum:
++          - motorola,mapphone-cpcap
++          - motorola,mot-cpcap
++
++      - items:
++          - const: motorola,cpcap
++          - const: st,<PHONE:a55895a3629314fca9947a8e161f4be3521c7fbe4d49e3d46eecf649c9f3e681>
+ 
+   reg:

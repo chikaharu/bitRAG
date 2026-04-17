@@ -1,0 +1,8 @@
+<NAME:6f9edcd3408cbda14a837e6a44fc5b7f64ccc9a2477c1498fcb13c777ffb9605> <NAME:67e358304c6b1208d5a53ee30e364e8baf8e57d9d344314e786afd7e3e19b406> <<EMAIL:6e5d97ee051d56905bca89ccc2b1d731b34cbd28b6bf4a481a4304b50eaa4fc2>> writes:
+
+I think this is great - sorry about the snide comment on LWN, but this
+will make this documentation much more accessible.
+
+Thanks,
+
+jon

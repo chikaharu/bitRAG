@@ -1,0 +1,43 @@
+On i.MX8MQ, the MIPI CSI reset lines are active-low and not self-clearing.
+<NAME:ee871105e875f3de6e0da042f7190bc83ef1e4444aadd528ee6e1f401a9217aa> '0' asserts reset and it remains asserted until explicitly
+deasserted by software.
+
+This driver previously treated the MIPI CSI reset signals as active-high,
+which led to incorrect reset assert/deassert sequencing. This issue was
+exposed by commit 6d79bb8fd2aa ("media: imx8mq-mipi-csi2: <NAME:47a54ed4b81f3cc7b909d5a89ed1b07b707eb2ebaa9668bdbc371c2d5c95ec88>
+release reset").
+
+Fix this by reflecting the correct reset polarity and ensuring proper
+reset handling.
+
+Fixes: c979dbf59987 ("reset: imx7: Add support for i.MX8MQ IP block variant")
+Signed-off-by: <NAME:f3950c4c1e38adf047fc722dd7131b55d60128c44afe5dea89ccae18201ae67d> <NAME:61067a1f3a73ef18f2b3cefa05b6034147c0e99023a386b97f9eb32518108cfd> <<EMAIL:56a37749aafda7f14aaee3b89e3fde767aa0be32b5352cfdbc5edfe2089f3567>>
+---
+
+<NAME:d0b4ba2311b3e84977dc4bb320fe72cd85426f5cf14b487a4c5352ae3ad8cb37> in v2:
+ - Drop the naming change in response to feedback from <NAME:12e1c862edf7a9cc6b7319a8e44d1ef881a97ecbf2ebf2987823697e7139f861> <NAME:a8e86c6f35dad5822685b7b3d5df0a3bc5c65d2b95fe0307b84021d0dda3d586>
+ - <NAME:7baef513d86be18f6ca73ec5c6709ee3aac2d69d3b16155ad8df8ed913bcb19e> the patch subject and commit message
+
+<NAME:b1b1bdb480c61d075300d9bff7d9cb69cf31695ea048e478facadf426e8d0fb0> to v1: <a  rel="nofollow" href="https://lore.kernel.org/imx/<EMAIL:961523529df8acb7c45d2fa7c45844fedcc436de7639bbcc46ad372d590ec696>/">https://lore.kernel.org/imx/<EMAIL:961523529df8acb7c45d2fa7c45844fedcc436de7639bbcc46ad372d590ec696>/</a>
+
+---
+ drivers/reset/reset-imx7.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/drivers/reset/reset-imx7.c b/drivers/reset/reset-imx7.c
+index dd01fe11c5cb..a3cb8244d76a 100644
+--- a/drivers/reset/reset-imx7.c
++++ b/drivers/reset/reset-imx7.c
+@@ -236,6 +236,12 @@ static int imx8mq_reset_set(struct reset_controller_dev *rcdev,
+ 
+ 	case IMX8MQ_RESET_PCIE_CTRL_APPS_EN:
+ 	case IMX8MQ_RESET_PCIE2_CTRL_APPS_EN:
++	case IMX8MQ_RESET_MIPI_CSI1_CORE_RESET:
++	case IMX8MQ_RESET_MIPI_CSI1_PHY_REF_RESET:
++	case IMX8MQ_RESET_MIPI_CSI1_ESC_RESET:
++	case IMX8MQ_RESET_MIPI_CSI2_CORE_RESET:
++	case IMX8MQ_RESET_MIPI_CSI2_PHY_REF_RESET:
++	case IMX8MQ_RESET_MIPI_CSI2_ESC_RESET:
+ 	case IMX8MQ_RESET_MIPI_DSI_PCLK_RESET_N:
+ 	case IMX8MQ_RESET_MIPI_DSI_ESC_RESET_N:
+ 	case IMX8MQ_RESET_MIPI_DSI_DPI_RESET_N:

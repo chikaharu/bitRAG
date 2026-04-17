@@ -1,0 +1,43 @@
+# Anonymized Kernel Review Report (internal)
+# scope: 実装課題と次の作業項目
+# fallback_no_filter: false
+
+bytes into fixed stack buffers with simple_write_to_buffer() and then
+
+Fixes: 954bd99435b8 ("powerpc/eeh: Add eeh_force_recover to debugfs")
+
+Fixes: 4cf<PHONE:a60cd79a9a63dc92adcf35cde4f8bf770d2674426fe5a42eebc18f203de22a40>("powerpc/powernv: Drop PHB operation post_init()")
+
+struct tipc_aead_key carries alg_name in a fixed 32-byte field, but both
+
+entire fixed-width field without a terminator.
+
+Fixes: fc1b6d6de220 ("tipc: introduce TIPC encryption & authentication")
+
+pr_debug("%s: invalid MSG_CRYPTO key size\n", rx->name);
+
++		pr_debug("%s: invalid MSG_CRYPTO algorithm name\n", rx->name);
+
+entire debugfs outputs in a fixed 32 KiB heap buffer and append each row
+
+<NAME:33b7bcc005217d257f0ee15bc9ac58455fae85cab529e6bd0bce8a191502c596> the debugfs buffer from the current maximum row count and use
+
+Fixes:<PHONE:09c7dd540a0e5b1c7c741b1d3faaa8f89f8c9a33f9c10e95c837c462c5dd5a25>d74bc ("mac80211: minstrel_ht: add basic support for VHT rates <= <EMAIL:c14355e3db5771d96cb514279000658dd8c7a8c66ff6577af8736861ff0fc2e7>")
+
+Fixes: 2cae0b6a70d6 ("mac80211: add new <NAME:037af346cda0d1da17c865ccaada22c256da6e1391d84de2d8248633f48f8fd2>-HT statistic output via csv")
+
+net/mac80211/rc80211_minstrel_ht_debugfs.
+
+diff --git a/net/mac80211/rc80211_minstrel_ht_debugfs.
+
+c b/net/mac80211/rc80211_minstrel_ht_debugfs.
+
+--- a/net/mac80211/rc80211_minstrel_ht_debugfs.
+
++++ b/net/mac80211/rc80211_minstrel_ht_debugfs.
+
+#include <linux/debugfs.
+
+struct minstrel_debugfs_info {
+
++#define MINSTREL_DEBUGFS_ROW_MAX	128

@@ -1,0 +1,11 @@
+# Anonymized Kernel Review Report (external)
+
+# scope: 技術詳細を抑え合意点と公開済み事実のみ
+
+# fallback_no_filter: false
+
+eeh_force_recover_write() and pnv_eeh_ei_write() copy raw userspace
+
+bytes into fixed stack buffers with simple_write_to_buffer() and then
+
+pass those buffers straight to sscanf().

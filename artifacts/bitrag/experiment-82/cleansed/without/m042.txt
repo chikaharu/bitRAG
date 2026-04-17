@@ -1,0 +1,43 @@
+bpf_crypto_ctx_create() validates the overall size of
+struct bpf_crypto_params, but it does not verify that the fixed-width
+type[14] and algo[128] fields are NUL-terminated before passing them to
+string consumers.
+
+A caller can therefore fill either field without a terminator and cause
+bpf_crypto_get_type(), has_algo(), or alloc_tfm() to read past the end
+of the fixed buffer.
+
+<NAME:084e990a49ba65e622926853785e0ed05c63fc7fbf798a26e8242b5ee3d7ce9f> parameter blocks whose type or algorithm name does not contain a
+terminating NUL within the advertised field width.
+
+Fixes: 3e1c6f35409f ("bpf: make common crypto API for TC/XDP programs")
+Cc: <EMAIL:94a714ca8749b8618781042750b70db8f962386c212ca05a7658638b7a00cad8>
+
+Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>
+---
+ kernel/bpf/crypto.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/kernel/bpf/crypto.c b/kernel/bpf/crypto.c
+index 51f89cecefb4.<PHONE:986bc297ac0b99046b6c148fd966dc4827ee5bdfce12bd086dd9ee18beebca06>a<PHONE:bcc7833e6a665e4cb2097bb26cd5826319ff2d11c6f3f7eb5d1a69c8847eb052>
+--- a/kernel/bpf/crypto.c
++++ b/kernel/bpf/crypto.c
+@@ -155,6 +155,12 @@ bpf_crypto_ctx_create(const struct bpf_crypto_params *params, u32 params__sz,
+ 		return NULL;
+ 	}
+ 
++	if (strnlen(params->type, sizeof(params->type)) == sizeof(params->type) ||
++	    strnlen(params->algo, sizeof(params->algo)) == sizeof(params->algo)) {
++		*err = -EINVAL;
++		return NULL;
++	}
++
+ 	type = bpf_crypto_get_type(params->type);
+ 	if (IS_ERR(type)) {
+ 		*err = PTR_ERR(type);
+-- 
+2.50.1 (<NAME:3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b> <NAME:9a881b9b9f23849475296a8cd768ea1965bc3152df7118e60c145975af6aa58a>-155)
+
+
+
+

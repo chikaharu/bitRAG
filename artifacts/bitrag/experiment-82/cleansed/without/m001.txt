@@ -1,0 +1,94 @@
+Hi <NAME:68be7550846ecd878947b4eb0ac13d3cca3cf6c4940c94d90163e0a15e947203>, <NAME:5a9cea259640cac7ec4428c3d584606845c2cb0d6c353252c6487b2cc0be6653>,
+
+><i> So, we try to do an order-3 allocation. kswapd runs and ...</i>
+><i> succeeds in creating order-3 pages? Or fails to?</i>
+><i>From our reproducer runs, both happen. We observe intermittent order-3</i>
+successes, but also frequent high-order failures followed by order-0
+fallback.
+
+><i> If it fails, that's something we need to sort out.</i>
+<NAME:9eace41237dcecc2fd793cf88494b80062add70fac8358316003ac38866257da>. In this workload, the bottleneck appears to be contiguity, not
+raw reclaimable memory shortage. <NAME:3eeb7e96e59ce40f9cb1a089daba079fd699f6867a30f6634af8570967b2375a>-0 memory remains available while
+suitable order-3 blocks are often unavailable.
+
+><i> If it succeeds, now we have several order-3 pages, great. But where do</i>
+><i> they all go that we need to run kswapd again?</i>
+In our runs, order-3 pockets do show up, but they do not last long.
+They get consumed quickly by ongoing skb demand, and the pressure returns.
+
+To investigate this, we built a reproducer that keeps creating memory fragments 
+while the network stack continuously requests order-3 allocations.[1][2]
+
+<NAME:d7439bee24773bcbfa2d0a97947ee36227b10d1022b1a55847e928965bb6bfde> sample output (trimmed):
+---------------------------------------------------------------------------------------------------
+TIME       | BUDDYINFO (<NAME:317b32c143692b9939c197f6a5df54f9698df9a4882fe8bf19608968662be4fa> <NAME:543e33c48b3c23d3b3ef151358533bc206fa0225ba66b89933a795451f016479>)        | MEMINFO                   | KSWAPD CPU & VMSTAT      
+---------------------------------------------------------------------------------------------------
+11:08:11   | ord0:11622 ord3:0              | <NAME:ad95d5fa651ba86d8923fe1238d24a4f1988a752acfe426ac72ac7c04471bc17>:96MB <NAME:a85099cd5a3dd017757d649a3573e633e67f218cc70721f28fa74cd837961d87>:1309MB    | CPU: 10.0%  scan:<PHONE:ea9f5ad16af2c67989a29c28f32747fa2d60ec55c597ffc4a82c77e1c091641f>
+[*] PHASE 3: <NAME:bad42faeaf03e761dccdac0ec87851300398c68c0b0ef4c8a1cb45441de89941> <NAME:3eeb7e96e59ce40f9cb1a089daba079fd699f6867a30f6634af8570967b2375a>-3 <NAME:b667446e6eb2552fbe29d98e8f5c3bb7197cad4ab1ec72cf710c406956e71e55> (UDP <NAME:9a105749cfcbac2e07d7640697861f62dfcc7c02bc24519e9c287431bc493f9d>).
+11:08:15   | ord0:52079 ord3:0              | <NAME:ad95d5fa651ba86d8923fe1238d24a4f1988a752acfe426ac72ac7c04471bc17>:273MB <NAME:a85099cd5a3dd017757d649a3573e633e67f218cc70721f28fa74cd837961d87>:1300MB   | CPU: 90.9%  scan:<PHONE:6a61275064e3f92565241bb015c043f14fcbe33e382a076530ef3580ff096aa2>
+11:08:16   | ord0:102895 ord3:0             | <NAME:ad95d5fa651ba86d8923fe1238d24a4f1988a752acfe426ac72ac7c04471bc17>:477MB <NAME:a85099cd5a3dd017757d649a3573e633e67f218cc70721f28fa74cd837961d87>:1309MB   | CPU: 60.0%  scan:<PHONE:80571984bbb2c4e533eca8ea7b6bd2dc9f5f80c7f0af508626c207d5f12685f7>
+11:08:17   | ord0:115459 ord3:5             | <NAME:ad95d5fa651ba86d8923fe1238d24a4f1988a752acfe426ac72ac7c04471bc17>:517MB <NAME:a85099cd5a3dd017757d649a3573e633e67f218cc70721f28fa74cd837961d87>:1284MB   | CPU: 54.5%  scan:<PHONE:e38ed00b6ada58b21357705f670f9414455779173161bbc5cfc2eda3bbdcb734>
+11:08:18   | ord0:115164 ord3:0             | <NAME:ad95d5fa651ba86d8923fe1238d24a4f1988a752acfe426ac72ac7c04471bc17>:509MB <NAME:a85099cd5a3dd017757d649a3573e633e67f218cc70721f28fa74cd837961d87>:1107MB   | CPU: 36.4%  scan:<PHONE:5def496f3f7bd7496f930b04fa07f6609082794ad2bb784ed4dec5d6ff334e1f>
+---------------------------------------------------------------------------------------------------
+
+The current phenomenon we observed is: <NAME:ad95d5fa651ba86d8923fe1238d24a4f1988a752acfe426ac72ac7c04471bc17> memory is plentiful, <NAME:3eeb7e96e59ce40f9cb1a089daba079fd699f6867a30f6634af8570967b2375a>-0 
+pages are abundant, and the network allocation has already successfully 
+entered the fallback-to-order-0 path. <NAME:a0a44ed8cfc32b7e61befeb99bbff7706808c3fe4dcdf4750a8addb3ffcd4008> seems normal on the 
+surface, yet kswapd remains trapped in a futile loop.
+
+It appears that kswapd is stuck in the following logic: 
+wakeup_kswapd -> pgdat_balance -> __zone_watermark_ok. 
+
+<NAME:2c7bb4b91c4f2aaed5b6d415dcb171a80a28d008f2d0f0ea227ea31f47557fcf>, in __zone_watermark_ok():
+
+        /* For a high-order request, check at least one suitable page is free */
+        for (o = order; o < NR_PAGE_ORDERS; o++) {
+                struct free_area *area = &z->free_area[o];
+                int mt;
+
+                if (!area->nr_free)
+                        continue;
+
+                for (mt = 0; mt < MIGRATE_PCPTYPES; mt++) {
+                        if (!free_area_empty(area, mt))
+                                return true;
+                }
+        }
+
+Because our reproducer keeps creating fragmentation while the network 
+stack requests order-3, this loop continues to return 'false' for the 
+high-order requirement, even though the system is functionally fine 
+with order-0. To be clear, we are not intentionally creating "artificial" 
+fragments just for the sake of it. <NAME:d1ffaf0265bbf7e10a65fae67307ad446f9afa562a851428d004e5b682c448d7>, we designed this reproducer to 
+effectively stress-test and expose the existing feedback gap in the 
+reclaim/compaction logic???helping to pinpoint why kswapd continues 
+thumping CPU cycles to satisfy a watermark that the allocator has 
+already abandoned in favor of order-0 fallback.
+
+A related discussion in [3] helps reduce vmpressure noise in this area.
+<NAME:a62ed7b95a2fe9e8759c864fba37ba608ee060cea2b66a3e2ea58a5a80b99816>, but it does not close the contiguity gap by itself: high-order
+wake/reclaim can still repeat when contiguous blocks cannot be formed.
+
+It seems the current situation directs us to take a much closer look at 
+how kswapd behaves in these scenarios. After carefully reviewing 
+everyone's input, we believe it is time to do some targeted work on 
+handling these high-order page issues. 
+
+We already have some rough ideas and plan to conduct further experiments 
+in this area. We would appreciate a broader discussion to help address 
+this potential oversight that we might have collectively missed.
+
+<NAME:eef8b9fd5d437dd991ce2695fcce6c416ea3068e5b448963f0a7c3cbd9ad98eb>:
+[1] <a  rel="nofollow" href="https://github.com/hack-kernel-just-for-fun/kswap/blob/main/kswapd_spin_repro.c">https://github.com/hack-kernel-just-for-fun/kswap/blob/main/kswapd_spin_repro.c</a>
+[2] <a  rel="nofollow" href="https://github.com/hack-kernel-just-for-fun/kswap/blob/main/kswapd.sh">https://github.com/hack-kernel-just-for-fun/kswap/blob/main/kswapd.sh</a>
+[3] <a  rel="nofollow" href="https://lore.kernel.org/all/<EMAIL:c1414c8a5e3231e7738a979e157d0d4a0ac6d9df1076e82439bea438a0945209>/#r">https://lore.kernel.org/all/<EMAIL:c1414c8a5e3231e7738a979e157d0d4a0ac6d9df1076e82439bea438a0945209>/#r</a>
+
+This was reproduced and cross-checked independently by our team
+(<NAME:2ac81299578013795576682809a4a16d1ecca67118a797ea576c113c41786849> <NAME:77d8f405f694e363abe1b9bfdb79fd4c497b78d8299532fb4743aea12f144128> <<EMAIL:74de70de4051a6207cea80ed82e3c45672b275149c8e4e8178fd2635331fd648>> and <NAME:5f937e4665f07071c8cb4672b253a6a490011a7c653139dd367f6569b4cda82d> <NAME:2466fcafe0531db08547f61d39bd340224e92f3410d58837e04cb845d790b970> <<EMAIL:cc23b341dd328e1685ba1bac571d3de340fb6489b3377c7f592a22de8d226127>>).
+
+--
+Best Regards,
+wang lian
+
+
+

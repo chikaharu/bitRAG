@@ -1,0 +1,31 @@
+<NAME:76678e40cf8bdb8a83501170b65ec33d03cb2af5be9250610e7aa596c7e77d8f> manual code audit, we found that cafe_pci_probe() enables the
+PCI device with pci_enable_device(), and its probe error path properly
+calls pci_disable_device() on failure.
+
+<NAME:47951833ecf6211793c07d246c29b2314abdd784d806d2253c5723dc5e3b0d74>, cafe_pci_remove() tears down the controller and frees the
+driver data without disabling the PCI device, leaving the remove path
+inconsistent with probe cleanup.
+
+Add the missing pci_disable_device() call to cafe_pci_remove().
+
+Fixes: abfa3df36c01 ("[media] marvell-cam: <NAME:80ed840f94f7d1bdf549226fd21c8d3927f38009f17539a1aa3a239c04afbd2f> out the <NAME:69a56cdf2ee453b777b8b8d56097bd009574f250b68d46e00a68a538e898b14c> camera core")
+Cc: <EMAIL:94a714ca8749b8618781042750b70db8f962386c212ca05a7658638b7a00cad8>
+Signed-off-by: <NAME:fac19b4e2cc18cd742e0d08fb9af6a087c27b1160efd022d497fbd148aaff4e3> Li <<EMAIL:8b7e2935ee540a5b902a98918137f5d4b7d11d9b9d4bf3f14b42c04ef9551ecb>>
+---
+v2:
+  - Fix subject prefix to use "media:" as reported by CI
+
+ drivers/media/platform/marvell/cafe-driver.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/media/platform/marvell/cafe-driver.c b/drivers/media/platform/marvell/cafe-driver.c
+index 632c15572aa8..22034df6cba<PHONE:9665e07ca18c16ab5d78161686d5744718461db90810b8d671a060824c014db1>
+--- a/drivers/media/platform/marvell/cafe-driver.c
++++ b/drivers/media/platform/marvell/cafe-driver.c
+@@ -609,6 +609,7 @@ static void cafe_pci_remove(struct pci_dev *pdev)
+ 		return;
+ 	}
+ 	cafe_shutdown(cam);
++	pci_disable_device(pdev);
+ 	kfree(cam);
+ }

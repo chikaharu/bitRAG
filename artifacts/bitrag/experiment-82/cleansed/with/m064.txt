@@ -1,0 +1,11 @@
+<NAME:6f9edcd3408cbda14a837e6a44fc5b7f64ccc9a2477c1498fcb13c777ffb9605> <NAME:67e358304c6b1208d5a53ee30e364e8baf8e57d9d344314e786afd7e3e19b406> <<EMAIL:6e5d97ee051d56905bca89ccc2b1d731b34cbd28b6bf4a481a4304b50eaa4fc2>> writes:
+
+This could be a regular string replacement rather than a regex.  Not
+something I'm willing to dig in my heels on, though... so if you want to
+push this, either way:
+
+Acked-by: <NAME:628612b803c647a7de70f0306c6bbc489d8b75e6ffef150b70a1553a5a7abbeb> <NAME:0cccdb8953d2654d6b238252b37c6730ff311da25c1fb31e06cd09efe2e58742> <<EMAIL:0f619d97a58fbd5869c2c71dc942f390cfdd97b814262bc90d04ba07f74c78bd>>
+
+Thanks,
+
+jon

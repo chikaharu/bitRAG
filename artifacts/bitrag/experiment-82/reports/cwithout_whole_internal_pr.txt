@@ -1,0 +1,43 @@
+# Anonymized Kernel Review Report (internal_pr)
+# scope: 進捗の社内アピール調
+# fallback_no_filter: false
+
++} __packed;
+
++	u64 tmp64, backup;
+
++				  AD9910_CFR1_RAM_PLAYBACK_DEST_MSK |
+
++	/* backup profile register and update it with required address range */
+
++	backup = st->reg[AD9910_REG_PROFILE(st->profile)].
+
++	ret2 = ad9910_reg64_write(st, AD9910_REG_PROFILE(st->profile), backup, true);
+
+fallback.
+
+while the network stack continuously requests order-3 allocations.
+
+entered the fallback-to-order-0 path.
+
+stack requests order-3, this loop continues to return 'false' for the
+
+effectively stress-test and expose the existing feedback gap in the
+
+already abandoned in favor of order-0 fallback.
+
+After carefully reviewing
+
+com/hack-kernel-just-for-fun/kswap/blob/main/kswapd_spin_repro.
+
+com/hack-kernel-just-for-fun/kswap/blob/main/kswapd.
+
+Fixes: 1551ec61dc55 ("ceph: improve error handling in writeback")
+
+- Drop the naming change in response to feedback from <NAME:12e1c862edf7a9cc6b7319a8e44d1ef881a97ecbf2ebf2987823697e7139f861> <NAME:a8e86c6f35dad5822685b7b3d5df0a3bc5c65d2b95fe0307b84021d0dda3d586>
+
+bytes into fixed stack buffers with simple_write_to_buffer() and then
+
+NUL-terminated and sscanf() can read past the end of the stack buffer.
+
+cpuhp_invoke_callback+0x104/0x20c

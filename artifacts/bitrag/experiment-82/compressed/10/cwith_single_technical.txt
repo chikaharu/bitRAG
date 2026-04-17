@@ -1,0 +1,5 @@
+# Anonymized Kernel Review Report (technical)
+
+# scope: コード片・API名・引数名
+
+# fallback_no_filter: false

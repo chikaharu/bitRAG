@@ -1,0 +1,35 @@
+uml_parse_vector_ifspec() stores parsed key/value pairs in the fixed
+struct arglist token and value arrays, which are both sized to MAXVARGS.
+The parser increments numargs as it discovers pairs, but it never checks
+whether another slot is still available before writing into the arrays.
+
+<NAME:084e990a49ba65e622926853785e0ed05c63fc7fbf798a26e8242b5ee3d7ce9f> interface specifications that exceed MAXVARGS instead of writing
+past the end of the fixed argument arrays.
+
+Fixes: 49da7e64f33e ("<NAME:6ef7c9b15ecdd69083724b84cfdc2100351963488b51b4ea2fcbddf493fbec94> <NAME:4a1898716ef67796fcc80c7426c4f876d398de27da5c73a3accf425e42a7f412> UML <NAME:b0d51c58c8b9c1f458fadf16c7d375630ef51da4df81915893b05c0fa4ed8bc6> <NAME:3009be769fb8f956e8413ee9f3e0836e34968bc40457d0a10c549d2edcf00cc1> <NAME:b4def8217cadae26d4da633fd2a4e58e326cbb5d570afdc3989484da07af3579>")
+
+Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>
+---
+ arch/um/drivers/vector_user.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/arch/um/drivers/vector_user.c b/arch/um/drivers/vector_user.c
+index 2ea67e6fd067..3bee634f<PHONE:8dba04425074c6e9f395ad457048a8fa3ced5529ede8d0abcb1aca4304bddf5e>
+--- a/arch/um/drivers/vector_user.c
++++ b/arch/um/drivers/vector_user.c
+@@ -93,6 +93,9 @@ struct arglist *uml_parse_vector_ifspec(char *arg)
+ 	len = strlen(arg);
+ 	for (pos = 0; pos < len; pos++) {
+ 		if (next_starts) {
++			if (result->numargs >= MAXVARGS)
++				goto cleanup;
++
+ 			if (parsing_token) {
+ 				result->tokens[result->numargs] = arg + pos;
+ 			} else {
+-- 
+2.50.1 (<NAME:3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b> <NAME:9a881b9b9f23849475296a8cd768ea1965bc3152df7118e60c145975af6aa58a>-155)
+
+
+
+

@@ -1,0 +1,361 @@
+Add counter and timer node for each step which could be
+programed if they are to be utilized in trigger event/sequence.
+
+Reviewed-by: <NAME:af77b2191a272fec70a99b7ab8a11caf7dec5196777fe4288001f0d196b800cf> <NAME:2a99130aeeee5aa3403ae8b3723f4d66b190d3c4e7c4a202f6498e72a25d36f4> <<EMAIL:051dff2b412b71b7dddd0fa98be68dea2ac73dd9a9158c76aee3ef090a3237da>>
+Signed-off-by: <NAME:8de51c7e84e86ebdf588daa656d169a676438991dc15e1d78d2c3bf5cc467d4d> <NAME:ca9cfcfa498aa21bd1c28fd0a3396fd6ddf4d97403d0b7f0ee88ea6b87ee3223> <<EMAIL:7bfb4df9023c987d14cf87245d1561c836f58e8dde88e64a4bca763c444f062f>>
+---
+ .../ABI/testing/sysfs-bus-amba-devices-tgu    |  14 +++
+ drivers/hwtracing/qcom/tgu.c                  | 116 +++++++++++++++++-
+ drivers/hwtracing/qcom/tgu.h                  |  57 +++++++++
+ 3 files changed, 185 insertions(+), 2 deletions(-)
+
+diff --git a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/ABI/testing/sysfs-bus-amba-devices-tgu b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/ABI/testing/sysfs-bus-amba-devices-tgu
+index 786cb852bbe5..7a3573e03e<PHONE:9c791efb55978f27e094be8cb74b47dc3d501b1e1e59c1c4eecbe5b7d25687c7>
+--- a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/ABI/testing/sysfs-bus-amba-devices-tgu
++++ b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/ABI/testing/sysfs-bus-amba-devices-tgu
+@@ -28,3 +28,17 @@ KernelVersion:	7.1
+ <NAME:093e7d5fdbaacfa92448861b11075b3fba532a07d945b49a44919252f5e830ad>:	<NAME:6123d4683e203e7d5c38e63fe65d09e3e2cef49bb7445251ab6f3ed3fc9522ae> <NAME:d594caee6bb4c6221540ee24859f4a26b075725f62c1fa6b673e9e0674b68775> <<EMAIL:6e1b41142d77ea3681babb3034ccfc8ffc3095570e2a0b417bb00933c67b61e8>>, <NAME:8de51c7e84e86ebdf588daa656d169a676438991dc15e1d78d2c3bf5cc467d4d> <NAME:ca9cfcfa498aa21bd1c28fd0a3396fd6ddf4d97403d0b7f0ee88ea6b87ee3223> <<EMAIL:7bfb4df9023c987d14cf87245d1561c836f58e8dde88e64a4bca763c444f062f>>
+ <NAME:c9046f7a37ad0ea7cee73355984fa5428982f8b37c8f7bcec91f7ac71a7cd104>:
+ 		(RW) Set/Get the next action with specific step for TGU.
++
++What:		/sys/bus/amba/devices/<tgu-name>/step[0:7]_timer/reg[0:1]
++Date:		April 2026
++KernelVersion:	7.1
++<NAME:093e7d5fdbaacfa92448861b11075b3fba532a07d945b49a44919252f5e830ad>:	<NAME:6123d4683e203e7d5c38e63fe65d09e3e2cef49bb7445251ab6f3ed3fc9522ae> <NAME:d594caee6bb4c6221540ee24859f4a26b075725f62c1fa6b673e9e0674b68775> <<EMAIL:6e1b41142d77ea3681babb3034ccfc8ffc3095570e2a0b417bb00933c67b61e8>>, <NAME:8de51c7e84e86ebdf588daa656d169a676438991dc15e1d78d2c3bf5cc467d4d> <NAME:ca9cfcfa498aa21bd1c28fd0a3396fd6ddf4d97403d0b7f0ee88ea6b87ee3223> <<EMAIL:7bfb4df9023c987d14cf87245d1561c836f58e8dde88e64a4bca763c444f062f>>
++<NAME:c9046f7a37ad0ea7cee73355984fa5428982f8b37c8f7bcec91f7ac71a7cd104>:
++		(RW) Set/Get the timer value with specific step for TGU.
++
++What:		/sys/bus/amba/devices/<tgu-name>/step[0:7]_counter/reg[0:1]
++Date:		April 2026
++KernelVersion:	7.1
++<NAME:093e7d5fdbaacfa92448861b11075b3fba532a07d945b49a44919252f5e830ad>:	<NAME:6123d4683e203e7d5c38e63fe65d09e3e2cef49bb7445251ab6f3ed3fc9522ae> <NAME:d594caee6bb4c6221540ee24859f4a26b075725f62c1fa6b673e9e0674b68775> <<EMAIL:6e1b41142d77ea3681babb3034ccfc8ffc3095570e2a0b417bb00933c67b61e8>>, <NAME:8de51c7e84e86ebdf588daa656d169a676438991dc15e1d78d2c3bf5cc467d4d> <NAME:ca9cfcfa498aa21bd1c28fd0a3396fd6ddf4d97403d0b7f0ee88ea6b87ee3223> <<EMAIL:7bfb4df9023c987d14cf87245d1561c836f58e8dde88e64a4bca763c444f062f>>
++<NAME:c9046f7a37ad0ea7cee73355984fa5428982f8b37c8f7bcec91f7ac71a7cd104>:
++		(RW) Set/Get the counter value with specific step for TGU.
+diff --git a/drivers/hwtracing/qcom/tgu.c b/drivers/hwtracing/qcom/tgu.c
+index fefe932059cb..6d5bf2621cb<PHONE:4d6a7f444797ad9e882054384bae8d5a15e2251f854572931d37fccc16995eed>
+--- a/drivers/hwtracing/qcom/tgu.c
++++ b/drivers/hwtracing/qcom/tgu.c
+@@ -32,6 +32,10 @@ static int calculate_array_location(struct tgu_drvdata *drvdata,
+ 	case TGU_CONDITION_SELECT:
+ 		return step_index * (drvdata->num_condition_select) +
+ 			reg_index;
++	case TGU_COUNTER:
++		return step_index * (drvdata->num_counter) + reg_index;
++	case TGU_TIMER:
++		return step_index * (drvdata->num_timer) + reg_index;
+ 	default:
+ 		break;
+ 	}
+@@ -77,6 +81,12 @@ static ssize_t tgu_dataset_show(struct device *dev,
+ 	case TGU_CONDITION_SELECT:
+ 		return sysfs_emit(buf, "0x%x\n",
+ 				drvdata->value_table->condition_select[index]);
++	case TGU_TIMER:
++		return sysfs_emit(buf, "0x%x\n",
++				drvdata->value_table->timer[index]);
++	case TGU_COUNTER:
++		return sysfs_emit(buf, "0x%x\n",
++				drvdata->value_table->counter[index]);
+ 	default:
+ 		break;
+ 	}
+@@ -122,6 +132,14 @@ static ssize_t tgu_dataset_store(struct device *dev,
+ 		tgu_drvdata->value_table->condition_select[index] = val;
+ 		ret = size;
+ 		break;
++	case TGU_TIMER:
++		tgu_drvdata->value_table->timer[index] = val;
++		ret = size;
++		break;
++	case TGU_COUNTER:
++		tgu_drvdata->value_table->counter[index] = val;
++		ret = size;
++		break;
+ 	default:
+ 		ret = -EINVAL;
+ 		break;
+@@ -163,6 +181,18 @@ static umode_t tgu_node_visible(struct kobject *kobject,
+ 		if (tgu_attr->reg_num < drvdata->num_condition_select)
+ 			return attr->mode;
+ 		break;
++	case TGU_COUNTER:
++		if (!drvdata->num_counter)
++			break;
++		if (tgu_attr->reg_num < drvdata->num_counter)
++			return attr->mode;
++		break;
++	case TGU_TIMER:
++		if (!drvdata->num_timer)
++			break;
++		if (tgu_attr->reg_num < drvdata->num_timer)
++			return attr->mode;
++		break;
+ 	default:
+ 		break;
+ 	}
+@@ -213,6 +243,30 @@ static ssize_t tgu_write_all_hw_regs(struct tgu_drvdata *drvdata)
+ 				drvdata->base + CONDITION_SELECT_STEP(i, j));
+ 		}
+ 	}
++
++	for (i = 0; i < drvdata->num_step; i++) {
++		for (j = 0; j < drvdata->num_timer; j++) {
++			index = check_array_location(drvdata, i, TGU_TIMER, j);
++
++			if (index == -EINVAL)
++				goto exit;
++
++			writel(drvdata->value_table->timer[index],
++				drvdata->base + TIMER_COMPARE_STEP(i, j));
++		}
++	}
++
++	for (i = 0; i < drvdata->num_step; i++) {
++		for (j = 0; j < drvdata->num_counter; j++) {
++			index = check_array_location(drvdata, i, TGU_COUNTER, j);
++
++			if (index == -EINVAL)
++				goto exit;
++
++			writel(drvdata->value_table->counter[index],
++				drvdata->base + COUNTER_COMPARE_STEP(i, j));
++		}
++	}
+ 	/* <NAME:e97166b54500da3a32eae48afe8df0970b19abfde3e4f3a50206cd8509feb161> TGU to program the triggers */
+ 	writel(1, drvdata->base + TGU_CONTROL);
+ exit:
+@@ -256,6 +310,27 @@ static void tgu_set_conditions(struct tgu_drvdata *drvdata)
+ 	drvdata->num_condition_select = TGU_DEVID_CONDITIONS(devid) + 1;
+ }
+ 
++static void tgu_set_timer_counter(struct tgu_drvdata *drvdata)
++{
++	int num_timers = 0, num_counters = 0;
++	u32 devid2;
++
++	devid2 = readl(drvdata->base + CORESIGHT_DEVID2);
++
++	if (TGU_DEVID2_TIMER0(devid2))
++		num_timers++;
++	if (TGU_DEVID2_TIMER1(devid2))
++		num_timers++;
++
++	if (TGU_DEVID2_COUNTER0(devid2))
++		num_counters++;
++	if (TGU_DEVID2_COUNTER1(devid2))
++		num_counters++;
++
++	drvdata->num_timer = num_timers;
++	drvdata->num_counter = num_counters;
++}
++
+ static int tgu_enable(struct device *dev)
+ {
+ 	struct tgu_drvdata *drvdata = dev_get_drvdata(dev);
+@@ -405,6 +480,22 @@ static const struct attribute_group *tgu_attr_groups[] = {
+ 	CONDITION_SELECT_ATTRIBUTE_GROUP_INIT(5),
+ 	CONDITION_SELECT_ATTRIBUTE_GROUP_INIT(6),
+ 	CONDITION_SELECT_ATTRIBUTE_GROUP_INIT(7),
++	TIMER_ATTRIBUTE_GROUP_INIT(0),
++	TIMER_ATTRIBUTE_GROUP_INIT(1),
++	TIMER_ATTRIBUTE_GROUP_INIT(2),
++	TIMER_ATTRIBUTE_GROUP_INIT(3),
++	TIMER_ATTRIBUTE_GROUP_INIT(4),
++	TIMER_ATTRIBUTE_GROUP_INIT(5),
++	TIMER_ATTRIBUTE_GROUP_INIT(6),
++	TIMER_ATTRIBUTE_GROUP_INIT(7),
++	COUNTER_ATTRIBUTE_GROUP_INIT(0),
++	COUNTER_ATTRIBUTE_GROUP_INIT(1),
++	COUNTER_ATTRIBUTE_GROUP_INIT(2),
++	COUNTER_ATTRIBUTE_GROUP_INIT(3),
++	COUNTER_ATTRIBUTE_GROUP_INIT(4),
++	COUNTER_ATTRIBUTE_GROUP_INIT(5),
++	COUNTER_ATTRIBUTE_GROUP_INIT(6),
++	COUNTER_ATTRIBUTE_GROUP_INIT(7),
+ 	NULL,
+ };
+ 
+@@ -412,8 +503,8 @@ static int tgu_probe(struct amba_device *adev, const struct amba_id *id)
+ {
+ 	struct device *dev = &adev->dev;
+ 	struct tgu_drvdata *drvdata;
+-	unsigned int *priority, *condition, *select;
+-	size_t priority_size, condition_size, select_size;
++	unsigned int *priority, *condition, *select, *timer, *counter;
++	size_t priority_size, condition_size, select_size, timer_size, counter_size;
+ 	int ret;
+ 
+ 	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
+@@ -432,6 +523,7 @@ static int tgu_probe(struct amba_device *adev, const struct amba_id *id)
+ 	tgu_set_reg_number(drvdata);
+ 	tgu_set_steps(drvdata);
+ 	tgu_set_conditions(drvdata);
++	tgu_set_timer_counter(drvdata);
+ 
+ 	ret = sysfs_create_groups(&dev->kobj, tgu_attr_groups);
+ 	if (ret) {
+@@ -474,6 +566,26 @@ static int tgu_probe(struct amba_device *adev, const struct amba_id *id)
+ 
+ 	drvdata->value_table->condition_select = select;
+ 
++	timer_size = drvdata->num_step * drvdata->num_timer;
++
++	timer = devm_kcalloc(dev, timer_size,
++			    sizeof(*(drvdata->value_table->timer)),
++			    GFP_KERNEL);
++	if (!timer)
++		return -ENOMEM;
++
++	drvdata->value_table->timer = timer;
++
++	counter_size = drvdata->num_step * drvdata->num_counter;
++
++	counter = devm_kcalloc(dev, counter_size,
++			      sizeof(*(drvdata->value_table->counter)),
++			      GFP_KERNEL);
++	if (!counter)
++		return -ENOMEM;
++
++	drvdata->value_table->counter = counter;
++
+ 	drvdata->enabled = false;
+ 
+ 	pm_runtime_put(&adev->dev);
+diff --git a/drivers/hwtracing/qcom/tgu.h b/drivers/hwtracing/qcom/tgu.h
+index c61aa8dc51b0..1bcbc99169de 100644
+--- a/drivers/hwtracing/qcom/tgu.h
++++ b/drivers/hwtracing/qcom/tgu.h
+@@ -11,6 +11,7 @@
+ #define TGU_LAR		0xfb0
+ #define TGU_UNLOCK_OFFSET	0xc5acce55
+ #define TGU_DEVID		0xfc8
++#define CORESIGHT_DEVID2	0xfc0
+ 
+ #define TGU_DEVID_SENSE_INPUT(devid_val) \
+ 	((int)FIELD_GET(GENMASK(17, 10), devid_val))
+@@ -18,6 +19,16 @@
+ 	((int)FIELD_GET(GENMASK(6, 3), devid_val))
+ #define TGU_DEVID_CONDITIONS(devid_val) \
+ 	((int)FIELD_GET(GENMASK(2, 0), devid_val))
++#define TGU_DEVID2_TIMER0(devid_val)	\
++	((int)FIELD_GET(GENMASK(23, 18), devid_val))
++#define TGU_DEVID2_TIMER1(devid_val)	\
++	((int)FIELD_GET(GENMASK(17, 13), devid_val))
++#define TGU_DEVID2_COUNTER0(devid_val)	\
++	((int)FIELD_GET(GENMASK(11, 6), devid_val))
++#define TGU_DEVID2_COUNTER1(devid_val)	\
++	((int)FIELD_GET(GENMASK(5, 0), devid_val))
++
++
+ #define TGU_BITS_PER_SIGNAL 4
+ #define LENGTH_REGISTER 32
+ 
+@@ -53,6 +64,8 @@
+ #define PRIORITY_START_OFFSET 0x0074
+ #define CONDITION_DECODE_OFFSET 0x0050
+ #define CONDITION_SELECT_OFFSET 0x0060
++#define TIMER_START_OFFSET 0x0040
++#define COUNTER_START_OFFSET 0x0048
+ #define PRIORITY_OFFSET 0x60
+ #define REG_OFFSET 0x4
+ 
+@@ -67,6 +80,12 @@
+ #define CONDITION_SELECT_STEP(step, select) \
+ 	(CONDITION_SELECT_OFFSET + REG_OFFSET * select + STEP_OFFSET * step)
+ 
++#define TIMER_COMPARE_STEP(step, timer) \
++	(TIMER_START_OFFSET + REG_OFFSET * timer + STEP_OFFSET * step)
++
++#define COUNTER_COMPARE_STEP(step, counter) \
++	(COUNTER_START_OFFSET + REG_OFFSET * counter + STEP_OFFSET * step)
++
+ #define tgu_dataset_rw(name, step_index, type, reg_num)                  \
+ 	(&((struct tgu_attribute[]){ {                                   \
+ 		__ATTR(name, 0644, tgu_dataset_show, tgu_dataset_store), \
+@@ -82,6 +101,10 @@
+ 	tgu_dataset_rw(reg##reg_num, step_index, TGU_CONDITION_DECODE, reg_num)
+ #define STEP_SELECT(step_index, reg_num) \
+ 	tgu_dataset_rw(reg##reg_num, step_index, TGU_CONDITION_SELECT, reg_num)
++#define STEP_TIMER(step_index, reg_num) \
++	tgu_dataset_rw(reg##reg_num, step_index, TGU_TIMER, reg_num)
++#define STEP_COUNTER(step_index, reg_num) \
++	tgu_dataset_rw(reg##reg_num, step_index, TGU_COUNTER, reg_num)
+ 
+ #define STEP_PRIORITY_LIST(step_index, priority) \
+ 	{STEP_PRIORITY(step_index, 0, priority), \
+@@ -122,6 +145,18 @@
+ 	 NULL               \
+ 	}
+ 
++#define STEP_TIMER_LIST(n) \
++	{STEP_TIMER(n, 0), \
++	 STEP_TIMER(n, 1), \
++	 NULL              \
++	}
++
++#define STEP_COUNTER_LIST(n) \
++	{STEP_COUNTER(n, 0), \
++	 STEP_COUNTER(n, 1), \
++	 NULL                \
++	}
++
+ #define PRIORITY_ATTRIBUTE_GROUP_INIT(step, priority)\
+ 	(&(const struct attribute_group){\
+ 		.attrs = (struct attribute*[])STEP_PRIORITY_LIST(step, priority),\
+@@ -143,6 +178,20 @@
+ 		.name = "step" #step "_condition_select" \
+ 	})
+ 
++#define TIMER_ATTRIBUTE_GROUP_INIT(step)\
++	(&(const struct attribute_group){\
++		.attrs = (struct attribute*[])STEP_TIMER_LIST(step),\
++		.is_visible = tgu_node_visible,\
++		.name = "step" #step "_timer" \
++	})
++
++#define COUNTER_ATTRIBUTE_GROUP_INIT(step)\
++	(&(const struct attribute_group){\
++		.attrs = (struct attribute*[])STEP_COUNTER_LIST(step),\
++		.is_visible = tgu_node_visible,\
++		.name = "step" #step "_counter" \
++	})
++
+ enum operation_index {
+ 	TGU_PRIORITY0,
+ 	TGU_PRIORITY1,
+@@ -150,6 +199,8 @@ enum operation_index {
+ 	TGU_PRIORITY3,
+ 	TGU_CONDITION_DECODE,
+ 	TGU_CONDITION_SELECT,
++	TGU_TIMER,
++	TGU_COUNTER,
+ };
+ 
+ /* <NAME:8a64ff09886cc35fe5f56cd45a1f87251bca00056ff939ddd81b2f8d93f1cdd4> priority that TGU supports */
+@@ -166,6 +217,8 @@ struct value_table {
+ 	unsigned int *priority;
+ 	unsigned int *condition_decode;
+ 	unsigned int *condition_select;
++	unsigned int *timer;
++	unsigned int *counter;
+ };
+ 
+ static inline void TGU_LOCK(void __iomem *addr)
+@@ -197,6 +250,8 @@ static inline void TGU_UNLOCK(void __iomem *addr)
+  * @num_step: <NAME:8a64ff09886cc35fe5f56cd45a1f87251bca00056ff939ddd81b2f8d93f1cdd4> step size
+  * @num_condition_decode: <NAME:8a64ff09886cc35fe5f56cd45a1f87251bca00056ff939ddd81b2f8d93f1cdd4> number of condition_decode
+  * @num_condition_select: <NAME:8a64ff09886cc35fe5f56cd45a1f87251bca00056ff939ddd81b2f8d93f1cdd4> number of condition_select
++ * @num_timer: <NAME:8a64ff09886cc35fe5f56cd45a1f87251bca00056ff939ddd81b2f8d93f1cdd4> number of timers
++ * @num_counter: <NAME:8a64ff09886cc35fe5f56cd45a1f87251bca00056ff939ddd81b2f8d93f1cdd4> number of counters
+  *
+  * This structure defines the data associated with a TGU device,
+  * including its base address, device pointers, clock, spinlock for
+@@ -213,6 +268,8 @@ struct tgu_drvdata {
+ 	int num_step;
+ 	int num_condition_decode;
+ 	int num_condition_select;
++	int num_timer;
++	int num_counter;
+ };
+ 
+ #endif

@@ -1,0 +1,43 @@
+# Anonymized Kernel Review Report (internal)
+# scope: 実装課題と次の作業項目
+# fallback_no_filter: false
+
++#include <linux/debugfs.
+
+@@ -1392,6 +1554,123 @@ static int ad9910_debugfs_reg_access(struct iio_dev *indio_dev,
+
+return ad9910_debugfs_reg_write(st, high32, reg, writeval);
+
++static inline void ad9910_debugfs_init(struct ad9910_state *st,
+
++	 * as debug attributes.
+
++	debugfs_create_symlink("ram_loading", iio_get_debugfs_dentry(indio_dev), buf);
+
++	debugfs_create_symlink("ram_data", iio_get_debugfs_dentry(indio_dev), buf);
+
++	ad9910_debugfs_init(st, indio_dev);
+
+handling these high-order page issues.
+
+Fix smatch warning:
+
+Fixes: 1551ec61dc55 ("ceph: improve error handling in writeback")
+
+This issue was
+
+Fix this by reflecting the correct reset polarity and ensuring proper
+
+Fixes: c979dbf59987 ("reset: imx7: Add support for i.
+
+- <NAME:7baef513d86be18f6ca73ec5c6709ee3aac2d69d3b16155ad8df8ed913bcb19e> the patch subject and commit message
+
+bytes into fixed stack buffers with simple_write_to_buffer() and then
+
+Fixes: 954bd99435b8 ("powerpc/eeh: Add eeh_force_recover to debugfs")
+
+Fixes: 4cf<PHONE:a60cd79a9a63dc92adcf35cde4f8bf770d2674426fe5a42eebc18f203de22a40>("powerpc/powernv: Drop PHB operation post_init()")
+
+struct tipc_aead_key carries alg_name in a fixed 32-byte field, but both
+
+entire fixed-width field without a terminator.

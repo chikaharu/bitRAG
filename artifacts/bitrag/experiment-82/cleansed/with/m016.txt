@@ -1,0 +1,7 @@
+I'd agree the code isn't optimal, but this simply isn't true.
+
+And the fix is just strange.
+
+There also should be no blank line there.
+
+johannes

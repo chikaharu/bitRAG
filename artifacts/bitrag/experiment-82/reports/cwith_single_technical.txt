@@ -1,0 +1,43 @@
+# Anonymized Kernel Review Report (technical)
+# scope: コード片・API名・引数名
+# fallback_no_filter: false
+
+eeh_force_recover_write() and pnv_eeh_ei_write() copy raw userspace
+
+bytes into fixed stack buffers with simple_write_to_buffer() and then
+
+pass those buffers straight to sscanf().
+
+NUL-terminated and sscanf() can read past the end of the stack buffer.
+
+Fixes: 954bd99435b8 ("powerpc/eeh: Add eeh_force_recover to debugfs")
+
+Fixes: 4cf<PHONE:a60cd79a9a63dc92adcf35cde4f8bf770d2674426fe5a42eebc18f203de22a40>("powerpc/powernv: Drop PHB operation post_init()")
+
+2 files changed, 18 insertions(+), 4 deletions(-)
+
+@@ -1729,11 +1729,18 @@ static ssize_t eeh_force_recover_write(struct file *filp,
+
+struct eeh_pe *pe;
+
+-	int ret;
+
++	ssize_t ret;
+
++	if (*ppos !
+
+= 0 || count >= sizeof(buf))
+
++		return -EINVAL;
+
+-	ret = simple_write_to_buffer(buf, sizeof(buf), ppos, user_buf, count);
+
++	ret = simple_write_to_buffer(buf, sizeof(buf) - 1, ppos, user_buf,
+
++	if (ret < 0)
+
++		return ret;
+
+return -EFAULT;
+
++	buf[ret] = '\0';

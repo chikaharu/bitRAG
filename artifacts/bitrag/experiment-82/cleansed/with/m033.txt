@@ -1,0 +1,351 @@
+Add driver to support device TGU (<NAME:683259feabbf5eb39895d7a5d3f4872d6989d5fa7a3eca713251d996d99a1630> <NAME:e661f4c935e8a5a83349afb5e347695c2e972e967b50efcd618f93b0b7b4c24b> <NAME:385cfdbc00ec32031699460779c15099b2bba3cad0e440fffb08e10df0acb9e1>).
+TGU is a <NAME:3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7> <NAME:ed9f6f25068608efd412958da4dfc19328ca3511251fa6d5f9c42baf230e32f8> which can be utilized to sense a plurality of
+signals and create a trigger into the CTI or generate interrupts to
+processors. Add probe/enable/disable functions for tgu.
+
+Signed-off-by: <NAME:8de51c7e84e86ebdf588daa656d169a676438991dc15e1d78d2c3bf5cc467d4d> <NAME:ca9cfcfa498aa21bd1c28fd0a3396fd6ddf4d97403d0b7f0ee88ea6b87ee3223> <<EMAIL:7bfb4df9023c987d14cf87245d1561c836f58e8dde88e64a4bca763c444f062f>>
+Acked-by: <NAME:c0a0d1ca843832dba60f2f3e4fd83ad2116722dfc63479fffc63ddf1382613c8> <NAME:40027ffff42d771ad57b36632f76fe2027f9dde56c2e11bcc8987a9e908469a8> <<EMAIL:3d4d215dcdbf6f320a9b0a2f1afc65976affbfc94ba43125b4cb36edeb50f2ec>>
+---
+ .../ABI/testing/sysfs-bus-amba-devices-tgu    |   9 +
+ drivers/<NAME:beda42571c095172ab63437d050612a571d0d9ddd3ad4f2aecbce907a9b7e3d0>                              |   1 +
+ drivers/hwtracing/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>                     |   2 +
+ drivers/hwtracing/qcom/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>                |  20 ++
+ drivers/hwtracing/qcom/<NAME:beda42571c095172ab63437d050612a571d0d9ddd3ad4f2aecbce907a9b7e3d0>               |   3 +
+ drivers/hwtracing/qcom/tgu.c                  | 193 ++++++++++++++++++
+ drivers/hwtracing/qcom/tgu.h                  |  51 +++++
+ 7 files changed, 279 insertions(+)
+ create mode 100644 <NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/ABI/testing/sysfs-bus-amba-devices-tgu
+ create mode 100644 drivers/hwtracing/qcom/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>
+ create mode 100644 drivers/hwtracing/qcom/<NAME:beda42571c095172ab63437d050612a571d0d9ddd3ad4f2aecbce907a9b7e3d0>
+ create mode 100644 drivers/hwtracing/qcom/tgu.c
+ create mode 100644 drivers/hwtracing/qcom/tgu.h
+
+diff --git a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/ABI/testing/sysfs-bus-amba-devices-tgu b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/ABI/testing/sysfs-bus-amba-devices-tgu
+new file mode 100644
+index<PHONE:f7b11509f4d675c3c44f0dd37ca830bb02e8cfa58f04c46283c4bfcbdce1ff45>..f877a00fcaa5
+--- /dev/null
++++ b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/ABI/testing/sysfs-bus-amba-devices-tgu
+@@ -0,0 +1,9 @@
++What:		/sys/bus/amba/devices/<tgu-name>/enable_tgu
++Date:		April 2026
++KernelVersion:	7.1
++<NAME:093e7d5fdbaacfa92448861b11075b3fba532a07d945b49a44919252f5e830ad>:	<NAME:6123d4683e203e7d5c38e63fe65d09e3e2cef49bb7445251ab6f3ed3fc9522ae> <NAME:d594caee6bb4c6221540ee24859f4a26b075725f62c1fa6b673e9e0674b68775> <<EMAIL:6e1b41142d77ea3681babb3034ccfc8ffc3095570e2a0b417bb00933c67b61e8>>, <NAME:8de51c7e84e86ebdf588daa656d169a676438991dc15e1d78d2c3bf5cc467d4d> <NAME:ca9cfcfa498aa21bd1c28fd0a3396fd6ddf4d97403d0b7f0ee88ea6b87ee3223> <<EMAIL:7bfb4df9023c987d14cf87245d1561c836f58e8dde88e64a4bca763c444f062f>>
++<NAME:c9046f7a37ad0ea7cee73355984fa5428982f8b37c8f7bcec91f7ac71a7cd104>:
++		(RW) Set/Get the enable/disable status of TGU
++		<NAME:41eb03ed2e6d94f755fecd3eff69a711d32dcc74605ad5ec13da58c9bc4308c7> only one of the 2 values -  0 or 1.
++		0 : disable TGU.
++		1 : enable TGU.
+diff --git a/drivers/<NAME:beda42571c095172ab63437d050612a571d0d9ddd3ad4f2aecbce907a9b7e3d0> b/drivers/<NAME:beda42571c095172ab63437d050612a571d0d9ddd3ad4f2aecbce907a9b7e3d0>
+index 53fbd2e0acdd..82b712a12a<PHONE:278f9bce21f0dedd70d9eee026dd85562b1615f78f19feb3286d049f8ee9fad3>
+--- a/drivers/<NAME:beda42571c095172ab63437d050612a571d0d9ddd3ad4f2aecbce907a9b7e3d0>
++++ b/drivers/<NAME:beda42571c095172ab63437d050612a571d0d9ddd3ad4f2aecbce907a9b7e3d0>
+@@ -177,6 +177,7 @@ obj-$(CONFIG_RAS)		+= ras/
+ obj-$(CONFIG_USB4)		+= thunderbolt/
+ obj-$(CONFIG_CORESIGHT)		+= hwtracing/coresight/
+ obj-y				+= hwtracing/intel_th/
++obj-y				+= hwtracing/qcom/
+ obj-$(CONFIG_STM)		+= hwtracing/stm/
+ obj-$(CONFIG_HISI_PTT)		+= hwtracing/ptt/
+ obj-y				+= android/
+diff --git a/drivers/hwtracing/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81> b/drivers/hwtracing/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>
+index 911ee977103c..8a640218eed<PHONE:93dbe8d6a1521f0e8f4a5483c90feffe43503cec7579cb8ca3aa2248e851b889>
+--- a/drivers/hwtracing/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>
++++ b/drivers/hwtracing/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>
+@@ -7,4 +7,6 @@ source "drivers/hwtracing/intel_th/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>"
+ 
+ source "drivers/hwtracing/ptt/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>"
+ 
++source "drivers/hwtracing/qcom/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>"
++
+ endmenu
+diff --git a/drivers/hwtracing/qcom/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81> b/drivers/hwtracing/qcom/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>
+new file mode 100644
+index<PHONE:f7b11509f4d675c3c44f0dd37ca830bb02e8cfa58f04c46283c4bfcbdce1ff45>..5c94c75ffa39
+--- /dev/null
++++ b/drivers/hwtracing/qcom/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>
+@@ -0,0 +1,20 @@
++# SPDX-<NAME:cc1d3b0234846714b0aeda6cc34b057b4305bb83dd447fb88f816efeb59a4e96>-<NAME:285437db8c5e1541aa49708b4abd51642a065b66e4bac0901e75b44ce2d0cebe>: GPL-2.0-only
++#
++# QCOM specific hwtracing drivers
++#
++menu "<NAME:f31639a23c7440153fe07af3ef6833aa900064c4df50fb23a1739797dde073ea> specific hwtracing drivers"
++
++config QCOM_TGU
++	tristate "QCOM <NAME:683259feabbf5eb39895d7a5d3f4872d6989d5fa7a3eca713251d996d99a1630> <NAME:e661f4c935e8a5a83349afb5e347695c2e972e967b50efcd618f93b0b7b4c24b> <NAME:385cfdbc00ec32031699460779c15099b2bba3cad0e440fffb08e10df0acb9e1> driver"
++	depends on ARCH_QCOM || COMPILE_TEST
++	depends on ARM_AMBA
++	help
++	  This driver provides support for <NAME:683259feabbf5eb39895d7a5d3f4872d6989d5fa7a3eca713251d996d99a1630> <NAME:e661f4c935e8a5a83349afb5e347695c2e972e967b50efcd618f93b0b7b4c24b> <NAME:385cfdbc00ec32031699460779c15099b2bba3cad0e440fffb08e10df0acb9e1> that is
++	  used to detect patterns or sequences on a given set of signals.
++	  TGU is used to monitor a particular bus within a given region to
++	  detect illegal transaction sequences or slave responses. It is also
++	  used to monitor a data stream to detect protocol violations and to
++	  provide a trigger point for centering data around a specific event
++	  within the trace data buffer.
++
++endmenu
+diff --git a/drivers/hwtracing/qcom/<NAME:beda42571c095172ab63437d050612a571d0d9ddd3ad4f2aecbce907a9b7e3d0> b/drivers/hwtracing/qcom/<NAME:beda42571c095172ab63437d050612a571d0d9ddd3ad4f2aecbce907a9b7e3d0>
+new file mode 100644
+index<PHONE:f7b11509f4d675c3c44f0dd37ca830bb02e8cfa58f04c46283c4bfcbdce1ff45>..5a0a868c1ea0
+--- /dev/null
++++ b/drivers/hwtracing/qcom/<NAME:beda42571c095172ab63437d050612a571d0d9ddd3ad4f2aecbce907a9b7e3d0>
+@@ -0,0 +1,3 @@
++# SPDX-<NAME:cc1d3b0234846714b0aeda6cc34b057b4305bb83dd447fb88f816efeb59a4e96>-<NAME:285437db8c5e1541aa49708b4abd51642a065b66e4bac0901e75b44ce2d0cebe>: GPL-2.0
++
++obj-$(CONFIG_QCOM_TGU) += tgu.o
+diff --git a/drivers/hwtracing/qcom/tgu.c b/drivers/hwtracing/qcom/tgu.c
+new file mode 100644
+index<PHONE:f7b11509f4d675c3c44f0dd37ca830bb02e8cfa58f04c46283c4bfcbdce1ff45>..49c8f710b931
+--- /dev/null
++++ b/drivers/hwtracing/qcom/tgu.c
+@@ -0,0 +1,193 @@
++// SPDX-<NAME:cc1d3b0234846714b0aeda6cc34b057b4305bb83dd447fb88f816efeb59a4e96>-<NAME:285437db8c5e1541aa49708b4abd51642a065b66e4bac0901e75b44ce2d0cebe>: GPL-2.0
++/*
++ * <NAME:c2fca2aa3a976ccd7b980318e0416b0de4120f989284cb7d5e93672622407bbc> (c) <NAME:f31639a23c7440153fe07af3ef6833aa900064c4df50fb23a1739797dde073ea> <NAME:ee3170d06527503fdb6190ffe1ce8bcae0ac310c729b26de51c1ff29daba4fc1>, <NAME:fa9383a4bc9106e8f9d975a803a6f70096d9a2547cf9ff5347522cd71a1484f2>. and/or its subsidiaries.
++ */
++
++#include <linux/amba/bus.h>
++#include <linux/device.h>
++#include <linux/err.h>
++#include <linux/io.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/pm_runtime.h>
++
++#include "tgu.h"
++
++static void tgu_write_all_hw_regs(struct tgu_drvdata *drvdata)
++{
++	TGU_UNLOCK(drvdata->base);
++	/* <NAME:e97166b54500da3a32eae48afe8df0970b19abfde3e4f3a50206cd8509feb161> TGU to program the triggers */
++	writel(1, drvdata->base + TGU_CONTROL);
++	TGU_LOCK(drvdata->base);
++}
++
++static int tgu_enable(struct device *dev)
++{
++	struct tgu_drvdata *drvdata = dev_get_drvdata(dev);
++
++	guard(spinlock)(&drvdata->lock);
++	drvdata->enabled = true;
++
++	tgu_write_all_hw_regs(drvdata);
++
++	return 0;
++}
++
++static void tgu_do_disable(struct tgu_drvdata *drvdata)
++{
++	TGU_UNLOCK(drvdata->base);
++	writel(0, drvdata->base + TGU_CONTROL);
++	TGU_LOCK(drvdata->base);
++
++	drvdata->enabled = false;
++}
++
++static void tgu_disable(struct device *dev)
++{
++	struct tgu_drvdata *drvdata = dev_get_drvdata(dev);
++
++	guard(spinlock)(&drvdata->lock);
++	if (!drvdata->enabled)
++		return;
++
++	tgu_do_disable(drvdata);
++}
++
++static ssize_t enable_tgu_show(struct device *dev,
++			       struct device_attribute *attr, char *buf)
++{
++	struct tgu_drvdata *drvdata = dev_get_drvdata(dev);
++	bool enabled;
++
++	guard(spinlock)(&drvdata->lock);
++	enabled = drvdata->enabled;
++
++	return sysfs_emit(buf, "%d\n", !!enabled);
++}
++
++/* enable_tgu_store - <NAME:90d08e583c4c9c6f391b2ae90f819f600a6326928ea9512c9e0c6d98e9f29ac2> <NAME:eafe895eb8119e6e5d06463590b2ef81b3651c157d5c8e18f1889186c7fd0ac0> and <NAME:abfce84217d9d630d6b51ed3d05f5919a5c116911ca5154117ca6336a834b0f7> <NAME:385cfdbc00ec32031699460779c15099b2bba3cad0e440fffb08e10df0acb9e1> (TGU) triggers. */
++static ssize_t enable_tgu_store(struct device *dev,
++				struct device_attribute *attr,
++				const char *buf,
++				size_t size)
++{
++	struct tgu_drvdata *drvdata = dev_get_drvdata(dev);
++	unsigned long val;
++	int ret;
++
++	ret = kstrtoul(buf, 0, &val);
++	if (ret || val > 1)
++		return -EINVAL;
++
++	if (val) {
++		scoped_guard(spinlock, &drvdata->lock) {
++			if (drvdata->enabled)
++				return -EBUSY;
++		}
++
++		ret = pm_runtime_resume_and_get(dev);
++		if (ret)
++			return ret;
++
++		ret = tgu_enable(dev);
++		if (ret) {
++			pm_runtime_put(dev);
++			return ret;
++		}
++	} else {
++		scoped_guard(spinlock, &drvdata->lock) {
++			if (!drvdata->enabled)
++				return -EINVAL;
++		}
++
++		tgu_disable(dev);
++		pm_runtime_put(dev);
++	}
++
++	return size;
++}
++static DEVICE_ATTR_RW(enable_tgu);
++
++static struct attribute *tgu_common_attrs[] = {
++	&dev_attr_enable_tgu.attr,
++	NULL,
++};
++
++static const struct attribute_group tgu_common_grp = {
++	.attrs = tgu_common_attrs,
++	NULL,
++};
++
++static const struct attribute_group *tgu_attr_groups[] = {
++	&tgu_common_grp,
++	NULL,
++};
++
++static int tgu_probe(struct amba_device *adev, const struct amba_id *id)
++{
++	struct device *dev = &adev->dev;
++	struct tgu_drvdata *drvdata;
++	int ret;
++
++	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
++	if (!drvdata)
++		return -ENOMEM;
++
++	drvdata->dev = &adev->dev;
++	dev_set_drvdata(dev, drvdata);
++
++	drvdata->base = devm_ioremap_resource(dev, &adev->res);
++	if (IS_ERR(drvdata->base))
++		return PTR_ERR(drvdata->base);
++
++	spin_lock_init(&drvdata->lock);
++
++	ret = sysfs_create_groups(&dev->kobj, tgu_attr_groups);
++	if (ret) {
++		dev_err(dev, "failed to create sysfs groups: %d\n", ret);
++		return ret;
++	}
++
++	drvdata->enabled = false;
++
++	pm_runtime_put(&adev->dev);
++
++	return 0;
++}
++
++static void tgu_remove(struct amba_device *adev)
++{
++	struct device *dev = &adev->dev;
++
++	sysfs_remove_groups(&dev->kobj, tgu_attr_groups);
++
++	tgu_disable(dev);
++}
++
++static const struct amba_id tgu_ids[] = {
++	{
++		.id = 0x000f0e00,
++		.mask = 0x000fffff,
++	},
++	{ 0, 0, NULL },
++};
++
++MODULE_DEVICE_TABLE(amba, tgu_ids);
++
++static struct amba_driver tgu_driver = {
++	.drv = {
++		.name = "qcom-tgu",
++		.suppress_bind_attrs = true,
++	},
++	.probe = tgu_probe,
++	.remove = tgu_remove,
++	.id_table = tgu_ids,
++};
++
++module_amba_driver(tgu_driver);
++
++MODULE_AUTHOR("<NAME:8de51c7e84e86ebdf588daa656d169a676438991dc15e1d78d2c3bf5cc467d4d> <NAME:ca9cfcfa498aa21bd1c28fd0a3396fd6ddf4d97403d0b7f0ee88ea6b87ee3223> <<EMAIL:7bfb4df9023c987d14cf87245d1561c836f58e8dde88e64a4bca763c444f062f>>");
++MODULE_AUTHOR("<NAME:6123d4683e203e7d5c38e63fe65d09e3e2cef49bb7445251ab6f3ed3fc9522ae> <NAME:d594caee6bb4c6221540ee24859f4a26b075725f62c1fa6b673e9e0674b68775> <<EMAIL:6e1b41142d77ea3681babb3034ccfc8ffc3095570e2a0b417bb00933c67b61e8>>");
++MODULE_DESCRIPTION("<NAME:f31639a23c7440153fe07af3ef6833aa900064c4df50fb23a1739797dde073ea> <NAME:683259feabbf5eb39895d7a5d3f4872d6989d5fa7a3eca713251d996d99a1630> <NAME:e661f4c935e8a5a83349afb5e347695c2e972e967b50efcd618f93b0b7b4c24b> <NAME:385cfdbc00ec32031699460779c15099b2bba3cad0e440fffb08e10df0acb9e1> driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/hwtracing/qcom/tgu.h b/drivers/hwtracing/qcom/tgu.h
+new file mode 100644
+index<PHONE:f7b11509f4d675c3c44f0dd37ca830bb02e8cfa58f04c46283c4bfcbdce1ff45>..dd7533b9d735
+--- /dev/null
++++ b/drivers/hwtracing/qcom/tgu.h
+@@ -0,0 +1,51 @@
++/* SPDX-<NAME:cc1d3b0234846714b0aeda6cc34b057b4305bb83dd447fb88f816efeb59a4e96>-<NAME:285437db8c5e1541aa49708b4abd51642a065b66e4bac0901e75b44ce2d0cebe>: GPL-2.0 */
++/*
++ * <NAME:c2fca2aa3a976ccd7b980318e0416b0de4120f989284cb7d5e93672622407bbc> (c) <NAME:f31639a23c7440153fe07af3ef6833aa900064c4df50fb23a1739797dde073ea> <NAME:ee3170d06527503fdb6190ffe1ce8bcae0ac310c729b26de51c1ff29daba4fc1>, <NAME:fa9383a4bc9106e8f9d975a803a6f70096d9a2547cf9ff5347522cd71a1484f2>. and/or its subsidiaries.
++ */
++
++#ifndef _QCOM_TGU_H
++#define _QCOM_TGU_H
++
++/* <NAME:87780fa5de684e87cb92b279f0bc07b14f572851e73b8943a097c1770a5f38e6> addresses */
++#define TGU_CONTROL		0x0000
++#define TGU_LAR		0xfb0
++#define TGU_UNLOCK_OFFSET	0xc5acce55
++
++static inline void TGU_LOCK(void __iomem *addr)
++{
++	do {
++		/* <NAME:716ecabb45ac6a88a049398fde2d3d5225c6dd3121ae9bbc5af457eb4baf056a> for things to settle */
++		mb();
++		writel_relaxed(0x0, addr + TGU_LAR);
++	} while (0);
++}
++
++static inline void TGU_UNLOCK(void __iomem *addr)
++{
++	do {
++		writel_relaxed(TGU_UNLOCK_OFFSET, addr + TGU_LAR);
++		/* Make sure everyone has seen this */
++		mb();
++	} while (0);
++}
++
++/**
++ * struct tgu_drvdata - <NAME:3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7> structure for a TGU (<NAME:683259feabbf5eb39895d7a5d3f4872d6989d5fa7a3eca713251d996d99a1630> <NAME:9123dcbb0b42652b0e105956c68d3ca2ff34584f324fa41a29aedd32b883e131> <NAME:385cfdbc00ec32031699460779c15099b2bba3cad0e440fffb08e10df0acb9e1>)
++ * @base: <NAME:c064fbca9d9de8dd9bb0624984403b28d0da807a69365d4f7fb09123ecb0c405>-mapped base address of the TGU device
++ * @dev: <NAME:1cdf95bd12e993d5aaf216f5f4ac1148b4b003ed0a253b781b25866eeaa27af3> to the associated device structure
++ * @lock: <NAME:50d3740bbd4f5eb5caa5ef004735fb6798227212528069ad2f22532e9bb39395> for handling concurrent access to private data
++ * @enabled: <NAME:807d0fbcae7c4b20518d4d85664f6820aafdf936104122c5073e7744c46c4b87> indicating whether the TGU device is enabled
++ *
++ * This structure defines the data associated with a TGU device,
++ * including its base address, device pointers, clock, spinlock for
++ * synchronization, trigger data pointers, maximum limits for various
++ * trigger-related parameters, and enable status.
++ */
++struct tgu_drvdata {
++	void __iomem *base;
++	struct device *dev;
++	spinlock_t lock;
++	bool enabled;
++};
++
++#endif

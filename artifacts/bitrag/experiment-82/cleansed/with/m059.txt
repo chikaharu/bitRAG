@@ -1,0 +1,36 @@
+There is a memory leak in
+drivers/staging/media/atomisp/pci/atomisp_compat_css20.c.
+
+In atomisp_alloc_dis_coef_buf(), dvs2_coeff is allocated by
+ia_css_dvs2_coefficients_allocate() and stored in
+asd->params.css_param.dvs2_coeff. If the subsequent
+ia_css_dvs2_statistics_allocate() for dvs_stat fails, the function
+returns -ENOMEM without freeing the previously allocated dvs2_coeff.
+
+Add the missing ia_css_dvs2_coefficients_free() call before returning
+on the error path.
+
+Signed-off-by: <NAME:88515778f381a2c5b2cee905753a1b4fee8ddf6cb1b862b5fddb0a76bfe45278> <NAME:7829dfe67fcf54311864fc39a99dd11ed01159c5a3c74e8d702265a6812878af> <<EMAIL:3c8178b9e5549344f23a7d9dbbfa6a0d0a9839c3de4e91c3af2576a3f100b3d3>>
+---
+v3: Remove unnecessary NULL assignment per review feedback.
+v2: <NAME:ed0891cd86b7e566b1e3d46f38848370893601abf5ddce7b19bebd847cafb9cf> commit message per review feedback (no code change).
+---
+ drivers/staging/media/atomisp/pci/atomisp_compat_css20.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/staging/media/atomisp/pci/atomisp_compat_css20.c b/drivers/staging/media/atomisp/pci/atomisp_compat_css20.c
+index be5f37f4a6fd..d6e135c42e2f 100644
+--- a/drivers/staging/media/atomisp/pci/atomisp_compat_css20.c
++++ b/drivers/staging/media/atomisp/pci/atomisp_compat_css20.c
+@@ -1363,8 +1363,10 @@ int atomisp_alloc_dis_coef_buf(struct atomisp_sub_device *asd)
+ 	/* DIS projections. */
+ 	asd->params.dis_proj_data_valid = false;
+ 	asd->params.dvs_stat = ia_css_dvs2_statistics_allocate(dvs_grid);
+-	if (!asd->params.dvs_stat)
++	if (!asd->params.dvs_stat) {
++		ia_css_dvs2_coefficients_free(asd->params.css_param.dvs2_coeff);
+ 		return -ENOMEM;
++	}
+ 
+ 	asd->params.dvs_hor_proj_bytes =
+ 	    dvs_grid->aligned_height * dvs_grid->aligned_width *

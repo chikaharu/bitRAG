@@ -1,0 +1,11 @@
+{
+  "idx":4,
+  "fetched_at":"epoch:1776414236",
+  "source_url":"https://www.spinics.net/lists/kernel/msg6158538.html",
+  "from_hash":"86c4740cf163486542863dd4fa889003c08cf5241612a6dd00790bdd006d8b34",
+  "email_hashes":["4d5479f34ac8a72017c63c0eff1aa324e5a1493d74a9d8c1cff5ce8fbc0730cc"],
+  "phone_hashes":["f1d5ed0842bd0016412995ed7bbb9e798f5dc9ba4d4ab8a33308585179ddacf0"],
+  "name_token_hashes":["d3ec72f4a011b06fb74673ba7049856dda598dfa7f80efe3d299e94a4f4529fa", "bbd0658cce24823c840689fa3ad8d66645a1eaf829349a542ceb40506838b586"],
+  "subject":"PATCH] ceph: fix potential ERR_PTR dereference in ceph_submit_write()",
+  "body":"Fix smatch warning:\n fs/ceph/addr.c:1489 ceph_submit_write() error: 'req' dereferencing possible ERR_PTR()\n\nAdd a check to ensure req is not an ERR_PTR before calling\nceph_osdc_put_request().\n\nFixes: 1551ec61dc55 (\"ceph: improve error handling in writeback\")\nSigned-off-by: <NAME:d3ec72f4a011b06fb74673ba7049856dda598dfa7f80efe3d299e94a4f4529fa> <NAME:bbd0658cce24823c840689fa3ad8d66645a1eaf829349a542ceb40506838b586> <<EMAIL:4d5479f34ac8a72017c63c0eff1aa324e5a1493d74a9d8c1cff5ce8fbc0730cc>>\n---\n fs/ceph/addr.c | 3 ++-\n 1 file changed, 2 insertions(+), 1 deletion(-)\n\ndiff --git a/fs/ceph/addr.c b/fs/ceph/addr.c\nindex fa4f25f99409.<PHONE:f1d5ed0842bd0016412995ed7bbb9e798f5dc9ba4d4ab8a33308585179ddacf0>be 100644\n--- a/fs/ceph/addr.c\n+++ b/fs/ceph/addr.c\n@@ -1468,7 +1468,8 @@ int ceph_submit_write(struct address_space *mapping,\n \t\t\tunlock_page(page);\n \t\t}\n \n-\t\tceph_osdc_put_request(req);\n+\t\tif (!IS_ERR(req))\n+\t\t\tceph_osdc_put_request(req);\n \t\treturn -EIO;\n \t}\n \n-- \n2.25.1\n\n\n\n\n"
+}

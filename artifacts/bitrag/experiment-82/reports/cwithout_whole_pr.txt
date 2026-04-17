@@ -1,0 +1,21 @@
+# Anonymized Kernel Review Report (pr)
+# scope: 成果と社会的意義の比喩表現
+# fallback_no_filter: false
+
+Fixes: 1551ec61dc55 ("ceph: improve error handling in writeback")
+
+<1> 687     Yes   WARNING: locking bug in kvm_xen_set_evtchn_fast
+
+<NAME:205c3e16c66ff0b845700155d0394219f64e9eb6ed9db9f7758382bb4106eb11>, the CPCAP MFD was slightly refactored to improve support for
+
+- minor style improvements and typo fixes
+
++``lib/crypto/`` provides faster and easier access to cryptographic algorithms
+
++- The library functions are usually faster, especially for short inputs.
+
++simplifies their code significantly and improves performance.
+
+skb->data are safe.
+
+v3: remove incorrect <NAME:8ad7037556d079419d067ab67761390f62a7db8ed3f4696554b320f13b18da97>-by; add symptom, Fixes, Cc stable

@@ -1,0 +1,602 @@
+From: <NAME:c9fd92c735c7609969a0ab48b6dc2fda85a06e135196571c06708222baf5a2e7> <NAME:f69a19da14babc8e0ce896ba51717749b80453b361e41c643d007d89ff6815f5> <<EMAIL:bc570c0d120c17dd4cea0f763bd2f5b09c61860f71ee65d47822930b37e30ad4>>
+
+Add RAM control channel, which includes:
+- RAM data loading via firmware upload interface;
+- Per-profile configuration and DDS core parameter destination as firmware
+  metadata;
+- <NAME:1900eab6c028483d7126599ee6f50de0d27907b5c65fa90524580b4b0f9852b0> switching relying on profile channels;
+- <NAME:52630e4131f9862ea34c8ded9741fae2176c56c55c74827b2bd30cd1ef9eb37b> frequency control of the active profile;
+- ram-enable-aware read/write paths that redirect single tone
+  frequency/phase/amplitude access through reg_profile cache when RAM is
+  active;
+
+When RAM is enabled, the DDS profile parameters (frequency, phase,
+amplitude) for the single tone mode are sourced from a shadow register
+cache (reg_profile[]) since the profile registers are repurposed for RAM
+control.
+
+Signed-off-by: <NAME:c9fd92c735c7609969a0ab48b6dc2fda85a06e135196571c06708222baf5a2e7> <NAME:f69a19da14babc8e0ce896ba51717749b80453b361e41c643d007d89ff6815f5> <<EMAIL:bc570c0d120c17dd4cea0f763bd2f5b09c61860f71ee65d47822930b37e30ad4>>
+---
+ drivers/iio/frequency/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>  |   2 +
+ drivers/iio/frequency/ad9910.c | 328 ++++++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 324 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/iio/frequency/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81> b/drivers/iio/frequency/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>
+index 180e74f62d11..a5b2e5cb<PHONE:1e7571adc850016c7a7a0812ba512cc3c3b5ad9a1b47d936480d2871bb529e4b>
+--- a/drivers/iio/frequency/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>
++++ b/drivers/iio/frequency/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>
+@@ -29,6 +29,8 @@ config AD9910
+ 	tristate "<NAME:895f7dcdf72d7dd427df527b766e3bc557fb866e11b7c18992b7f4bb2c843b90> <NAME:ade15a1287dabe92c77ad32bbfada2ba4f6593433011b090530bd2fa0d86d8a0> AD9910 <NAME:d15690f08a575024650b01ffac892cfd2b93e6c57c140f1b6d9e47753cabd579> <NAME:cda3c373f19f1c5114f0f6ece4762cab9c78dd494191d19252e1ef5f4342a146> <NAME:b117c3ba33b0f7482ebd0116486e7832d80a2f3b5a70ceef2dc54b5f0572ba14>"
+ 	depends on SPI
+ 	depends on GPIOLIB
++	select FW_LOADER
++	select FW_UPLOAD
+ 	help
+ 	  <NAME:a0b967fc60136d2ef96fa2a4feaf41ea3e0f266e510b4a5e188b6f781ae12a30> yes here to build support for <NAME:895f7dcdf72d7dd427df527b766e3bc557fb866e11b7c18992b7f4bb2c843b90> <NAME:ade15a1287dabe92c77ad32bbfada2ba4f6593433011b090530bd2fa0d86d8a0> AD9910
+ 	  1 GSPS, 14-<NAME:d0013c2e0a387e4c6e6962c5f4b0c9481d60fbb9eb425ae5cda2f8ceb2c0064f> DDS with integrated DAC.
+diff --git a/drivers/iio/frequency/ad9910.c b/drivers/iio/frequency/ad9910.c
+index c9ec677cd63a..7880beaa0bc<PHONE:a07ec4796e8c7cb1e0cec60322a2b10019900313877b973b42ca20ba64bdf79e>
+--- a/drivers/iio/frequency/ad9910.c
++++ b/drivers/iio/frequency/ad9910.c
+@@ -8,9 +8,11 @@
+ #include <linux/array_size.h>
+ #include <linux/bitfield.h>
+ #include <linux/clk.h>
++#include <linux/debugfs.h>
+ #include <linux/delay.h>
+ #include <linux/device/devres.h>
+ #include <linux/err.h>
++#include <linux/firmware.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/log2.h>
+ #include <linux/math64.h>
+@@ -149,6 +151,15 @@
+ #define AD9910_PROFILE_ST_POW_MSK		GENMASK_ULL(47, 32)
+ #define AD9910_PROFILE_ST_FTW_MSK		GENMASK_ULL(31, 0)
+ 
++/* <NAME:1900eab6c028483d7126599ee6f50de0d27907b5c65fa90524580b4b0f9852b0> <NAME:87780fa5de684e87cb92b279f0bc07b14f572851e73b8943a097c1770a5f38e6> <NAME:e904c9ccfa425ff0b055d2c533462314d35a529b055e8abe41d49bb46d827427> (RAM <NAME:e642b12901a6ee51456f654c48cd0aa6e90afd64e035afbc97cfc542209c70f9>) */
++#define AD9910_PROFILE_RAM_OPEN_MSK		GENMASK_ULL(61, 57)
++#define AD9910_PROFILE_RAM_STEP_RATE_MSK	GENMASK_ULL(55, 40)
++#define AD9910_PROFILE_RAM_END_ADDR_MSK		GENMASK_ULL(39, 30)
++#define AD9910_PROFILE_RAM_START_ADDR_MSK	GENMASK_ULL(23, 14)
++#define AD9910_PROFILE_RAM_NO_DWELL_HIGH_MSK	BIT_ULL(5)
++#define AD9910_PROFILE_RAM_ZERO_CROSSING_MSK	BIT_ULL(3)
++#define AD9910_PROFILE_RAM_MODE_CONTROL_MSK	GENMASK_ULL(2, 0)
++
+ /* <NAME:263a4dbe41488fb87214b0032339dbb9f0c8da14c16dfcf13084bf3c2552eca5> constants */
+ #define AD9910_PI_NANORAD		<PHONE:0ac59a6eff4c0d73984b7ec775d6a01864e80dbc5e5488c594ed1ae4748ff56d>UL
+ 
+@@ -162,6 +173,15 @@
+ #define AD9910_STEP_RATE_MAX		GENMASK(15, 0)
+ #define AD9910_NUM_PROFILES		8
+ 
++#define AD9910_RAM_FW_MAGIC		0x00AD9910
++#define AD9910_RAM_SIZE_MAX_WORDS	1024
++#define AD9910_RAM_WORD_SIZE		sizeof(u32)
++#define AD9910_RAM_SIZE_MAX_BYTES	(AD9910_RAM_SIZE_MAX_WORDS * AD9910_RAM_WORD_SIZE)
++#define AD9910_RAM_ADDR_MAX		(AD9910_RAM_SIZE_MAX_WORDS - 1)
++
++#define AD9910_RAM_ENABLED(st)		\
++	FIELD_GET(AD9910_CFR1_RAM_ENABLE_MSK, (st)->reg[AD9910_REG_CFR1].val32)
++
+ /* PLL constants */
+ #define AD9910_PLL_MIN_N		12
+ #define AD9910_PLL_MAX_N		127
+@@ -193,7 +213,7 @@
+ #define AD9910_REFDIV2_MAX_FREQ_HZ	(1900 * HZ_PER_MHZ)
+ 
+ #define AD9910_SPI_DATA_IDX		1
+-#define AD9910_SPI_DATA_LEN_MAX		sizeof(__be64)
++#define AD9910_SPI_DATA_LEN_MAX		AD9910_RAM_SIZE_MAX_BYTES
+ #define AD9910_SPI_MESSAGE_LEN_MAX	(AD9910_SPI_DATA_IDX + AD9910_SPI_DATA_LEN_MAX)
+ #define AD9910_SPI_READ_MSK		BIT(7)
+ #define AD9910_SPI_ADDR_MSK		GENMASK(4, 0)
+@@ -214,6 +234,7 @@
+  * @AD9910_CHANNEL_DRG: <NAME:cda3c373f19f1c5114f0f6ece4762cab9c78dd494191d19252e1ef5f4342a146> <NAME:f7d9f5a90479d6328a5534fdf3f28a1944280bd7332d4816dfec528e3f7f0db3> <NAME:9123dcbb0b42652b0e105956c68d3ca2ff34584f324fa41a29aedd32b883e131> output channel
+  * @AD9910_CHANNEL_DRG_RAMP_UP: DRG ramp up channel
+  * @AD9910_CHANNEL_DRG_RAMP_DOWN: DRG ramp down channel
++ * @AD9910_CHANNEL_RAM: RAM control output channel
+  */
+ enum ad9910_channel {
+ 	AD9910_CHANNEL_PHY = 100,
+@@ -229,6 +250,7 @@ enum ad9910_channel {
+ 	AD9910_CHANNEL_DRG = 120,
+ 	AD9910_CHANNEL_DRG_RAMP_UP = 121,
+ 	AD9910_CHANNEL_DRG_RAMP_DOWN = 122,
++	AD9910_CHANNEL_RAM = 130,
+ };
+ 
+ /**
+@@ -246,6 +268,27 @@ enum ad9910_destination {
+ 	AD9910_DEST_POLAR,
+ };
+ 
++/**
++ * struct ad9910_ram_fw - AD9910 RAM firmware format
++ * @magic:	<NAME:3be7a505483c0050243c5cbad4700da13925aa4137a55e9e33efd8bc4d05850f> number for RAM firmware validation
++ * @cfr1:	<NAME:cd42404d52ad55ccfa9aca4adc828aa5800ad9d385a0671fbcbf724118320619> of CFR1 register to be configured (not all fields are
++ *		used, but this is included here for convenience)
++ * @profiles:	<NAME:dbe42cc09c16704aa3d60127c60b4e1646fc6da1d4764aa517de053e65a663d7> of RAM profile configurations
++ * @reserved:	<NAME:c0d03c1239e01842d73cf046314bdc7de6e5d3280afc9776262f78be40a95bab> field for future use, should be set to 0
++ * @wcount:	<NAME:12886f9d00055adf24c40579e22d31b2b45f2023f892954ffd5567beb60825f8> of RAM words to be written
++ * @words:	<NAME:dbe42cc09c16704aa3d60127c60b4e1646fc6da1d4764aa517de053e65a663d7> of RAM words to be written. <NAME:3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7> pattern should be set in
++ *		reverse order and wcount specifies the number of words in this
++ *		array
++ */
++struct ad9910_ram_fw {
++	__be32 magic;
++	__be32 cfr1;
++	__be64 profiles[AD9910_NUM_PROFILES];
++	__be32 reserved;
++	__be32 wcount;
++	__be32 words[] __counted_by_be(wcount);
++} __packed;
++
+ enum {
+ 	AD9910_CHAN_IDX_PHY,
+ 	AD9910_CHAN_IDX_PROFILE_0,
+@@ -293,6 +336,7 @@ union ad9910_reg {
+ struct ad9910_state {
+ 	struct spi_device *spi;
+ 	struct clk *refclk;
++	struct fw_upload *ram_fwu;
+ 
+ 	struct gpio_desc *gpio_pwdown;
+ 	struct gpio_desc *gpio_update;
+@@ -301,12 +345,22 @@ struct ad9910_state {
+ 	/* cached registers */
+ 	union ad9910_reg reg[AD9910_REG_NUM_CACHED];
+ 
++	/*
++	 * alternate profile registers used to store RAM profile settings when
++	 * RAM mode is disabled and <NAME:947f187506f7629c81c81879a2cb2256455038e4ac770091d897fa0a8b945e3b> <NAME:00cf4ce3935c8a60a1acd094b602276fed4618903839231e5d206dce24c0fe0f> profile settings when RAM mode
++	 * is enabled.
++	 */
++	u64 reg_profile[AD9910_NUM_PROFILES];
++
+ 	/* <NAME:0c030586945fe504b604ecc2e875c38ede400cd5cd73da9730302162e6b02c6f> for accessing device registers and state variables */
+ 	struct mutex lock;
+ 
+ 	struct ad9910_data data;
+ 	u8 profile;
+ 
++	bool ram_fwu_cancel;
++	char ram_fwu_name[20];
++
+ 	union {
+ 		__be64 be64;
+ 		__be32 be32;
+@@ -335,6 +389,22 @@ struct ad9910_state {
+ 	mul_u64_add_u64_div_u64(input, scale, _tmp >> 1, _tmp);	\
+ })
+ 
++static inline u64 ad9910_ram_profile_val(struct ad9910_state *st)
++{
++	if (AD9910_RAM_ENABLED(st))
++		return st->reg[AD9910_REG_PROFILE(st->profile)].val64;
++	else
++		return st->reg_profile[st->profile];
++}
++
++static inline u64 ad9910_st_profile_val(struct ad9910_state *st, u8 profile)
++{
++	if (AD9910_RAM_ENABLED(st))
++		return st->reg_profile[profile];
++	else
++		return st->reg[AD9910_REG_PROFILE(profile)].val64;
++}
++
+ static int ad9910_io_update(struct ad9910_state *st)
+ {
+ 	if (st->gpio_update) {
+@@ -934,6 +1004,18 @@ static const struct iio_chan_spec ad9910_channels[] = {
+ 				      BIT(IIO_CHAN_INFO_SAMP_FREQ),
+ 		.ext_info = ad9910_drg_ramp_ext_info,
+ 	},
++	[AD9910_CHAN_IDX_RAM] = {
++		.type = IIO_ALTVOLTAGE,
++		.indexed = 1,
++		.output = 1,
++		.channel = AD9910_CHANNEL_RAM,
++		.address = AD9910_CHAN_IDX_RAM,
++		.scan_index = -1,
++		.info_mask_separate = BIT(IIO_CHAN_INFO_ENABLE) |
++				      BIT(IIO_CHAN_INFO_FREQUENCY) |
++				      BIT(IIO_CHAN_INFO_PHASE) |
++				      BIT(IIO_CHAN_INFO_SAMP_FREQ),
++	},
+ };
+ 
+ static int ad9910_read_raw(struct iio_dev *indio_dev,
+@@ -969,6 +1051,10 @@ static int ad9910_read_raw(struct iio_dev *indio_dev,
+ 			*val = FIELD_GET(AD9910_CFR2_DRG_NO_DWELL_LOW_MSK,
+ 					 st->reg[AD9910_REG_CFR2].val32);
+ 			break;
++		case AD9910_CHANNEL_RAM:
++			*val = FIELD_GET(AD9910_CFR1_RAM_ENABLE_MSK,
++					 st->reg[AD9910_REG_CFR1].val32);
++			break;
+ 		default:
+ 			return -EINVAL;
+ 		}
+@@ -978,7 +1064,7 @@ static int ad9910_read_raw(struct iio_dev *indio_dev,
+ 		case AD9910_CHANNEL_PROFILE_0 ... AD9910_CHANNEL_PROFILE_7:
+ 			tmp32 = chan->channel - AD9910_CHANNEL_PROFILE_0;
+ 			tmp32 = FIELD_GET(AD9910_PROFILE_ST_FTW_MSK,
+-					  st->reg[AD9910_REG_PROFILE(tmp32)].val64);
++					  ad9910_st_profile_val(st, tmp32));
+ 			break;
+ 		case AD9910_CHANNEL_DRG_RAMP_UP:
+ 			tmp32 = FIELD_GET(AD9910_DRG_LIMIT_UPPER_MSK,
+@@ -988,6 +1074,9 @@ static int ad9910_read_raw(struct iio_dev *indio_dev,
+ 			tmp32 = FIELD_GET(AD9910_DRG_LIMIT_LOWER_MSK,
+ 					  st->reg[AD9910_REG_DRG_LIMIT].val64);
+ 			break;
++		case AD9910_CHANNEL_RAM:
++			tmp32 = st->reg[AD9910_REG_FTW].val32;
++			break;
+ 		default:
+ 			return -EINVAL;
+ 		}
+@@ -1000,7 +1089,7 @@ static int ad9910_read_raw(struct iio_dev *indio_dev,
+ 		case AD9910_CHANNEL_PROFILE_0 ... AD9910_CHANNEL_PROFILE_7:
+ 			tmp32 = chan->channel - AD9910_CHANNEL_PROFILE_0;
+ 			tmp64 = FIELD_GET(AD9910_PROFILE_ST_POW_MSK,
+-					  st->reg[AD9910_REG_PROFILE(tmp32)].val64);
++					  ad9910_st_profile_val(st, tmp32));
+ 			tmp32 = (tmp64 * AD9910_MAX_PHASE_MICRORAD) >> 16;
+ 			*val = tmp32 / MICRO;
+ 			*val2 = tmp32 % MICRO;
+@@ -1017,6 +1106,12 @@ static int ad9910_read_raw(struct iio_dev *indio_dev,
+ 			tmp64 = (tmp64 * AD9910_PI_NANORAD) >> 31;
+ 			*val = div_u64_rem(tmp64, NANO, val2);
+ 			return IIO_VAL_INT_PLUS_NANO;
++		case AD9910_CHANNEL_RAM:
++			tmp64 = st->reg[AD9910_REG_POW].val16;
++			tmp32 = (tmp64 * AD9910_MAX_PHASE_MICRORAD) >> 16;
++			*val = tmp32 / MICRO;
++			*val2 = tmp32 % MICRO;
++			return IIO_VAL_INT_PLUS_MICRO;
+ 		default:
+ 			return -EINVAL;
+ 		}
+@@ -1025,7 +1120,7 @@ static int ad9910_read_raw(struct iio_dev *indio_dev,
+ 		case AD9910_CHANNEL_PROFILE_0 ... AD9910_CHANNEL_PROFILE_7:
+ 			tmp32 = chan->channel - AD9910_CHANNEL_PROFILE_0;
+ 			tmp64 = FIELD_GET(AD9910_PROFILE_ST_ASF_MSK,
+-					  st->reg[AD9910_REG_PROFILE(tmp32)].val64);
++					  ad9910_st_profile_val(st, tmp32));
+ 			*val = 0;
+ 			*val2 = tmp64 * MICRO >> 14;
+ 			return IIO_VAL_INT_PLUS_MICRO;
+@@ -1057,6 +1152,10 @@ static int ad9910_read_raw(struct iio_dev *indio_dev,
+ 			tmp32 = FIELD_GET(AD9910_DRG_RATE_DEC_MSK,
+ 					  st->reg[AD9910_REG_DRG_RATE].val32);
+ 			break;
++		case AD9910_CHANNEL_RAM:
++			tmp32 = FIELD_GET(AD9910_PROFILE_RAM_STEP_RATE_MSK,
++					  ad9910_ram_profile_val(st));
++			break;
+ 		default:
+ 			return -EINVAL;
+ 		}
+@@ -1078,7 +1177,7 @@ static int ad9910_write_raw(struct iio_dev *indio_dev,
+ 	struct ad9910_state *st = iio_priv(indio_dev);
+ 	u64 tmp64;
+ 	u32 tmp32;
+-	int ret;
++	int ret, i;
+ 
+ 	guard(mutex)(&st->lock);
+ 
+@@ -1115,6 +1214,26 @@ static int ad9910_write_raw(struct iio_dev *indio_dev,
+ 			return ad9910_reg32_update(st, AD9910_REG_CFR2,
+ 						   AD9910_CFR2_DRG_NO_DWELL_LOW_MSK,
+ 						   tmp32, true);
++		case AD9910_CHANNEL_RAM:
++			if (AD9910_RAM_ENABLED(st) == !!val)
++				return 0;
++
++			/* switch profile configs */
++			for (i = 0; i < AD9910_NUM_PROFILES; i++) {
++				tmp64 = st->reg[AD9910_REG_PROFILE(i)].val64;
++				ret = ad9910_reg64_write(st,
++							 AD9910_REG_PROFILE(i),
++							 st->reg_profile[i],
++							 false);
++				if (ret)
++					return ret;
++				st->reg_profile[i] = tmp64;
++			}
++
++			tmp32 = FIELD_PREP(AD9910_CFR1_RAM_ENABLE_MSK, !!val);
++			return ad9910_reg32_update(st, AD9910_REG_CFR1,
++						   AD9910_CFR1_RAM_ENABLE_MSK,
++						   tmp32, true);
+ 		default:
+ 			return -EINVAL;
+ 		}
+@@ -1128,6 +1247,11 @@ static int ad9910_write_raw(struct iio_dev *indio_dev,
+ 		switch (chan->channel) {
+ 		case AD9910_CHANNEL_PROFILE_0 ... AD9910_CHANNEL_PROFILE_7:
+ 			tmp32 = chan->channel - AD9910_CHANNEL_PROFILE_0;
++			if (AD9910_RAM_ENABLED(st)) {
++				FIELD_MODIFY(AD9910_PROFILE_ST_FTW_MSK,
++					     &st->reg_profile[tmp32], tmp64);
++				return 0;
++			}
+ 			tmp64 = FIELD_PREP(AD9910_PROFILE_ST_FTW_MSK, tmp64);
+ 			return ad9910_reg64_update(st, AD9910_REG_PROFILE(tmp32),
+ 						   AD9910_PROFILE_ST_FTW_MSK,
+@@ -1154,6 +1278,8 @@ static int ad9910_write_raw(struct iio_dev *indio_dev,
+ 			return ad9910_reg64_update(st, AD9910_REG_DRG_LIMIT,
+ 						   AD9910_DRG_LIMIT_LOWER_MSK,
+ 						   tmp64, true);
++		case AD9910_CHANNEL_RAM:
++			return ad9910_reg32_write(st, AD9910_REG_FTW, tmp64, true);
+ 		default:
+ 			return -EINVAL;
+ 		}
+@@ -1171,6 +1297,13 @@ static int ad9910_write_raw(struct iio_dev *indio_dev,
+ 			tmp64 <<= 16;
+ 			tmp64 = DIV_U64_ROUND_CLOSEST(tmp64, AD9910_MAX_PHASE_MICRORAD);
+ 			tmp64 = min(tmp64, AD9910_POW_MAX);
++
++			if (AD9910_RAM_ENABLED(st)) {
++				FIELD_MODIFY(AD9910_PROFILE_ST_POW_MSK,
++					     &st->reg_profile[tmp32], tmp64);
++				return 0;
++			}
++
+ 			tmp64 = FIELD_PREP(AD9910_PROFILE_ST_POW_MSK, tmp64);
+ 			return ad9910_reg64_update(st, AD9910_REG_PROFILE(tmp32),
+ 						   AD9910_PROFILE_ST_POW_MSK,
+@@ -1209,6 +1342,15 @@ static int ad9910_write_raw(struct iio_dev *indio_dev,
+ 			return ad9910_reg64_update(st, AD9910_REG_DRG_LIMIT,
+ 						   AD9910_DRG_LIMIT_LOWER_MSK,
+ 						   tmp64, true);
++		case AD9910_CHANNEL_RAM:
++			tmp64 = (u64)val * MICRO + val2;
++			if (tmp64 >= AD9910_MAX_PHASE_MICRORAD)
++				return -EINVAL;
++
++			tmp64 <<= 16;
++			tmp64 = DIV_U64_ROUND_CLOSEST(tmp64, AD9910_MAX_PHASE_MICRORAD);
++			tmp64 = min(tmp64, AD9910_POW_MAX);
++			return ad9910_reg16_write(st, AD9910_REG_POW, tmp64, true);
+ 		default:
+ 			return -EINVAL;
+ 		}
+@@ -1222,6 +1364,13 @@ static int ad9910_write_raw(struct iio_dev *indio_dev,
+ 			tmp64 = ((u64)val * MICRO + val2) << 14;
+ 			tmp64 = DIV_U64_ROUND_CLOSEST(tmp64, MICRO);
+ 			tmp64 = min(tmp64, AD9910_ASF_MAX);
++
++			if (AD9910_RAM_ENABLED(st)) {
++				FIELD_MODIFY(AD9910_PROFILE_ST_ASF_MSK,
++					     &st->reg_profile[tmp32], tmp64);
++				return 0;
++			}
++
+ 			tmp64 = FIELD_PREP(AD9910_PROFILE_ST_ASF_MSK, tmp64);
+ 			return ad9910_reg64_update(st, AD9910_REG_PROFILE(tmp32),
+ 						   AD9910_PROFILE_ST_ASF_MSK,
+@@ -1279,6 +1428,18 @@ static int ad9910_write_raw(struct iio_dev *indio_dev,
+ 			return ad9910_reg32_update(st, AD9910_REG_DRG_RATE,
+ 						   AD9910_DRG_RATE_DEC_MSK,
+ 						   tmp32, true);
++		case AD9910_CHANNEL_RAM:
++			if (!AD9910_RAM_ENABLED(st)) {
++				FIELD_MODIFY(AD9910_PROFILE_RAM_STEP_RATE_MSK,
++					     &st->reg_profile[st->profile], tmp32);
++				return 0;
++			}
++
++			tmp64 = FIELD_PREP(AD9910_PROFILE_RAM_STEP_RATE_MSK, tmp32);
++			return ad9910_reg64_update(st, AD9910_REG_PROFILE(st->profile),
++						   AD9910_PROFILE_RAM_STEP_RATE_MSK,
++						   tmp64, true);
++
+ 		default:
+ 			return -EINVAL;
+ 		}
+@@ -1300,6 +1461,7 @@ static int ad9910_write_raw_get_fmt(struct iio_dev *indio_dev,
+ 	case IIO_CHAN_INFO_SCALE:
+ 		switch (chan->channel) {
+ 		case AD9910_CHANNEL_PROFILE_0 ... AD9910_CHANNEL_PROFILE_7:
++		case AD9910_CHANNEL_RAM:
+ 			return IIO_VAL_INT_PLUS_MICRO;
+ 		case AD9910_CHANNEL_DRG_RAMP_UP:
+ 		case AD9910_CHANNEL_DRG_RAMP_DOWN:
+@@ -1392,6 +1554,123 @@ static int ad9910_debugfs_reg_access(struct iio_dev *indio_dev,
+ 		return ad9910_debugfs_reg_write(st, high32, reg, writeval);
+ }
+ 
++static enum fw_upload_err ad9910_ram_fwu_prepare(struct fw_upload *fw_upload,
++						 const u8 *data, u32 size)
++{
++	struct ad9910_state *st = fw_upload->dd_handle;
++	const struct ad9910_ram_fw *fw_data = (const struct ad9910_ram_fw *)data;
++	u32 wcount, bcount;
++
++	if (size < sizeof(struct ad9910_ram_fw))
++		return FW_UPLOAD_ERR_INVALID_SIZE;
++
++	if (get_unaligned_be32(&fw_data->magic) != AD9910_RAM_FW_MAGIC)
++		return FW_UPLOAD_ERR_FW_INVALID;
++
++	wcount = get_unaligned_be32(&fw_data->wcount);
++	bcount = size - sizeof(struct ad9910_ram_fw);
++	if (wcount > AD9910_RAM_SIZE_MAX_WORDS ||
++	    bcount != (wcount * AD9910_RAM_WORD_SIZE))
++		return FW_UPLOAD_ERR_INVALID_SIZE;
++
++	guard(mutex)(&st->lock);
++	st->ram_fwu_cancel = false;
++
++	return FW_UPLOAD_ERR_NONE;
++}
++
++static enum fw_upload_err ad9910_ram_fwu_write(struct fw_upload *fw_upload,
++					       const u8 *data, u32 offset,
++					       u32 size, u32 *written)
++{
++	struct ad9910_state *st = fw_upload->dd_handle;
++	const struct ad9910_ram_fw *fw_data = (const struct ad9910_ram_fw *)data;
++	int ret, ret2, idx, wcount;
++	u64 tmp64, backup;
++
++	if (offset != 0)
++		return FW_UPLOAD_ERR_INVALID_SIZE;
++
++	guard(mutex)(&st->lock);
++
++	if (st->ram_fwu_cancel)
++		return FW_UPLOAD_ERR_CANCELED;
++
++	if (AD9910_RAM_ENABLED(st))
++		return FW_UPLOAD_ERR_HW_ERROR;
++
++	/* copy ram profiles */
++	for (idx = 0; idx < AD9910_NUM_PROFILES; idx++)
++		st->reg_profile[idx] = get_unaligned_be64(&fw_data->profiles[idx]) |
++				       AD9910_PROFILE_RAM_OPEN_MSK;
++
++	/* update CFR1 */
++	ret = ad9910_reg32_update(st, AD9910_REG_CFR1,
++				  AD9910_CFR1_RAM_PLAYBACK_DEST_MSK |
++				  AD9910_CFR1_INT_PROFILE_CTL_MSK,
++				  get_unaligned_be32(&fw_data->cfr1), true);
++	if (ret)
++		return FW_UPLOAD_ERR_RW_ERROR;
++
++	wcount = get_unaligned_be32(&fw_data->wcount);
++	if (!wcount) {
++		*written = size;
++		return FW_UPLOAD_ERR_NONE; /* nothing else to write */
++	}
++
++	/* ensure profile is selected */
++	ret = ad9910_profile_set(st, st->profile);
++	if (ret)
++		return FW_UPLOAD_ERR_HW_ERROR;
++
++	/* backup profile register and update it with required address range */
++	backup = st->reg[AD9910_REG_PROFILE(st->profile)].val64;
++	tmp64 = AD9910_PROFILE_RAM_STEP_RATE_MSK |
++		FIELD_PREP(AD9910_PROFILE_RAM_START_ADDR_MSK, 0) |
++		FIELD_PREP(AD9910_PROFILE_RAM_END_ADDR_MSK, wcount - 1);
++	ret = ad9910_reg64_write(st, AD9910_REG_PROFILE(st->profile), tmp64, true);
++	if (ret)
++		return FW_UPLOAD_ERR_RW_ERROR;
++
++	/* populate words into tx_buf[1:] */
++	memcpy(&st->tx_buf[1], fw_data->words, wcount * AD9910_RAM_WORD_SIZE);
++
++	/* write ram data and restore profile register */
++	ret = ad9910_spi_write(st, AD9910_REG_RAM,
++			       wcount * AD9910_RAM_WORD_SIZE, false);
++	ret2 = ad9910_reg64_write(st, AD9910_REG_PROFILE(st->profile), backup, true);
++	if (ret || ret2)
++		return FW_UPLOAD_ERR_RW_ERROR;
++
++	*written = size;
++	return FW_UPLOAD_ERR_NONE;
++}
++
++static enum fw_upload_err ad9910_ram_fwu_poll_complete(struct fw_upload *fw_upload)
++{
++	return FW_UPLOAD_ERR_NONE;
++}
++
++static void ad9910_ram_fwu_cancel(struct fw_upload *fw_upload)
++{
++	struct ad9910_state *st = fw_upload->dd_handle;
++
++	guard(mutex)(&st->lock);
++	st->ram_fwu_cancel = true;
++}
++
++static void ad9910_ram_fwu_unregister(void *data)
++{
++	firmware_upload_unregister(data);
++}
++
++static const struct fw_upload_ops ad9910_ram_fwu_ops = {
++	.prepare = ad9910_ram_fwu_prepare,
++	.write = ad9910_ram_fwu_write,
++	.poll_complete = ad9910_ram_fwu_poll_complete,
++	.cancel = ad9910_ram_fwu_cancel
++};
++
+ static const struct iio_info ad9910_info = {
+ 	.read_raw = ad9910_read_raw,
+ 	.write_raw = ad9910_write_raw,
+@@ -1496,6 +1775,13 @@ static int ad9910_setup(struct ad9910_state *st, struct reset_control *dev_rst)
+ 	if (ret)
+ 		return ret;
+ 
++	for (int i = 0; i < AD9910_NUM_PROFILES; i++) {
++		st->reg_profile[i] = AD9910_PROFILE_RAM_OPEN_MSK;
++		st->reg_profile[i] |= FIELD_PREP(AD9910_PROFILE_RAM_STEP_RATE_MSK, 1);
++		st->reg_profile[i] |= FIELD_PREP(AD9910_PROFILE_RAM_END_ADDR_MSK,
++						 AD9910_RAM_ADDR_MAX);
++	}
++
+ 	return ad9910_io_update(st);
+ }
+ 
+@@ -1512,6 +1798,22 @@ static void ad9910_release(void *data)
+ 			    true);
+ }
+ 
++static inline void ad9910_debugfs_init(struct ad9910_state *st,
++				       struct iio_dev *indio_dev)
++{
++	char buf[64];
++
++	/*
++	 * symlinks are created here so iio userspace tools can refer to them
++	 * as debug attributes.
++	 */
++	snprintf(buf, sizeof(buf), "/sys/class/firmware/%s/loading", st->ram_fwu_name);
++	debugfs_create_symlink("ram_loading", iio_get_debugfs_dentry(indio_dev), buf);
++
++	snprintf(buf, sizeof(buf), "/sys/class/firmware/%s/data", st->ram_fwu_name);
++	debugfs_create_symlink("ram_data", iio_get_debugfs_dentry(indio_dev), buf);
++}
++
+ static int ad9910_probe(struct spi_device *spi)
+ {
+ 	static const char * const supplies[] = {
+@@ -1595,7 +1897,21 @@ static int ad9910_probe(struct spi_device *spi)
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "failed to add release action\n");
+ 
+-	return devm_iio_device_register(dev, indio_dev);
++	ret = devm_iio_device_register(dev, indio_dev);
++	if (ret)
++		return ret;
++
++	snprintf(st->ram_fwu_name, sizeof(st->ram_fwu_name), "%s:ram",
++		 dev_name(&indio_dev->dev));
++	st->ram_fwu = firmware_upload_register(THIS_MODULE, dev, st->ram_fwu_name,
++					       &ad9910_ram_fwu_ops, st);
++	if (IS_ERR(st->ram_fwu))
++		return dev_err_probe(dev, PTR_ERR(st->ram_fwu),
++				     "failed to register to the RAM <NAME:ff4085ad157354dc8ea67a848e7c2270b4a19282713cf3a7ecf8e0ffbb159ed1>\n");
++
++	ad9910_debugfs_init(st, indio_dev);
++
++	return devm_add_action_or_reset(dev, ad9910_ram_fwu_unregister, st->ram_fwu);
+ }
+ 
+ static const struct spi_device_id ad9910_id[] = {
+
+-- 
+2.43.0
+
+
+
+
+

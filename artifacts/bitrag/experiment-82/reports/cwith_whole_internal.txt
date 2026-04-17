@@ -1,0 +1,43 @@
+# Anonymized Kernel Review Report (internal)
+# scope: 実装課題と次の作業項目
+# fallback_no_filter: false
+
+Fixes:<PHONE:09c7dd540a0e5b1c7c741b1d3faaa8f89f8c9a33f9c10e95c837c462c5dd5a25>d74bc ("mac80211: minstrel_ht: add basic support for VHT rates <= <EMAIL:c14355e3db5771d96cb514279000658dd8c7a8c66ff6577af8736861ff0fc2e7>")
+
+Fixes: 8ea4484d0c2b ("mailbox: Add generic mechanism for testing <NAME:92bea4d52a1d53f0c8111edf39e26a89cc9e691edcf7da6ad3593cda431ae4c8> <NAME:98138992690303befcadad81902661622b4e9a46f7d22973a7f81d26298830ca>")
+
+Fixes: 49da7e64f33e ("<NAME:6ef7c9b15ecdd69083724b84cfdc2100351963488b51b4ea2fcbddf493fbec94> <NAME:4a1898716ef67796fcc80c7426c4f876d398de27da5c73a3accf425e42a7f412> UML <NAME:b0d51c58c8b9c1f458fadf16c7d375630ef51da4df81915893b05c0fa4ed8bc6> <NAME:3009be769fb8f956e8413ee9f3e0836e34968bc40457d0a10c549d2edcf00cc1> <NAME:b4def8217cadae26d4da633fd2a4e58e326cbb5d570afdc3989484da07af3579>")
+
+Fixes: 5b636857fee6 ("TOMOYO: <NAME:410083735735a10e658a19edd1704e606c9dd112e225825b63fafeded766c8b9> using argv[]/envp[] of execve() as conditions.
+
+Fixes: bf<PHONE:e13ecff42d5b8abd16bf9ec05375fc491659c6910fdf76434246c010de0b3c0d>f52 ("powerpc/powernv: Add support to clear sensor groups data")
+
+Fixes: b26d0ab0e6fa ("[XTENSA] <NAME:7e92261c4445c0ed9402bf5fd3344de0b6290d85081061d3a63bfae66123b883> platforms into one platforms directory.
+
+<NAME:44575cf5b28512d75644bf54a517dcef304ff809fd511747621b4d64f19aac66> the command line with scnprintf() and stop once the fixed buffer is
+
+Fixes: a412c85aa82a ("sparc: <NAME:c47579671ec3e9f349f9d36f1f7259b3cf42e5d38e67b888b23c0e248e52178f> to using %pOF instead of full_name")
+
+Fixes: a15e0d6a6929 ("powerpc/hv_gpci: Add sysfs file inside hv_gpci device to show affinity domain via partition information")
+
+<NAME:76678e40cf8bdb8a83501170b65ec33d03cb2af5be9250610e7aa596c7e77d8f> the period, 1 new issues were detected and 0 were fixed.
+
+Fixes: eed4583bcf9a6 ("arm64: <NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>: <NAME:e97166b54500da3a32eae48afe8df0970b19abfde3e4f3a50206cd8509feb161> HOTPLUG_SMT")
+
+There were some more comments to my v1 patch series from <NAME:08219558bb7929ad2845f414ef77dca5c9a235883cc98f02ec73d35fec8cea51>[1] but
+
+Fixes: abfa3df36c01 ("[media] marvell-cam: <NAME:80ed840f94f7d1bdf549226fd21c8d3927f38009f17539a1aa3a239c04afbd2f> out the <NAME:69a56cdf2ee453b777b8b8d56097bd009574f250b68d46e00a68a538e898b14c> camera core")
+
+Fixes: 683eab94da75 ("powerpc/fadump: setup additional parameters for dump capture kernel")
+
+To disable reminders for individual bugs, reply with the following command:
+
+<NAME:bae0db182974fd4655951483355ed85f4ea949b601bbb33524485915c124a5d1>, since patch wasn't merged to mainline yet, you didn't see
+
+Fixes: 4cf<PHONE:a60cd79a9a63dc92adcf35cde4f8bf770d2674426fe5a42eebc18f203de22a40>("powerpc/powernv: Drop PHB operation post_init()")
+
+<NAME:33b7bcc005217d257f0ee15bc9ac58455fae85cab529e6bd0bce8a191502c596> the debugfs buffer from the current maximum row count and use
+
+Fixes: 2cae0b6a70d6 ("mac80211: add new <NAME:037af346cda0d1da17c865ccaada22c256da6e1391d84de2d8248633f48f8fd2>-HT statistic output via csv")
+
+- <NAME:b1b1bdb480c61d075300d9bff7d9cb69cf31695ea048e478facadf426e8d0fb0> to v2: <a  rel="nofollow" href="https://patch.

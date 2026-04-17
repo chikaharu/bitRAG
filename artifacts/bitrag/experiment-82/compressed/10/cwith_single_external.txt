@@ -1,0 +1,5 @@
+# Anonymized Kernel Review Report (external)
+
+# scope: 技術詳細を抑え合意点と公開済み事実のみ
+
+# fallback_no_filter: false

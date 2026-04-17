@@ -1,0 +1,37 @@
+rfcomm_recv_data() treats the first payload byte as a credit field when
+the UIH frame carries PF and credit-based flow control is enabled.
+
+After the header has been stripped, the code does not re-check that the
+frame still has at least one payload byte before dereferencing skb->data.
+A malformed short frame can therefore trigger an out-of-bounds read.
+
+Drop the frame if the optional credit byte is not present.
+
+Fixes: 1da177e4c3f4 ("Linux-2.6.12-rc2")
+Cc: <EMAIL:94a714ca8749b8618781042750b70db8f962386c212ca05a7658638b7a00cad8>
+
+Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>
+---
+ net/bluetooth/rfcomm/core.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/net/bluetooth/rfcomm/core.c b/net/bluetooth/rfcomm/core.c
+index 611a9a94151e..964a78d473cc 100644
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -1715,6 +1715,9 @@ static int rfcomm_recv_data(struct rfcomm_session *s, u8 dlci, int pf, struct sk
+ 	}
+ 
+ 	if (pf && d->cfc) {
++		if (!skb->len)
++			goto drop;
++
+ 		u8 credits = *(u8 *) skb->data; skb_pull(skb, 1);
+ 
+ 		d->tx_credits += credits;
+-- 
+2.50.1 (<NAME:3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b> <NAME:9a881b9b9f23849475296a8cd768ea1965bc3152df7118e60c145975af6aa58a>-155)
+
+
+
+

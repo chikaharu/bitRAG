@@ -1,0 +1,11 @@
+{
+  "idx":44,
+  "fetched_at":"epoch:1776414250",
+  "source_url":"https://www.spinics.net/lists/kernel/msg6158458.html",
+  "from_hash":"d1232a1db83856c21042aa105343241a996a23356a6ef4693eadf4006761e1ad",
+  "email_hashes":["28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a"],
+  "phone_hashes":["f840c332553927d8b963b80a5859cfeb2c4b7831b69b389935c8a87219eb87ed"],
+  "name_token_hashes":["084e990a49ba65e622926853785e0ed05c63fc7fbf798a26e8242b5ee3d7ce9f", "0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14", "f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7", "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b", "9a881b9b9f23849475296a8cd768ea1965bc3152df7118e60c145975af6aa58a"],
+  "subject":"PATCH] s390/debug: reject zero-length input before trimming a newline",
+  "body":"debug_get_user_string() duplicates the userspace buffer with\nmemdup_user_nul() and then unconditionally looks at buffer[user_len - 1]\nto strip a trailing newline.\n\nA zero-length write reaches this helper unchanged, so the newline trim\nreads before the start of the allocated buffer.\n\n<NAME:084e990a49ba65e622926853785e0ed05c63fc7fbf798a26e8242b5ee3d7ce9f> empty writes before accessing the last input byte.\n\nFixes: 66a464dbc8e0 (\"[PATCH] s390: debug feature changes\")\n\nSigned-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>\n---\n arch/s390/kernel/debug.c | 3 +++\n 1 file changed, 3 insertions(+)\n\ndiff --git a/arch/s390/kernel/debug.c b/arch/s390/kernel/debug.c\nindex 31430e9bcfdd..2612f634e<PHONE:f840c332553927d8b963b80a5859cfeb2c4b7831b69b389935c8a87219eb87ed>\n--- a/arch/s390/kernel/debug.c\n+++ b/arch/s390/kernel/debug.c\n@@ -1414,6 +1414,9 @@ static inline char *debug_get_user_string(const char __user *user_buf,\n {\n \tchar *buffer;\n \n+\tif (!user_len)\n+\t\treturn ERR_PTR(-EINVAL);\n+\n \tbuffer = memdup_user_nul(user_buf, user_len);\n \tif (IS_ERR(buffer))\n \t\treturn buffer;\n-- \n2.50.1 (<NAME:3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b> <NAME:9a881b9b9f23849475296a8cd768ea1965bc3152df7118e60c145975af6aa58a>-155)\n\n\n\n\n"
+}

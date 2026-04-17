@@ -1,0 +1,45 @@
+sphinx doesn't know that the kernel headers do:
+
+    #define at_least static
+
+Do this replacement before declarations are passed to it.
+
+This prevents errors like the following from appearing once the
+lib/crypto/ kerneldoc is wired up to the sphinx build:
+
+   linux/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/crypto/libcrypto:128: ./include/crypto/sha2.h:773: WARNING: <NAME:ca00fccfb408989eddc401062c4d1219a6aceb6b9b55412357f1790862e8f178> in declarator or parameters
+<NAME:ca00fccfb408989eddc401062c4d1219a6aceb6b9b55412357f1790862e8f178> in declarator or parameters
+<NAME:f1234d75178d892a133a410355a5a990cf75d2f33eba25d575943d4df632f3a4> C declaration: <NAME:cea23dd4b87e8b00d19fb9ccaaef93e97353c7353e2070f3baf05aeb3995dff4> ']' in end of array operator. [error at 59]
+  void sha512_final (struct sha512_ctx *ctx, u8 out[at_least SHA512_DIGEST_SIZE])
+
+Signed-off-by: <NAME:6f9edcd3408cbda14a837e6a44fc5b7f64ccc9a2477c1498fcb13c777ffb9605> <NAME:67e358304c6b1208d5a53ee30e364e8baf8e57d9d344314e786afd7e3e19b406> <<EMAIL:6e5d97ee051d56905bca89ccc2b1d731b34cbd28b6bf4a481a4304b50eaa4fc2>>
+---
+ tools/lib/python/kdoc/kdoc_parser.py | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/tools/lib/python/kdoc/kdoc_parser.py b/tools/lib/python/kdoc/kdoc_parser.py
+index 74af7ae47aa47..f982db7fddac<PHONE:2030a0bcdbaf342ec6a2bef182c421a3545f1d2904aca35d6cd9bb1add455550>
+--- a/tools/lib/python/kdoc/kdoc_parser.py
++++ b/tools/lib/python/kdoc/kdoc_parser.py
+@@ -437,10 +437,15 @@ class KernelDoc:
+ 
+         for arg in args.split(splitter):
+             # <NAME:5f0af516936c6ab13dfce52362f84a3c0aa8d87aca8f2bcaf55ad4e1e0178034> argument attributes
+             arg = <NAME:65e2d70166c9a802b7ad2a87129b8945f083e5f268878790a9d1f1c03f47938d>Re(r'\sPOS0?\s').sub(' ', arg)
+ 
++            # <NAME:7ab3778776cde4fa728a162a53ad3abcc967d1bd7361039e0942888240c4ce86> '[at_least ' with '[static '.  This allows sphinx to parse
++            # array parameter declarations like 'char A[at_least 4]', where
++            # 'at_least' is #defined to 'static' by the kernel headers.
++            arg = <NAME:65e2d70166c9a802b7ad2a87129b8945f083e5f268878790a9d1f1c03f47938d>Re(r'\[at_least ').sub('[static ', arg)
++
+             # <NAME:d60384034b77c13c28402a35b432fb2a93a138a839a8f8f4d39d0262fb44651f> leading/trailing spaces
+             arg = arg.strip()
+             arg = <NAME:65e2d70166c9a802b7ad2a87129b8945f083e5f268878790a9d1f1c03f47938d>Re(r'\s+').sub(' ', arg, count=1)
+ 
+             if arg.startswith('#'):
+-- 
+2.53.0
+
+
+
+

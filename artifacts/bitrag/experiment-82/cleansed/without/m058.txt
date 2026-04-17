@@ -1,0 +1,38 @@
+Add a node for the GX clock controller, which provides a power domain to
+consumers.
+
+Reviewed-by: <NAME:c0a0d1ca843832dba60f2f3e4fd83ad2116722dfc63479fffc63ddf1382613c8> <NAME:40027ffff42d771ad57b36632f76fe2027f9dde56c2e11bcc8987a9e908469a8> <<EMAIL:3d4d215dcdbf6f320a9b0a2f1afc65976affbfc94ba43125b4cb36edeb50f2ec>>
+Reviewed-by: <NAME:da1d7dd10d098e25c7f9a6040c2ee9973ccf681f9e0150671fd9285cb2e88f8b> <NAME:d3d7b0b1568ab8a7f8c3d8e769b86f370d57f66c0e6844624bf0d07755fa12bd> <<EMAIL:e87503b22403b966400419cecfed841fc5646b7f0452dfe6d4207580a44774d3>>
+Signed-off-by: <NAME:d70f47790f689414789eeff231703429c7f88a10210775906460edbf38589d90> <NAME:45fc051ec2a3484388c1d1a86d887ba499e172d0886b13b5d483e653c5a487f9> <<EMAIL:fe89cdedb6e46b4ee185c5503f0223b1a6a5149af2c263b8d72b6c4f7251d7a4>>
+---
+ arch/arm64/boot/dts/qcom/milos.dtsi | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/milos.dtsi b/arch/arm64/boot/dts/qcom/milos.dtsi
+index 4a64a98a434b..4bd9181ca03e 100644
+--- a/arch/arm64/boot/dts/qcom/milos.dtsi
++++ b/arch/arm64/boot/dts/qcom/milos.dtsi
+@@ -1542,6 +1542,16 @@ lpass_ag_noc: <EMAIL:5a3615dded0e8070f75afcc03c59af9964e1b51aae8029c5c546c2011776b670> {
+ 			qcom,bcm-voters = <&apps_bcm_voter>;
+ 		};
+ 
++		gxclkctl: <EMAIL:fbd8cdd5827b6881adcd935b3d37fa9d8628e1611137c2af4470ded2e74abcfc> {
++			compatible = "qcom,milos-gxclkctl";
++			reg = <0x0 0x03d64000 0x0 0x6000>;
++
++			power-domains = <&rpmhpd RPMHPD_GFX>,
++					<&gpucc GPU_CC_CX_GDSC>;
++
++			#power-domain-cells = <1>;
++		};
++
+ 		gpucc: <EMAIL:c679f6e0098ec5d7e256befa7837ead48c494e7098f1140eeb9971f06432a0a0> {
+ 			compatible = "qcom,milos-gpucc";
+ 			reg = <0x0 0x03d90000 0x0 0x9800>;
+
+-- 
+2.53.0
+
+
+
+

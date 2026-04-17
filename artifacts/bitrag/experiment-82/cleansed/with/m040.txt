@@ -1,0 +1,30 @@
+debug_get_user_string() duplicates the userspace buffer with
+memdup_user_nul() and then unconditionally looks at buffer[user_len - 1]
+to strip a trailing newline.
+
+A zero-length write reaches this helper unchanged, so the newline trim
+reads before the start of the allocated buffer.
+
+<NAME:084e990a49ba65e622926853785e0ed05c63fc7fbf798a26e8242b5ee3d7ce9f> empty writes before accessing the last input byte.
+
+Fixes: 66a464dbc8e0 ("[PATCH] s390: debug feature changes")
+
+Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>
+---
+ arch/s390/kernel/debug.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/arch/s390/kernel/debug.c b/arch/s390/kernel/debug.c
+index 31430e9bcfdd..2612f634e<PHONE:f840c332553927d8b963b80a5859cfeb2c4b7831b69b389935c8a87219eb87ed>
+--- a/arch/s390/kernel/debug.c
++++ b/arch/s390/kernel/debug.c
+@@ -1414,6 +1414,9 @@ static inline char *debug_get_user_string(const char __user *user_buf,
+ {
+ 	char *buffer;
+ 
++	if (!user_len)
++		return ERR_PTR(-EINVAL);
++
+ 	buffer = memdup_user_nul(user_buf, user_len);
+ 	if (IS_ERR(buffer))
+ 		return buffer;

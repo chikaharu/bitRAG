@@ -1,0 +1,28 @@
+On Fri,<PHONE:f67645a45830bafd3a4cc33c98cf5e4d8394f93f2094fd76781877a10886ec73> at 15:46 +0800, <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> wrote:
+><i> queues_read() formats all queue state lines into a fixed stack buffer</i>
+><i> that budgets only 20 bytes per queue and appends each line with</i>
+><i> sprintf().</i>
+><i> </i>
+><i> The queue-stop reason bitmap is printed with %#.8lx, whose width is not</i>
+><i> capped on 64-bit builds, and the pending queue length field can add more</i>
+><i> digits still. The cumulative output can therefore run past the end of</i>
+><i> the fixed stack buffer.</i>
+
+I'd agree the code isn't optimal, but this simply isn't true.
+
+><i> <NAME:e904c9ccfa425ff0b055d2c533462314d35a529b055e8abe41d49bb46d827427> the output into a PAGE_SIZE heap buffer with scnprintf() and stop</i>
+><i> once the debugfs read buffer is full.</i>
+
+And the fix is just strange.
+
+><i> Fixes: db2e6bd4e966 ("mac80211: add queue debugfs file")</i>
+><i> </i>
+><i> Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>></i>
+
+There also should be no blank line there.
+
+johannes
+
+
+
+

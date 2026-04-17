@@ -1,0 +1,11 @@
+{
+  "idx":25,
+  "fetched_at":"epoch:1776414243",
+  "source_url":"https://www.spinics.net/lists/kernel/msg6158482.html",
+  "from_hash":"1ec17d47606eb761e9ec85fe0dc2b77f4584b587714ef0fe5ca614d3616e7c56",
+  "email_hashes":["5e46d16f7b4e5f757cce602c873c0c930c78a6de711453158750ff452a9b73bc"],
+  "phone_hashes":[],
+  "name_token_hashes":["92bea4d52a1d53f0c8111edf39e26a89cc9e691edcf7da6ad3593cda431ae4c8", "98138992690303befcadad81902661622b4e9a46f7d22973a7f81d26298830ca", "b84744db0cc7c549885ef1b13316978fb3222d7b24f8f9baaca164c0cb58a3d1", "f28d18c311d2ddfec22673b086153fbdf91ea3b13175453076a143b494608d24"],
+  "subject":"PATCH v2 2/4] mailbox: mailbox-test: don't free the reused channel",
+  "body":"The RX channel can be aliased to the TX channel if it has a different\nMMIO. This special case needs to be handled when freeing the channels\notherwise a double-free occurs.\n\nFixes: 8ea4484d0c2b (\"mailbox: Add generic mechanism for testing <NAME:92bea4d52a1d53f0c8111edf39e26a89cc9e691edcf7da6ad3593cda431ae4c8> <NAME:98138992690303befcadad81902661622b4e9a46f7d22973a7f81d26298830ca>\")\nSigned-off-by: <NAME:b84744db0cc7c549885ef1b13316978fb3222d7b24f8f9baaca164c0cb58a3d1> <NAME:f28d18c311d2ddfec22673b086153fbdf91ea3b13175453076a143b494608d24> <<EMAIL:5e46d16f7b4e5f757cce602c873c0c930c78a6de711453158750ff452a9b73bc>>\n---\n drivers/mailbox/mailbox-test.c | 4 ++--\n 1 file changed, 2 insertions(+), 2 deletions(-)\n\ndiff --git a/drivers/mailbox/mailbox-test.c b/drivers/mailbox/mailbox-test.c\nindex daf4b6f27d11..0a56b593fcac 100644\n--- a/drivers/mailbox/mailbox-test.c\n+++ b/drivers/mailbox/mailbox-test.c\n@@ -427,7 +427,7 @@ static int mbox_test_probe(struct platform_device *pdev)\n err_free_chans:\n \tif (tdev->tx_channel)\n \t\tmbox_free_channel(tdev->tx_channel);\n-\tif (tdev->rx_channel)\n+\tif (tdev->rx_channel && tdev->rx_channel != tdev->tx_channel)\n \t\tmbox_free_channel(tdev->rx_channel);\n \treturn ret;\n }\n@@ -440,7 +440,7 @@ static void mbox_test_remove(struct platform_device *pdev)\n \n \tif (tdev->tx_channel)\n \t\tmbox_free_channel(tdev->tx_channel);\n-\tif (tdev->rx_channel)\n+\tif (tdev->rx_channel && tdev->rx_channel != tdev->tx_channel)\n \t\tmbox_free_channel(tdev->rx_channel);\n }\n \n-- \n2.51.0\n\n\n\n\n"
+}

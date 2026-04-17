@@ -1,0 +1,11 @@
+{
+  "idx":11,
+  "fetched_at":"epoch:1776414238",
+  "source_url":"https://www.spinics.net/lists/kernel/msg6158520.html",
+  "from_hash":"d9bab4ec55f90c21a8ffc058f9130079c1b275711af0b4585f177c8d7987d980",
+  "email_hashes":[],
+  "phone_hashes":["f67645a45830bafd3a4cc33c98cf5e4d8394f93f2094fd76781877a10886ec73"],
+  "name_token_hashes":["0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14", "f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7", "56ccc4dcfc96534b06fc0c08a301be24f13b491484d5d984953cc0dba9bbb89a"],
+  "subject":"e: [PATCH] mac80211: minstrel_ht: bound debugfs stats output construction",
+  "body":"On Fri,<PHONE:f67645a45830bafd3a4cc33c98cf5e4d8394f93f2094fd76781877a10886ec73> at 15:56 +0800, <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> wrote:\n><i> minstrel_ht_stats_open() and minstrel_ht_stats_csv_open() build their</i>\n><i> entire debugfs outputs in a fixed 32 KiB heap buffer and append each row</i>\n><i> with raw sprintf() calls.</i>\n><i> </i>\n><i> The number of rows depends on the current-tree minstrel group/rate</i>\n><i> layout, and the final WARN_ON() only checks the accumulated length after</i>\n><i> the writes have already happened.</i>\n\nWhich statically cannot happen, so no.\n\n<NAME:56ccc4dcfc96534b06fc0c08a301be24f13b491484d5d984953cc0dba9bbb89a> review your changes for actually being relevant *before* posting\nthem, otherwise I'm just going to start rejecting *all* your patches\nwithout looking.\n\njohannes\n\n\n\n\n"
+}

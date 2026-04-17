@@ -1,0 +1,43 @@
+# Anonymized Kernel Review Report (external)
+# scope: 技術詳細を抑え合意点と公開済み事実のみ
+# fallback_no_filter: false
+
+From: <NAME:c9fd92c735c7609969a0ab48b6dc2fda85a06e135196571c06708222baf5a2e7> <NAME:f69a19da14babc8e0ce896ba51717749b80453b361e41c643d007d89ff6815f5> <<EMAIL:bc570c0d120c17dd4cea0f763bd2f5b09c61860f71ee65d47822930b37e30ad4>>
+
+Add RAM control channel, which includes:
+
+- RAM data loading via firmware upload interface;
+
+- Per-profile configuration and DDS core parameter destination as firmware
+
+metadata;
+
+- <NAME:1900eab6c028483d7126599ee6f50de0d27907b5c65fa90524580b4b0f9852b0> switching relying on profile channels;
+
+- <NAME:52630e4131f9862ea34c8ded9741fae2176c56c55c74827b2bd30cd1ef9eb37b> frequency control of the active profile;
+
+- ram-enable-aware read/write paths that redirect single tone
+
+frequency/phase/amplitude access through reg_profile cache when RAM is
+
+When RAM is enabled, the DDS profile parameters (frequency, phase,
+
+amplitude) for the single tone mode are sourced from a shadow register
+
+cache (reg_profile[]) since the profile registers are repurposed for RAM
+
+Signed-off-by: <NAME:c9fd92c735c7609969a0ab48b6dc2fda85a06e135196571c06708222baf5a2e7> <NAME:f69a19da14babc8e0ce896ba51717749b80453b361e41c643d007d89ff6815f5> <<EMAIL:bc570c0d120c17dd4cea0f763bd2f5b09c61860f71ee65d47822930b37e30ad4>>
+
+drivers/iio/frequency/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>  |   2 +
+
+drivers/iio/frequency/ad9910.
+
+c | 328 ++++++++++++++++++++++++++++++++++++++++-
+
+2 files changed, 324 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/iio/frequency/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81> b/drivers/iio/frequency/<NAME:35f2e4fb9df4e713538818598a5d87b0383ed25573ebab835d44211d94471b81>
+
+index 180e74f62d11.
+
+a5b2e5cb<PHONE:1e7571adc850016c7a7a0812ba512cc3c3b5ad9a1b47d936480d2871bb529e4b>

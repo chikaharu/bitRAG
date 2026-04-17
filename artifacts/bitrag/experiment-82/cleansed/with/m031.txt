@@ -1,0 +1,29 @@
+bootargs_append_store() indexes params[count - 1] when stripping a
+trailing newline from the sysfs write buffer.
+
+kernfs passes zero-length writes through to the store callback, so an
+empty write makes that newline check read before the start of params.
+
+<NAME:084e990a49ba65e622926853785e0ed05c63fc7fbf798a26e8242b5ee3d7ce9f> empty writes before looking at the last input byte.
+
+Fixes: 683eab94da75 ("powerpc/fadump: setup additional parameters for dump capture kernel")
+Cc: <EMAIL:94a714ca8749b8618781042750b70db8f962386c212ca05a7658638b7a00cad8>
+
+Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>
+---
+ arch/powerpc/kernel/fadump.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/arch/powerpc/kernel/fadump.c b/arch/powerpc/kernel/fadump.c
+index 4ebc333dd786..03ab5565e<PHONE:c208a843368fa65e33577c36e788ac021ec22dae10d4f54992854e28a4fafd18>
+--- a/arch/powerpc/kernel/fadump.c
++++ b/arch/powerpc/kernel/fadump.c
+@@ -1479,6 +1479,9 @@ static ssize_t bootargs_append_store(struct kobject *kobj,
+ 	if (!fw_dump.fadump_enabled || fw_dump.dump_active)
+ 		return -EPERM;
+ 
++	if (!count)
++		return -EINVAL;
++
+ 	if (count >= COMMAND_LINE_SIZE)
+ 		return -EINVAL;

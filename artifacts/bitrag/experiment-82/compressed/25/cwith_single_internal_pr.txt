@@ -1,0 +1,11 @@
+# Anonymized Kernel Review Report (internal_pr)
+
+# scope: 進捗の社内アピール調
+
+# fallback_no_filter: false
+
+bytes into fixed stack buffers with simple_write_to_buffer() and then
+
+NUL-terminated and sscanf() can read past the end of the stack buffer.
+
+-	p += sprintf(p, "\nTotal packet count::    ideal %d      "

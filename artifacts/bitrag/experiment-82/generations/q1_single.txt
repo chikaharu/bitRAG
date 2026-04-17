@@ -1,0 +1,27 @@
+# query: metempsychotic refcount under nmi storm
+# scope: single (most-frequent hash bucket aggregation)
+# fictional: []
+
+eeh_force_recover_write() and pnv_eeh_ei_write() copy raw userspace
+
+bytes into fixed stack buffers with simple_write_to_buffer() and then
+
+pass those buffers straight to sscanf().
+
+When userspace fills the buffer completely, the copied command is not
+
+NUL-terminated and sscanf() can read past the end of the stack buffer.
+
+<NAME:084e990a49ba65e622926853785e0ed05c63fc7fbf798a26e8242b5ee3d7ce9f> oversized writes and reserve one byte for a terminating NUL before
+
+parsing the command string.
+
+Fixes: 954bd99435b8 ("powerpc/eeh: Add eeh_force_recover to debugfs")
+
+Fixes: 4cf<PHONE:a60cd79a9a63dc92adcf35cde4f8bf770d2674426fe5a42eebc18f203de22a40>("powerpc/powernv: Drop PHB operation post_init()")
+
+Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>
+
+arch/powerpc/kernel/eeh.
+
+c                    | 11 +++++++++--

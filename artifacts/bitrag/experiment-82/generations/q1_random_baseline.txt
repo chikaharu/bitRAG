@@ -1,0 +1,26 @@
+# query: metempsychotic refcount under nmi storm
+# scope: random baseline (no scoring)
+
+-			sprintf(sgs[i].
+
+c b/drivers/reset/reset-imx7.
+
+<1> 687     Yes   WARNING: locking bug in kvm_xen_set_evtchn_fast
+
+psci: CPU3 killed (polled 0 ms)
+
+@@ -755,9 +755,9 @@ void trace_event_enable_tgid_record(bool enable)
+
+-	size_t priority_size, condition_size, select_size;
+
++		if (tgu_attr->reg_num < drvdata->num_condition_select)
+
+with order-0.
+
+const struct regmap_config *regmap_conf;
+
+/devicetree/bindings/arm/qcom,tgu.
+
+Add "select" node for each step to determine if another step is taken,
+
+@@ -150,6 +199,8 @@ enum operation_index {

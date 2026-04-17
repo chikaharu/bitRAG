@@ -1,0 +1,23 @@
+# 圧縮の単調性 + 周期保持
+
+ratio,stake,scope,cleansing,xnor_match,popdist,cyclic_peak
+1,external,whole,cwith,64,0,64
+5,external,whole,cwith,64,0,64
+10,external,whole,cwith,64,0,64
+25,external,whole,cwith,64,0,64
+1,internal,whole,cwith,64,0,64
+5,internal,whole,cwith,64,0,64
+10,internal,whole,cwith,64,0,64
+25,internal,whole,cwith,64,0,64
+1,pr,whole,cwith,57,7,57
+5,pr,whole,cwith,57,7,57
+10,pr,whole,cwith,63,1,63
+25,pr,whole,cwith,64,0,64
+1,technical,whole,cwith,64,0,64
+5,technical,whole,cwith,64,0,64
+10,technical,whole,cwith,64,0,64
+25,technical,whole,cwith,64,0,64
+1,internal_pr,whole,cwith,64,0,64
+5,internal_pr,whole,cwith,64,0,64
+10,internal_pr,whole,cwith,64,0,64
+25,internal_pr,whole,cwith,64,0,64

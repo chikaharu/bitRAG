@@ -1,0 +1,28 @@
+Add mt8189 cpufreq hw compatible in dt-bindings.
+
+Signed-off-by: <NAME:159df808c55504ab433e7e8292c029918bef7dd44bc8126cfccfe8b74df48bdc> <NAME:ded9c2181fd7ea468a7a7b1475defe90bb0fc0ca8d0f2096b0617465cea6568c> <<EMAIL:12b6e97efbb3efce7b026b9b4ebbe547ada9b91d927c14e5711092f3adbe6df7>>
+---
+ .../devicetree/bindings/cpufreq/cpufreq-mediatek-hw.yaml      | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/cpufreq/cpufreq-mediatek-hw.yaml b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/cpufreq/cpufreq-mediatek-hw.yaml
+index d0aecde2b89b..cff52fffc6b<PHONE:93dbe8d6a1521f0e8f4a5483c90feffe43503cec7579cb8ca3aa2248e851b889>
+--- a/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/cpufreq/cpufreq-mediatek-hw.yaml
++++ b/<NAME:caf9f906b16a91cb0160c50abdac8bd6db9a283fa9751f9801ef991554b46a8a>/devicetree/bindings/cpufreq/cpufreq-mediatek-hw.yaml
+@@ -16,7 +16,9 @@ description:
+ 
+ properties:
+   compatible:
+-    const: mediatek,cpufreq-hw
++    enum:
++      - mediatek,cpufreq-hw
++      - mediatek,mt8189-cpufreq-hw
+ 
+   reg:
+     minItems: 1
+-- 
+2.45.2
+
+
+
+

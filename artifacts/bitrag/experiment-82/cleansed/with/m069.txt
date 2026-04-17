@@ -1,0 +1,48 @@
+A crafted AX.25 frame with a valid address header but no control or PID
+bytes causes skb->len to drop to zero after skb_pull() strips the
+address header. The subsequent reads of skb->data[0] and skb->data[1]
+are then out of bounds.
+
+<NAME:48692aadb1eba735c909f4dfbfd15344b5afbf8a0a0078e2d9632eeecb03c6b6> the skb at entry to ax25_rcv() so all subsequent accesses to
+skb->data are safe. Then check skb->len before reading the control and
+PID bytes, discarding frames that are too short.
+
+Fixes: 1da177e4c3f4 ("Linux-2.6.12-rc2")
+Cc: <EMAIL:94a714ca8749b8618781042750b70db8f962386c212ca05a7658638b7a00cad8>
+Signed-off-by: <NAME:f3352ec09a4eb5f7588d3ce4b882a5bf5ea6c94b9c39e28bc9958328adb7c44b> <NAME:63169bea6d7131f931f20d95efdee58635581d400ae651c7750ae434a0af4a5e> <<EMAIL:23dee6901b5954194b399c5f385a411d40771367aad7156b5c091ccdec50fd60>>
+---
+v4: linearize skb at entry to ax25_rcv(); replace pskb_may_pull() with
+v3: remove incorrect <NAME:8ad7037556d079419d067ab67761390f62a7db8ed3f4696554b320f13b18da97>-by; add symptom, Fixes, Cc stable
+v2: use pskb_may_pull(skb, 2) instead of skb->len < 2
+
+<NAME:b1b1bdb480c61d075300d9bff7d9cb69cf31695ea048e478facadf426e8d0fb0> to v3: <a  rel="nofollow" href="https://lore.kernel.org/netdev/<EMAIL:fd764145b56c53ac94f21d2f962d260bdf7933488b30b818d034fc60b7cb12d9>/">https://lore.kernel.org/netdev/<EMAIL:fd764145b56c53ac94f21d2f962d260bdf7933488b30b818d034fc60b7cb12d9>/</a>
+<NAME:b1b1bdb480c61d075300d9bff7d9cb69cf31695ea048e478facadf426e8d0fb0> to v2: <a  rel="nofollow" href="https://lore.kernel.org/netdev/<EMAIL:be9ab9d5aa96748fc9ce04f065a2c3b49a312848caed8f92aa922a3705f9c426>/">https://lore.kernel.org/netdev/<EMAIL:be9ab9d5aa96748fc9ce04f065a2c3b49a312848caed8f92aa922a3705f9c426>/</a>
+<NAME:b1b1bdb480c61d075300d9bff7d9cb69cf31695ea048e478facadf426e8d0fb0> to v1: <a  rel="nofollow" href="https://lore.kernel.org/netdev/<EMAIL:742b00032feaabf876c1b223e7225aeae481bc4a6414cd62c05a74516cb808c2>/">https://lore.kernel.org/netdev/<EMAIL:742b00032feaabf876c1b223e7225aeae481bc4a6414cd62c05a74516cb808c2>/</a>
+
+ net/ax25/ax25_in.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/net/ax25/ax25_in.c b/net/ax25/ax25_in.c
+index d75b3e9ed93d..d14ccebf9cdd 100644
+--- a/net/ax25/ax25_in.c
++++ b/net/ax25/ax25_in.c
+@@ -190,6 +190,9 @@ static int ax25_rcv(struct sk_buff *skb, struct net_device *dev,
+ 	ax25_cb *ax25;
+ 	ax25_dev *ax25_dev;
+ 
++	if (skb_linearize(skb))
++		goto free;
++
+ 	/*
+ 	 *	<NAME:19ed40bf62c399b8492efda5b9a9184b68cf4d9d4a165b38557b9d14201d0c03> the AX.25/LAPB frame.
+ 	 */
+@@ -217,6 +220,9 @@ static int ax25_rcv(struct sk_buff *skb, struct net_device *dev,
+ 	 */
+ 	skb_pull(skb, ax25_addr_size(&dp));
+ 
++	if (skb->len < 2)
++		goto free;
++
+ 	/* For our port addresses ? */
+ 	if (ax25cmp(&dest, dev_addr) == 0 && dp.lastrepeat + 1 == dp.ndigi)
+ 		mine = 1;

@@ -1,0 +1,11 @@
+# Anonymized Kernel Review Report (internal)
+
+# scope: 実装課題と次の作業項目
+
+# fallback_no_filter: false
+
++#include <linux/debugfs.
+
+@@ -1392,6 +1554,123 @@ static int ad9910_debugfs_reg_access(struct iio_dev *indio_dev,
+
+return ad9910_debugfs_reg_write(st, high32, reg, writeval);

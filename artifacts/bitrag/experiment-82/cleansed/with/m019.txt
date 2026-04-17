@@ -1,0 +1,47 @@
+platform_setup() concatenates simulator arguments into the fixed
+COMMAND_LINE_SIZE cmdline buffer with raw strcat() appends.
+
+The code only checks the size of the argv pointer block that simc_argv()
+fills, not the final length of the concatenated command line string, so a
+long enough argument list can write past the end of cmdline.
+
+<NAME:44575cf5b28512d75644bf54a517dcef304ff809fd511747621b4d64f19aac66> the command line with scnprintf() and stop once the fixed buffer is
+full.
+
+Fixes: b26d0ab0e6fa ("[XTENSA] <NAME:7e92261c4445c0ed9402bf5fd3344de0b6290d85081061d3a63bfae66123b883> platforms into one platforms directory.")
+
+Signed-off-by: <NAME:0fe5b97bb474d54cf6418bbf5c31e937af8393a2b32e4a3bcc952b9b2e486a14> <NAME:f8f0b056d2457ac65952c46287c97cab38b58587cd7791c05de440a13e1fe8a7> <<EMAIL:28e4e6f0694f1c1b4f9078ecdc4ddd9bd31af15cb92c799249645306700b171a>>
+---
+ arch/xtensa/platforms/iss/setup.c | 14 ++++++++++----
+ 1 file changed, 10 insertions(+), 4 deletions(-)
+
+diff --git a/arch/xtensa/platforms/iss/setup.c b/arch/xtensa/platforms/iss/setup.c
+index 0f1fe132691e..9bc7f21c9a0c 100644
+--- a/arch/xtensa/platforms/iss/setup.c
++++ b/arch/xtensa/platforms/iss/setup.c
+@@ -69,15 +69,21 @@ void __init platform_setup(char **p_cmdline)
+ 			pr_err("%s: command line too long: argv_size = %d\n",
+ 			       __func__, argv_size);
+ 		} else {
+-			int i;
++			int i, len = 0;
+ 
+ 			cmdline[0] = 0;
+ 			simc_argv((void *)argv);
+ 
+ 			for (i = 1; i < argc; ++i) {
+-				if (i > 1)
+-					strcat(cmdline, " ");
+-				strcat(cmdline, argv[i]);
++				len += scnprintf(cmdline + len,
++						 COMMAND_LINE_SIZE - len,
++						 "%s%s", i > 1 ? " " : "",
++						 argv[i]);
++				if (len >= COMMAND_LINE_SIZE - 1) {
++					pr_err("%s: command line too long\n",
++					       __func__);
++					break;
++				}
+ 			}
+ 			*p_cmdline = cmdline;
+ 		}

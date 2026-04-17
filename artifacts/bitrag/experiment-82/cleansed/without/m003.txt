@@ -1,0 +1,32 @@
+Fix smatch warning:
+ fs/ceph/addr.c:1489 ceph_submit_write() error: 'req' dereferencing possible ERR_PTR()
+
+Add a check to ensure req is not an ERR_PTR before calling
+ceph_osdc_put_request().
+
+Fixes: 1551ec61dc55 ("ceph: improve error handling in writeback")
+Signed-off-by: <NAME:d3ec72f4a011b06fb74673ba7049856dda598dfa7f80efe3d299e94a4f4529fa> <NAME:bbd0658cce24823c840689fa3ad8d66645a1eaf829349a542ceb40506838b586> <<EMAIL:4d5479f34ac8a72017c63c0eff1aa324e5a1493d74a9d8c1cff5ce8fbc0730cc>>
+---
+ fs/ceph/addr.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/fs/ceph/addr.c b/fs/ceph/addr.c
+index fa4f25f99409.<PHONE:f1d5ed0842bd0016412995ed7bbb9e798f5dc9ba4d4ab8a33308585179ddacf0>be 100644
+--- a/fs/ceph/addr.c
++++ b/fs/ceph/addr.c
+@@ -1468,7 +1468,8 @@ int ceph_submit_write(struct address_space *mapping,
+ 			unlock_page(page);
+ 		}
+ 
+-		ceph_osdc_put_request(req);
++		if (!IS_ERR(req))
++			ceph_osdc_put_request(req);
+ 		return -EIO;
+ 	}
+ 
+-- 
+2.25.1
+
+
+
+

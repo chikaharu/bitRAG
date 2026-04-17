@@ -1,0 +1,11 @@
+{
+  "idx":51,
+  "fetched_at":"epoch:1776414253",
+  "source_url":"https://www.spinics.net/lists/kernel/msg6158463.html",
+  "from_hash":"9f0f0c467b1e6d7c451b70844e7e2e83dec051e676651c9d0e5438a36ef511c5",
+  "email_hashes":[],
+  "phone_hashes":[],
+  "name_token_hashes":["bb0347a468d97e98a9c00e37cebec1ab930f6f1221cae0f1fbb92b07e1900ba2", "469f9b6c1d6ca80af574eebc0fee1c53db857fff4214d204da8269209d5a67ef", "bae0db182974fd4655951483355ed85f4ea949b601bbb33524485915c124a5d1", "4cfdde69bde68452d2921db3186d45b8bc825df51e16b94b9517471589eb4f6f", "55b5c51f8670181b0454a698c930ee641890c5c80b1e7da87e39a768aa8231ac", "d580754468330f66e5c155e16968a2be2a7828eca0885b42a0ce356594bfeab9", "9259d6c3a153f1594a8782113ba27da9bfc1c8c177586bc2c1d8535f8d614448"],
+  "subject":"e: [PATCH] staging: rtl8723bs: simplify boolean comparisons",
+  "body":"Hi suryasaimadhu,\nI am sorry to inform you, but upon checking, I have discovered that \nyour change was introduced in one patch in the past. <NAME:bb0347a468d97e98a9c00e37cebec1ab930f6f1221cae0f1fbb92b07e1900ba2> have probably\nbeen working on master branch(one from <NAME:469f9b6c1d6ca80af574eebc0fee1c53db857fff4214d204da8269209d5a67ef>) and not staging-next. \n<NAME:bae0db182974fd4655951483355ed85f4ea949b601bbb33524485915c124a5d1>, since patch wasn't merged to mainline yet, you didn't see \nthat your change is already present. Also one more thing to note for \nfuture contributions: in Signed-off-by tag you must use your real name\n(<NAME:4cfdde69bde68452d2921db3186d45b8bc825df51e16b94b9517471589eb4f6f> <NAME:55b5c51f8670181b0454a698c930ee641890c5c80b1e7da87e39a768aa8231ac> <email>).\nBest regards,\n<NAME:d580754468330f66e5c155e16968a2be2a7828eca0885b42a0ce356594bfeab9> <NAME:9259d6c3a153f1594a8782113ba27da9bfc1c8c177586bc2c1d8535f8d614448>\n\n\n\n\n"
+}

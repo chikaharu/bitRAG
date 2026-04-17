@@ -1,0 +1,5 @@
+# Anonymized Kernel Review Report (internal_pr)
+
+# scope: 進捗の社内アピール調
+
+# fallback_no_filter: false

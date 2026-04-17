@@ -1,0 +1,36 @@
+<NAME:3270f7fe8acead1d13ab1302994ea2732f3bd98081995e5a454dea82501197e4> explicit comparisons to true/false, which are unnecessary
+and can be error-prone. <NAME:7ab3778776cde4fa728a162a53ad3abcc967d1bd7361039e0942888240c4ce86> them with direct boolean checks.
+
+No functional change intended.
+
+Signed-off-by: suryasaimadhu <<EMAIL:42935cef367a070561f75256c530612483b0fd5dcf771223175ff321159d4c2d>>
+---
+ drivers/staging/rtl8723bs/core/rtw_ap.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/staging/rtl8723bs/core/rtw_ap.c b/drivers/staging/rtl8723bs/core/rtw_ap.c
+index 864cd8b6d1f1..6c29dc55b<PHONE:33678aabdac4a7071a3b0702dc74ccf5f3602240a98cf79f337973323ac05719>
+--- a/drivers/staging/rtl8723bs/core/rtw_ap.c
++++ b/drivers/staging/rtl8723bs/core/rtw_ap.c
+@@ -1013,10 +1013,10 @@ int rtw_check_beacon_data(struct adapter *padapter, u8 *pbuf,  int len)
+ 
+ 		rtw_ht_use_default_setting(padapter);
+ 
+-		if (pmlmepriv->htpriv.sgi_20m == false)
++		if (!pmlmepriv->htpriv.sgi_20m)
+ 			pht_cap->cap_info &= cpu_to_le16(~(IEEE80211_HT_CAP_SGI_20));
+ 
+-		if (pmlmepriv->htpriv.sgi_40m == false)
++		if (!pmlmepriv->htpriv.sgi_40m)
+ 			pht_cap->cap_info &= cpu_to_le16(~(IEEE80211_HT_CAP_SGI_40));
+ 
+ 		if (!TEST_FLAG(pmlmepriv->htpriv.ldpc_cap, LDPC_HT_ENABLE_RX))
+@@ -1156,7 +1156,7 @@ int rtw_acl_add_sta(struct adapter *padapter, u8 *addr)
+ 		paclnode = list_entry(plist, struct rtw_wlan_acl_node, list);
+ 
+ 		if (!memcmp(paclnode->addr, addr, ETH_ALEN)) {
+-			if (paclnode->valid == true) {
++			if (paclnode->valid) {
+ 				added = true;
+ 				break;
+ 			}

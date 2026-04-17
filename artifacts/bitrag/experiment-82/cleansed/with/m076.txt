@@ -1,0 +1,10 @@
+<NAME:99cb30455001609372799b7287e3c04d58b45e36cf76583cbd5b4a6b60b4a2bd>, I missed including the what is change in patch-v2 for this 
+submission.
+
+<NAME:d0b4ba2311b3e84977dc4bb320fe72cd85426f5cf14b487a4c5352ae3ad8cb37> in v2:
+- Update commit message for properly describe the problem and solution.
+<NAME:b1b1bdb480c61d075300d9bff7d9cb69cf31695ea048e478facadf426e8d0fb0> to v1:u{a0} 
+<a  rel="nofollow" href="https://lore.kernel.org/linux-usb/<EMAIL:858920f1b26e28dd7f497441f889ca66833b867d773dbd801a405ecacc5dd766>/">https://lore.kernel.org/linux-usb/<EMAIL:858920f1b26e28dd7f497441f889ca66833b867d773dbd801a405ecacc5dd766>/</a>
+
+Thanks,
+<NAME:b3190fd933e4acd88e3f293d06c47236c2f71237e81b0d62722b2fcdfbbd4298>
