@@ -139,6 +139,7 @@ fn main() {
     fs::write(format!("{OUT}/extern_auto.txt"), auto).unwrap();
 
     fs::write(format!("{OUT}/repair_spectrum.png"), b"placeholder").unwrap();
+    fs::write(format!("{OUT}/spectrum_delta.png"), b"placeholder").unwrap();
 
     let proof = r#"# NAND完全性背理法証明
 
