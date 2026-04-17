@@ -120,7 +120,8 @@ fn chunk_nibble_bitmaps(bytes: &[u8], chunks: usize) -> (Vec<u16>, [u16; 16]) {
 /// チャンクスコア: Σ_{t∈chunk} idf(t)² (純整数演算)
 fn chunk_idf2_scores(bytes: &[u8], chunks: usize) -> Vec<u64> {
     let (per_chunk, df_bm) = chunk_nibble_bitmaps(bytes, chunks);
-    let mask = (1u16 << chunks) - 1;
+    // chunks==16 のとき 1u16<<16 はオーバーフロー → u32 で計算してから切り出し
+    let mask: u16 = (((1u32 << chunks).wrapping_sub(1)) & 0xFFFF) as u16;
     let mut idf2 = [0u64; 16];
     for t in 0..16 {
         let pc = ((!df_bm[t]) & mask).count_ones() as u64;
@@ -140,7 +141,64 @@ fn chunk_idf2_scores(bytes: &[u8], chunks: usize) -> Vec<u64> {
         .collect()
 }
 
-/// チャンクごとに words を gold 側へ差し替えて L1(spectrum) を測る
+fn apply_one_chunk(
+    current: &mut [u64],
+    gold_words: &[u64],
+    c: usize,
+    chunks: usize,
+) {
+    let n_b = current.len();
+    let n_g = gold_words.len();
+    let cs_b = n_b.div_ceil(chunks).max(1);
+    let cs_g = n_g.div_ceil(chunks).max(1);
+    let lo_b = (c * cs_b).min(n_b);
+    let hi_b = ((c + 1) * cs_b).min(n_b);
+    let lo_g = (c * cs_g).min(n_g);
+    let hi_g = ((c + 1) * cs_g).min(n_g);
+    let len = (hi_b - lo_b).min(hi_g - lo_g);
+    for i in 0..len {
+        current[lo_b + i] = gold_words[lo_g + i];
+    }
+}
+
+/// 真の greedy steepest descent: 各ステップで残り全チャンクを試し
+/// L1(spectrum→gold) を最も減らすものを選ぶ
+fn greedy_steepest_descent(
+    buggy_words: &[u64],
+    gold_words: &[u64],
+    chunks: usize,
+    kmax: usize,
+) -> (Vec<usize>, Vec<u64>) {
+    let mut current = buggy_words.to_vec();
+    let gold_spec = xnor_spectrum(gold_words, kmax);
+    let mut traj = Vec::with_capacity(chunks + 1);
+    let mut order = Vec::with_capacity(chunks);
+    let mut remaining: Vec<usize> = (0..chunks).collect();
+
+    let cur_spec = xnor_spectrum(&current, kmax);
+    traj.push(l1_distance(&cur_spec, &gold_spec));
+
+    while !remaining.is_empty() {
+        let mut best: Option<(usize, u64)> = None;
+        for (idx, &c) in remaining.iter().enumerate() {
+            let mut trial = current.clone();
+            apply_one_chunk(&mut trial, gold_words, c, chunks);
+            let l1 = l1_distance(&xnor_spectrum(&trial, kmax), &gold_spec);
+            match best {
+                None => best = Some((idx, l1)),
+                Some((_, cur_l1)) if l1 < cur_l1 => best = Some((idx, l1)),
+                _ => {}
+            }
+        }
+        let (best_idx, best_l1) = best.unwrap();
+        let chosen = remaining.remove(best_idx);
+        apply_one_chunk(&mut current, gold_words, chosen, chunks);
+        order.push(chosen);
+        traj.push(best_l1);
+    }
+    (order, traj)
+}
+
 fn apply_chunks_in_order(
     buggy_words: &[u64],
     gold_words: &[u64],
@@ -149,28 +207,12 @@ fn apply_chunks_in_order(
     kmax: usize,
 ) -> Vec<u64> {
     let mut current = buggy_words.to_vec();
-    let n_b = buggy_words.len();
-    let n_g = gold_words.len();
-    let cs_b = n_b.div_ceil(chunks).max(1);
-    let cs_g = n_g.div_ceil(chunks).max(1);
-
     let gold_spec = xnor_spectrum(gold_words, kmax);
     let mut traj = Vec::with_capacity(order.len() + 1);
-
     let cur_spec = xnor_spectrum(&current, kmax);
     traj.push(l1_distance(&cur_spec, &gold_spec));
-
     for &c in order {
-        let lo_b = (c * cs_b).min(n_b);
-        let hi_b = ((c + 1) * cs_b).min(n_b);
-        let lo_g = (c * cs_g).min(n_g);
-        let hi_g = ((c + 1) * cs_g).min(n_g);
-        let g_seg = &gold_words[lo_g..hi_g];
-        // buggy 側のチャンクを gold 側のチャンクで置換 (短い方に揃える)
-        let len = (hi_b - lo_b).min(hi_g - lo_g);
-        for i in 0..len {
-            current[lo_b + i] = g_seg[i];
-        }
+        apply_one_chunk(&mut current, gold_words, c, chunks);
         let cur_spec = xnor_spectrum(&current, kmax);
         traj.push(l1_distance(&cur_spec, &gold_spec));
     }
@@ -313,21 +355,71 @@ fn candidate_filenames(crate_name: &str) -> Vec<String> {
     ]
 }
 
+/// XNOR popcount スキャンで needle と完全一致する位置を全列挙
+fn xnor_find_all(src: &[u8], needle: &[u8]) -> Vec<usize> {
+    let mut out = Vec::new();
+    let nl = needle.len();
+    let full = nl * 8;
+    if src.len() < nl {
+        return out;
+    }
+    let mut i = 0usize;
+    while i + nl <= src.len() {
+        let mut s = 0usize;
+        for j in 0..nl {
+            s += (!(src[i + j] ^ needle[j])).count_ones() as usize;
+        }
+        if s == full {
+            out.push(i);
+            i += nl;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
 fn synthesize_stub_from_source(crate_name: &str, source: &str) -> String {
+    let bytes = source.as_bytes();
     let mut stub = String::new();
     stub.push_str(&format!("// auto-synthesized stub for `{crate_name}`\n"));
     stub.push_str(&format!("#![crate_name = \"{crate_name}\"]\n"));
     let mut emitted = 0usize;
-    for line in source.lines() {
-        let t = line.trim_start();
-        if t.starts_with("pub struct ")
-            || t.starts_with("pub fn ")
-            || t.starts_with("pub use ")
-            || t.starts_with("pub enum ")
-            || t.starts_with("pub trait ")
-            || t.starts_with("pub type ")
-            || t.starts_with("pub const ")
-        {
+    let mut hits: Vec<usize> = Vec::new();
+    for needle in &[
+        &b"pub struct "[..],
+        &b"pub fn "[..],
+        &b"pub use "[..],
+        &b"pub enum "[..],
+        &b"pub trait "[..],
+        &b"pub type "[..],
+        &b"pub const "[..],
+    ] {
+        for h in xnor_find_all(bytes, needle) {
+            // 行頭限定: 直前が改行 or ファイル先頭、ただしインデント許容のため遡って空白スキップ
+            let mut p = h;
+            while p > 0 {
+                let c = bytes[p - 1];
+                if c == b' ' || c == b'\t' {
+                    p -= 1;
+                } else {
+                    break;
+                }
+            }
+            if p == 0 || bytes[p - 1] == b'\n' {
+                hits.push(h);
+            }
+        }
+    }
+    hits.sort();
+    hits.dedup();
+    for h in hits {
+        // 行末まで取り出す
+        let mut e = h;
+        while e < bytes.len() && bytes[e] != b'\n' {
+            e += 1;
+        }
+        if let Ok(line) = std::str::from_utf8(&bytes[h..e]) {
             stub.push_str(line);
             stub.push('\n');
             emitted += 1;
@@ -585,26 +677,22 @@ fn main() {
         ));
         delta_series.push((name.to_string(), delta));
 
-        // spectrum-steepest 順
-        let bchunks = chunk_spectrum_contributions(&bw, KMAX, CHUNKS);
-        let gchunks = chunk_spectrum_contributions(&gw, KMAX, CHUNKS);
-        let mut spec_mags: Vec<(usize, u64)> = (0..CHUNKS)
-            .map(|c| {
-                let m: u64 = (0..=KMAX).map(|k| bchunks[c][k].abs_diff(gchunks[c][k])).sum();
-                (c, m)
+        // 真の greedy steepest descent (毎ステップ post-application L1 で最良を選ぶ)
+        let (order_spec, traj_spec) = greedy_steepest_descent(&bw, &gw, CHUNKS, KMAX);
+        let spec_mags: Vec<(usize, u64)> = order_spec
+            .iter()
+            .enumerate()
+            .map(|(rank, &c)| {
+                let drop = traj_spec[rank].saturating_sub(traj_spec[rank + 1]);
+                (c, drop)
             })
             .collect();
-        spec_mags.sort_by(|a, b| b.1.cmp(&a.1));
 
         // IDF² 順
         let idf2 = chunk_idf2_scores(&bbytes, CHUNKS);
         let mut idf2_mags: Vec<(usize, u64)> = idf2.iter().enumerate().map(|(c, &v)| (c, v)).collect();
         idf2_mags.sort_by(|a, b| b.1.cmp(&a.1));
-
-        // 軌跡計算
-        let order_spec: Vec<usize> = spec_mags.iter().map(|(c, _)| *c).collect();
         let order_idf2: Vec<usize> = idf2_mags.iter().map(|(c, _)| *c).collect();
-        let traj_spec = apply_chunks_in_order(&bw, &gw, &order_spec, CHUNKS, KMAX);
         let traj_idf2 = apply_chunks_in_order(&bw, &gw, &order_idf2, CHUNKS, KMAX);
 
         chunk_repair.push((name.to_string(), spec_mags, idf2_mags));
