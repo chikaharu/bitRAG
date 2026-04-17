@@ -9,6 +9,7 @@ path = "src/main.rs"
 
 [dependencies]
 plotters = { version = "0.3", default-features = false, features = ["bitmap_backend", "bitmap_encoder", "full_palette", "line_series", "point_series"] }
+bitrag-core = { path = "../bitrag-core", features = ["plot-goldcycle"] }
 
 [profile.release]
 opt-level = 3

@@ -5,6 +5,7 @@ pub mod idf;
 pub mod matrix;
 pub mod eval;
 pub mod nibble_hash;
+pub mod gold_cycle;
 
 #[cfg(feature = "plot-fonts")]
 pub mod fonts;
