@@ -810,6 +810,12 @@ fn period_report(buckets: &[Bucket], pop_mat: &[Vec<f64>]) {
     let mut corr: Vec<Vec<f64>> = vec![vec![0.0; nb]; nrows];
     let mut peak_lag: Vec<usize> = vec![0; nrows];
     let mut peak_score: Vec<f64> = vec![0.0; nrows];
+    // シャッフル検定 (時間ビン順序をランダム置換した帰無分布)
+    // p_peak = (#{shuffled peak_score >= observed} + 1) / (B + 1)
+    // 定数列 / 単一非ゼロ点 の場合は p_peak = 1.0 とする。
+    const SHUFFLE_B: usize = 2000;
+    const SIG_ALPHA: f64 = 0.05;
+    let mut p_peak: Vec<f64> = vec![1.0; nrows];
     for (bi, x) in pop_mat.iter().enumerate() {
         let mean: f64 = x.iter().sum::<f64>() / nb as f64;
         let var: f64 = x.iter().map(|&v| (v - mean).powi(2)).sum::<f64>() / nb as f64;
@@ -834,22 +840,56 @@ fn period_report(buckets: &[Bucket], pop_mat: &[Vec<f64>]) {
             }
         }
         peak_lag[bi] = best_k;
-        peak_score[bi] = best_v.max(0.0);
+        let observed = best_v.max(0.0);
+        peak_score[bi] = observed;
+
+        // ── シャッフル帰無分布: 時間ビンの順序を Fisher–Yates で B 回置換し、
+        //    各置換系列の peak_score を計算して observed と比較する。
+        //    seed は bucket index と from_hash 由来のハッシュで決定論的に。
+        let seed = shuffle_seed(bi, &buckets[bi].from_hash);
+        let mut rng = XorShift64::new(seed);
+        let mut shuffled: Vec<f64> = x.clone();
+        let mut ge = 1usize; // ラプラス補正: +1 in numerator
+        for _ in 0..SHUFFLE_B {
+            // Fisher–Yates: 時間軸 t の順序のみ置換 (mean/var は不変)
+            for i in (1..nb).rev() {
+                let j = (rng.next_u64() % (i as u64 + 1)) as usize;
+                shuffled.swap(i, j);
+            }
+            let mut s_best = f64::NEG_INFINITY;
+            for k in 1..nb {
+                let mut acc = 0.0;
+                for t in 0..nb {
+                    acc += (shuffled[t] - mean) * (shuffled[(t + k) % nb] - mean);
+                }
+                let r = acc / (nb as f64 * var);
+                if r > s_best {
+                    s_best = r;
+                }
+            }
+            if s_best.max(0.0) >= observed {
+                ge += 1;
+            }
+        }
+        p_peak[bi] = ge as f64 / (SHUFFLE_B as f64 + 1.0);
     }
 
-    // (1) TSV: bucket × lag (k=1..N-1) の正規化相関、および peak_lag/peak_score
-    let mut tsv = String::from("bucket_rank\tfrom_hash\tn_msgs\tpeak_lag\tpeak_score");
+    // (1) TSV: bucket × lag (k=1..N-1) の正規化相関、peak_lag/peak_score、p_peak
+    let mut tsv = String::from("bucket_rank\tfrom_hash\tn_msgs\tpeak_lag\tpeak_score\tp_peak\tsig");
     for k in 1..nb {
         tsv.push_str(&format!("\tr_lag{k}"));
     }
     tsv.push('\n');
     for (bi, b) in buckets.iter().enumerate() {
+        let sig = if p_peak[bi] < SIG_ALPHA { "*" } else { "" };
         tsv.push_str(&format!(
-            "{bi}\t{}\t{}\t{}\t{:.4}",
+            "{bi}\t{}\t{}\t{}\t{:.4}\t{:.4}\t{}",
             b.from_hash,
             b.indices.len(),
             peak_lag[bi],
             peak_score[bi],
+            p_peak[bi],
+            sig,
         ));
         for k in 1..nb {
             tsv.push_str(&format!("\t{:.4}", corr[bi][k]));
@@ -858,7 +898,7 @@ fn period_report(buckets: &[Bucket], pop_mat: &[Vec<f64>]) {
     }
     fs::write(format!("{ROOT}/results/bucket_period.tsv"), tsv).unwrap();
 
-    // (2) 棒グラフ: 上位 N バケットの peak_score (peak_lag をサイドカーへ)
+    // (2) 棒グラフ: 上位 N バケットの peak_score (peak_lag/p_peak をサイドカーへ)
     let topn = DRIFT_TOPN.min(nrows);
     let bars: Vec<f64> = (0..topn).map(|bi| peak_score[bi]).collect();
     let bar_path = format!("{ROOT}/results/drift_period_peaks.png");
@@ -868,13 +908,22 @@ fn period_report(buckets: &[Bucket], pop_mat: &[Vec<f64>]) {
     );
     cap.push_str(&format!("x-axis ({topn}): bucket-rank (top by n_msgs)\n"));
     cap.push_str("y-axis: peak normalized r(k>=1)  (1.0 = perfect periodic)\n");
+    cap.push_str(&format!(
+        "shuffle test: B={SHUFFLE_B}, p_peak = (#shuffle peak >= observed + 1)/(B+1)\n"
+    ));
+    cap.push_str(&format!(
+        "significance: '*' marks bucket with p_peak < {SIG_ALPHA}\n"
+    ));
     for bi in 0..topn {
+        let sig = if p_peak[bi] < SIG_ALPHA { " *" } else { "" };
         cap.push_str(&format!(
-            "  bucket #{bi} ({}…) n_msgs={} peak_lag={} peak_score={:.4}\n",
+            "  bucket #{bi} ({}…) n_msgs={} peak_lag={} peak_score={:.4} p_peak={:.4}{}\n",
             &buckets[bi].from_hash[..8.min(buckets[bi].from_hash.len())],
             buckets[bi].indices.len(),
             peak_lag[bi],
             peak_score[bi],
+            p_peak[bi],
+            sig,
         ));
     }
     let _ = fs::write(format!("{bar_path}.caption.txt"), cap);
@@ -893,6 +942,40 @@ fn period_report(buckets: &[Bucket], pop_mat: &[Vec<f64>]) {
             "bucket-rank",
         );
     }
+}
+
+// ── 決定論的 PRNG (シャッフル検定用) ────────────────────────
+//   依存追加を避けるため、xorshift64* を最小実装で同梱する。
+//   seed は (bucket index, from_hash) から FNV-1a で派生させ、
+//   実行ごとの再現性を担保する。
+struct XorShift64 {
+    state: u64,
+}
+impl XorShift64 {
+    fn new(seed: u64) -> Self {
+        // 0 シードを避けるため必ず非ゼロ化する。
+        let s = if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed };
+        Self { state: s }
+    }
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.state = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+}
+fn shuffle_seed(bi: usize, from_hash: &str) -> u64 {
+    // FNV-1a 64-bit
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in from_hash.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    h ^= bi as u64;
+    h = h.wrapping_mul(0x100_0000_01b3);
+    h
 }
 
 // ── スコア・生成 ─────────────────────────────────────────────
