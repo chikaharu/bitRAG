@@ -24,12 +24,12 @@ args = "bitrag-sched: Job Scheduler"
 name = "bitrag-sched: Job Scheduler"
 author = "agent"
 
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "artifacts/bitrag/scheduler/target/release/bitrag-sched"
-
 [workflows.workflow.metadata]
 outputType = "console"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "BITRAG_FONT_DIR=$PWD/artifacts/bitrag/assets/fonts artifacts/bitrag/scheduler/target/release/bitrag-sched"
 
 [agent]
 stack = "PNPM_WORKSPACE"
