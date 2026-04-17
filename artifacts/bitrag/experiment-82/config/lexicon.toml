@@ -1,0 +1,37 @@
+# 多言語語彙辞書 (E82 stakeholder filter)
+#
+# 構造: [<stakeholder>.<kind>] kind は include / exclude のいずれか
+#       en/ja/zh 各言語ごとに 1 行で配列を定義する。
+#
+# 解釈規則:
+#   - exclude: いずれかの語彙にヒットしたら不採択
+#   - include: いずれかの語彙にヒットしたら採択
+#   - ASCII 語彙は小文字化済み文字列で比較、CJK 語彙は原文比較
+#
+# このファイルが欠損 / パース失敗した場合は main.rs 内の
+# DEFAULT_* ハードコード値にフォールバックする。
+
+[external.exclude]
+en = ["todo", "fixme", "hack", "wtf", "broken"]
+ja = ["未対応", "暫定", "やっつけ", "握り潰", "バグ"]
+zh = ["待办", "未修", "凑合", "黑魔法", "缺陷"]
+
+[internal.include]
+en = ["fix", "patch", "bug", "issue", "todo"]
+ja = ["修正", "対応", "障害", "不具合", "課題"]
+zh = ["修复", "补丁", "缺陷", "问题", "待办"]
+
+[pr.include]
+en = ["improve", "better", "fast", "safe", "stable"]
+ja = ["改善", "向上", "高速", "安全", "安定"]
+zh = ["改进", "提升", "高速", "安全", "稳定"]
+
+[technical.include]
+en = ["(", "->", "::", "struct", "ret"]
+ja = ["関数", "引数", "構造体", "戻り値", "実装"]
+zh = ["函数", "参数", "结构体", "返回", "实现"]
+
+[internal_pr.include]
+en = ["done", "merge", "ack", "review", "ship"]
+ja = ["完了", "マージ", "承認", "レビュー", "出荷"]
+zh = ["完成", "合并", "确认", "评审", "发布"]

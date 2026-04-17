@@ -1086,7 +1086,10 @@ const STAKEHOLDERS: &[(&str, &str)] = &[
 // 英 / 日 / 中 の語彙を融合した stakeholder 別フィルタ。
 // EXCLUDE 系 (external) は any-hit を否定、INCLUDE 系は any-hit を採択。
 // 日本語/中国語は to_lowercase の影響を受けないので原文一致で判定する。
-const LEX_EXTERNAL_NG: &[&str] = &[
+//
+// 実体は config/lexicon.toml から起動時に一度だけロードする。
+// ファイル欠損 / パース失敗時は以下の DEFAULT_* にフォールバックする。
+const DEFAULT_LEX_EXTERNAL_NG: &[&str] = &[
     // en
     "todo", "fixme", "hack", "wtf", "broken",
     // ja
@@ -1094,7 +1097,7 @@ const LEX_EXTERNAL_NG: &[&str] = &[
     // zh
     "待办", "未修", "凑合", "黑魔法", "缺陷",
 ];
-const LEX_INTERNAL_OK: &[&str] = &[
+const DEFAULT_LEX_INTERNAL_OK: &[&str] = &[
     // en
     "fix", "patch", "bug", "issue", "todo",
     // ja
@@ -1102,7 +1105,7 @@ const LEX_INTERNAL_OK: &[&str] = &[
     // zh
     "修复", "补丁", "缺陷", "问题", "待办",
 ];
-const LEX_PR_OK: &[&str] = &[
+const DEFAULT_LEX_PR_OK: &[&str] = &[
     // en
     "improve", "better", "fast", "safe", "stable",
     // ja
@@ -1110,7 +1113,7 @@ const LEX_PR_OK: &[&str] = &[
     // zh
     "改进", "提升", "高速", "安全", "稳定",
 ];
-const LEX_TECHNICAL_OK: &[&str] = &[
+const DEFAULT_LEX_TECHNICAL_OK: &[&str] = &[
     // en / 記号
     "(", "->", "::", "struct", "ret",
     // ja
@@ -1118,7 +1121,7 @@ const LEX_TECHNICAL_OK: &[&str] = &[
     // zh
     "函数", "参数", "结构体", "返回", "实现",
 ];
-const LEX_INTERNAL_PR_OK: &[&str] = &[
+const DEFAULT_LEX_INTERNAL_PR_OK: &[&str] = &[
     // en
     "done", "merge", "ack", "review", "ship",
     // ja
@@ -1127,25 +1130,183 @@ const LEX_INTERNAL_PR_OK: &[&str] = &[
     "完成", "合并", "确认", "评审", "发布",
 ];
 
-fn contains_any(sentence_lc: &str, sentence_raw: &str, lex: &[&str]) -> bool {
+const LEXICON_TOML_PATH: &str = "artifacts/bitrag/experiment-82/config/lexicon.toml";
+
+#[derive(Default)]
+struct LexiconBundle {
+    external_ng: Vec<String>,
+    internal_ok: Vec<String>,
+    pr_ok: Vec<String>,
+    technical_ok: Vec<String>,
+    internal_pr_ok: Vec<String>,
+}
+
+/// 簡易 TOML サブセットパーサ。
+/// 受理する構文:
+///   - `# ...` 行コメント / 空行
+///   - `[stakeholder.kind]` セクションヘッダ (ドット区切りで 2 階層ちょうど)
+///   - `key = ["str1", "str2", ...]` 文字列配列 (1 行に閉じる前提、行末コメント不可)
+/// それ以外の構文 (複数行配列・行末コメント・エスケープ等) はエラーとし、
+/// 呼び出し側で DEFAULT_* にフォールバックする。
+fn parse_lexicon_toml(src: &str) -> Result<LexiconBundle, String> {
+    // sections[(stakeholder, kind, lang)] = Vec<String>
+    let mut sections: BTreeMap<(String, String, String), Vec<String>> = BTreeMap::new();
+    let mut cur: Option<(String, String)> = None; // (stakeholder, kind)
+
+    for (lineno, raw) in src.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let inner = &line[1..line.len() - 1];
+            let parts: Vec<&str> = inner.split('.').map(|s| s.trim()).collect();
+            if parts.len() != 2 {
+                return Err(format!(
+                    "line {}: section must be [stakeholder.kind] (got [{}])",
+                    lineno + 1,
+                    inner
+                ));
+            }
+            cur = Some((parts[0].to_string(), parts[1].to_string()));
+            continue;
+        }
+        // key = [ ... ]
+        let eq = line.find('=').ok_or_else(|| {
+            format!("line {}: expected `key = [..]` (got `{}`)", lineno + 1, line)
+        })?;
+        let (k, v) = line.split_at(eq);
+        let key = k.trim().to_string();
+        let val = v[1..].trim();
+        if !(val.starts_with('[') && val.ends_with(']')) {
+            return Err(format!(
+                "line {}: value must be a [..] string array",
+                lineno + 1
+            ));
+        }
+        let body = &val[1..val.len() - 1];
+        let mut items: Vec<String> = Vec::new();
+        // 文字列リテラル "..." をエスケープなしで抽出 (CJK / 記号を許容)。
+        let bytes = body.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            // skip ws / comma
+            while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b',') {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            if bytes[i] != b'"' {
+                return Err(format!(
+                    "line {}: array elements must be \"..\" strings",
+                    lineno + 1
+                ));
+            }
+            i += 1;
+            let start = i;
+            while i < bytes.len() && bytes[i] != b'"' {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                return Err(format!("line {}: unterminated string", lineno + 1));
+            }
+            // body は &str なので start..i バイト範囲は valid UTF-8 境界
+            items.push(body[start..i].to_string());
+            i += 1; // skip closing quote
+        }
+        let (st, kind) = cur
+            .clone()
+            .ok_or_else(|| format!("line {}: assignment outside any [section]", lineno + 1))?;
+        sections.insert((st, kind, key), items);
+    }
+
+    let take = |b: &mut LexiconBundle, st: &str, kind: &str, target: fn(&mut LexiconBundle) -> &mut Vec<String>| {
+        for lang in ["en", "ja", "zh"] {
+            if let Some(v) = sections.get(&(st.to_string(), kind.to_string(), lang.to_string())) {
+                target(b).extend(v.iter().cloned());
+            }
+        }
+    };
+    let mut b = LexiconBundle::default();
+    take(&mut b, "external", "exclude", |x| &mut x.external_ng);
+    take(&mut b, "internal", "include", |x| &mut x.internal_ok);
+    take(&mut b, "pr", "include", |x| &mut x.pr_ok);
+    take(&mut b, "technical", "include", |x| &mut x.technical_ok);
+    take(&mut b, "internal_pr", "include", |x| &mut x.internal_pr_ok);
+
+    // どれか 1 つでも空のままなら入力不備とみなしフォールバックさせる
+    if b.external_ng.is_empty()
+        || b.internal_ok.is_empty()
+        || b.pr_ok.is_empty()
+        || b.technical_ok.is_empty()
+        || b.internal_pr_ok.is_empty()
+    {
+        return Err("one or more stakeholder lexicons are empty after parse".to_string());
+    }
+    Ok(b)
+}
+
+fn defaults_bundle() -> LexiconBundle {
+    LexiconBundle {
+        external_ng: DEFAULT_LEX_EXTERNAL_NG.iter().map(|s| s.to_string()).collect(),
+        internal_ok: DEFAULT_LEX_INTERNAL_OK.iter().map(|s| s.to_string()).collect(),
+        pr_ok: DEFAULT_LEX_PR_OK.iter().map(|s| s.to_string()).collect(),
+        technical_ok: DEFAULT_LEX_TECHNICAL_OK.iter().map(|s| s.to_string()).collect(),
+        internal_pr_ok: DEFAULT_LEX_INTERNAL_PR_OK
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+    }
+}
+
+fn lexicon() -> &'static LexiconBundle {
+    use std::sync::OnceLock;
+    static CELL: OnceLock<LexiconBundle> = OnceLock::new();
+    CELL.get_or_init(|| match fs::read_to_string(LEXICON_TOML_PATH) {
+        Ok(src) => match parse_lexicon_toml(&src) {
+            Ok(b) => {
+                eprintln!("[lexicon] loaded from {}", LEXICON_TOML_PATH);
+                b
+            }
+            Err(e) => {
+                eprintln!(
+                    "[lexicon] parse error in {}: {} — falling back to built-in defaults",
+                    LEXICON_TOML_PATH, e
+                );
+                defaults_bundle()
+            }
+        },
+        Err(_) => {
+            eprintln!(
+                "[lexicon] {} not found — using built-in defaults",
+                LEXICON_TOML_PATH
+            );
+            defaults_bundle()
+        }
+    })
+}
+
+fn contains_any(sentence_lc: &str, sentence_raw: &str, lex: &[String]) -> bool {
     lex.iter().any(|kw| {
         // ASCII 語彙は小文字化済み文字列で比較。CJK は原文で比較。
         if kw.is_ascii() {
-            sentence_lc.contains(*kw)
+            sentence_lc.contains(kw.as_str())
         } else {
-            sentence_raw.contains(*kw)
+            sentence_raw.contains(kw.as_str())
         }
     })
 }
 
 fn lexicon_filter(stakeholder: &str, sentence: &str) -> bool {
     let s_lc = sentence.to_lowercase();
+    let lx = lexicon();
     match stakeholder {
-        "external" => !contains_any(&s_lc, sentence, LEX_EXTERNAL_NG),
-        "internal" => contains_any(&s_lc, sentence, LEX_INTERNAL_OK),
-        "pr" => contains_any(&s_lc, sentence, LEX_PR_OK),
-        "technical" => contains_any(&s_lc, sentence, LEX_TECHNICAL_OK),
-        "internal_pr" => contains_any(&s_lc, sentence, LEX_INTERNAL_PR_OK),
+        "external" => !contains_any(&s_lc, sentence, &lx.external_ng),
+        "internal" => contains_any(&s_lc, sentence, &lx.internal_ok),
+        "pr" => contains_any(&s_lc, sentence, &lx.pr_ok),
+        "technical" => contains_any(&s_lc, sentence, &lx.technical_ok),
+        "internal_pr" => contains_any(&s_lc, sentence, &lx.internal_pr_ok),
         _ => true,
     }
 }
