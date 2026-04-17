@@ -4,10 +4,8 @@
 
 # fallback_no_filter: false
 
-# lang_mix: en=0.
++} __packed;
 
-683 ja=0.
++	u64 tmp64, backup;
 
-000 zh=0.
-
-000 other=0.
++				  AD9910_CFR1_RAM_PLAYBACK_DEST_MSK |

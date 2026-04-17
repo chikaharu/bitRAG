@@ -1,8 +1,6 @@
 # Anonymized Kernel Review Report (internal)
 # scope: 実装課題と次の作業項目
 # fallback_no_filter: false
-# lang_mix: en=0.673 ja=0.000 zh=0.000 other=0.327
-# primary_lang: en
 
 +#include <linux/debugfs.
 

@@ -1,8 +1,6 @@
 # Anonymized Kernel Review Report (internal)
 # scope: 実装課題と次の作業項目
 # fallback_no_filter: false
-# lang_mix: en=0.523 ja=0.000 zh=0.000 other=0.477
-# primary_lang: en
 
 Fixes:<PHONE:09c7dd540a0e5b1c7c741b1d3faaa8f89f8c9a33f9c10e95c837c462c5dd5a25>d74bc ("mac80211: minstrel_ht: add basic support for VHT rates <= <EMAIL:c14355e3db5771d96cb514279000658dd8c7a8c66ff6577af8736861ff0fc2e7>")
 

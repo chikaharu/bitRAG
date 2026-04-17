@@ -1,8 +1,6 @@
 # Anonymized Kernel Review Report (internal_pr)
 # scope: 進捗の社内アピール調
 # fallback_no_filter: false
-# lang_mix: en=0.640 ja=0.000 zh=0.000 other=0.360
-# primary_lang: en
 
 bytes into fixed stack buffers with simple_write_to_buffer() and then
 

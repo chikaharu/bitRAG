@@ -4,8 +4,6 @@ Fixes: 8ea4484d0c2b ("mailbox: Add generic mechanism for testing <NAME:92bea4d52
 
 Fixes: 49da7e64f33e ("<NAME:6ef7c9b15ecdd69083724b84cfdc2100351963488b51b4ea2fcbddf493fbec94> <NAME:4a1898716ef67796fcc80c7426c4f876d398de27da5c73a3accf425e42a7f412> UML <NAME:b0d51c58c8b9c1f458fadf16c7d375630ef51da4df81915893b05c0fa4ed8bc6> <NAME:3009be769fb8f956e8413ee9f3e0836e34968bc40457d0a10c549d2edcf00cc1> <NAME:b4def8217cadae26d4da633fd2a4e58e326cbb5d570afdc3989484da07af3579>")
 
-Fixes: 5b636857fee6 ("TOMOYO: <NAME:410083735735a10e658a19edd1704e606c9dd112e225825b63fafeded766c8b9> using argv[]/envp[] of execve() as conditions.
-
 Fixes: bf<PHONE:e13ecff42d5b8abd16bf9ec05375fc491659c6910fdf76434246c010de0b3c0d>f52 ("powerpc/powernv: Add support to clear sensor groups data")
 
 <NAME:44575cf5b28512d75644bf54a517dcef304ff809fd511747621b4d64f19aac66> the command line with scnprintf() and stop once the fixed buffer is

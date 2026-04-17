@@ -768,10 +768,6 @@ fn drift_report(msgs: &[AnonMsg], fps: &[u64], buckets: &[Bucket]) {
         }
     }
     fs::write(format!("{ROOT}/results/bucket_drift.tsv"), tsv).unwrap();
-
-    // (d) 各バケットの popcount(t) 系列に対する回転相関 (XCORR over t-axis)
-    period_report(buckets, &pop_mat);
-
     let nonempty: usize = table.iter().flatten().filter(|c| c.is_some()).count();
     let t_lo = bin_edges.first().copied().unwrap_or(0);
     let t_hi = bin_edges.last().copied().unwrap_or(0);
@@ -787,195 +783,6 @@ fn drift_report(msgs: &[AnonMsg], fps: &[u64], buckets: &[Bucket]) {
     if nonempty == 0 {
         eprintln!("WARN: drift table is fully empty — fetched_at metadata may be missing");
     }
-}
-
-/// 各バケットの popcount(t) 系列に対し、時間軸まわりの**回転相関**
-/// (circular auto-correlation, XCORR over t-axis) を計算する。
-/// これは popcount 系列をフーリエ風に分解する素朴な代替であり、
-/// ハッシュバケットごとの活動リズム (営業時間バースト/週次傾向 等) を
-/// 定量比較するための基底成分とみなせる。
-///
-/// 出力:
-///   - results/bucket_period.tsv         (bucket × lag k=1..N-1 の正規化相関)
-///   - results/drift_period_peaks.png    (バケット毎の最大スコアと周期 棒グラフ)
-///   - results/drift_period_heatmap.png  (バケット × 周期 lag の正規化相関 ヒートマップ)
-fn period_report(buckets: &[Bucket], pop_mat: &[Vec<f64>]) {
-    if pop_mat.is_empty() || pop_mat[0].is_empty() {
-        return;
-    }
-    let nb = pop_mat[0].len();
-    // 正規化回転相関: r(k) = (1/N) * Σ_t (x[t]-μ)(x[(t+k)%N]-μ) / σ²
-    // σ²=0 (定数列) のときは r(k)=0 とする。r(0) は常に 1 (定数列以外) となる。
-    let nrows = buckets.len();
-    let mut corr: Vec<Vec<f64>> = vec![vec![0.0; nb]; nrows];
-    let mut peak_lag: Vec<usize> = vec![0; nrows];
-    let mut peak_score: Vec<f64> = vec![0.0; nrows];
-    // シャッフル検定 (時間ビン順序をランダム置換した帰無分布)
-    // p_peak = (#{shuffled peak_score >= observed} + 1) / (B + 1)
-    // 定数列 / 単一非ゼロ点 の場合は p_peak = 1.0 とする。
-    const SHUFFLE_B: usize = 2000;
-    const SIG_ALPHA: f64 = 0.05;
-    let mut p_peak: Vec<f64> = vec![1.0; nrows];
-    for (bi, x) in pop_mat.iter().enumerate() {
-        let mean: f64 = x.iter().sum::<f64>() / nb as f64;
-        let var: f64 = x.iter().map(|&v| (v - mean).powi(2)).sum::<f64>() / nb as f64;
-        if var <= 0.0 {
-            // 定数列: 相関は定義不能。peak は 0 のままにする。
-            continue;
-        }
-        for k in 0..nb {
-            let mut acc = 0.0;
-            for t in 0..nb {
-                acc += (x[t] - mean) * (x[(t + k) % nb] - mean);
-            }
-            corr[bi][k] = acc / (nb as f64 * var);
-        }
-        // peak は k=1..N-1 の中から探す (k=0 は自明に 1)。
-        let mut best_k = 0usize;
-        let mut best_v = f64::NEG_INFINITY;
-        for k in 1..nb {
-            if corr[bi][k] > best_v {
-                best_v = corr[bi][k];
-                best_k = k;
-            }
-        }
-        peak_lag[bi] = best_k;
-        let observed = best_v.max(0.0);
-        peak_score[bi] = observed;
-
-        // ── シャッフル帰無分布: 時間ビンの順序を Fisher–Yates で B 回置換し、
-        //    各置換系列の peak_score を計算して observed と比較する。
-        //    seed は bucket index と from_hash 由来のハッシュで決定論的に。
-        let seed = shuffle_seed(bi, &buckets[bi].from_hash);
-        let mut rng = XorShift64::new(seed);
-        let mut shuffled: Vec<f64> = x.clone();
-        let mut ge = 1usize; // ラプラス補正: +1 in numerator
-        for _ in 0..SHUFFLE_B {
-            // Fisher–Yates: 時間軸 t の順序のみ置換 (mean/var は不変)
-            for i in (1..nb).rev() {
-                let j = (rng.next_u64() % (i as u64 + 1)) as usize;
-                shuffled.swap(i, j);
-            }
-            let mut s_best = f64::NEG_INFINITY;
-            for k in 1..nb {
-                let mut acc = 0.0;
-                for t in 0..nb {
-                    acc += (shuffled[t] - mean) * (shuffled[(t + k) % nb] - mean);
-                }
-                let r = acc / (nb as f64 * var);
-                if r > s_best {
-                    s_best = r;
-                }
-            }
-            if s_best.max(0.0) >= observed {
-                ge += 1;
-            }
-        }
-        p_peak[bi] = ge as f64 / (SHUFFLE_B as f64 + 1.0);
-    }
-
-    // (1) TSV: bucket × lag (k=1..N-1) の正規化相関、peak_lag/peak_score、p_peak
-    let mut tsv = String::from("bucket_rank\tfrom_hash\tn_msgs\tpeak_lag\tpeak_score\tp_peak\tsig");
-    for k in 1..nb {
-        tsv.push_str(&format!("\tr_lag{k}"));
-    }
-    tsv.push('\n');
-    for (bi, b) in buckets.iter().enumerate() {
-        let sig = if p_peak[bi] < SIG_ALPHA { "*" } else { "" };
-        tsv.push_str(&format!(
-            "{bi}\t{}\t{}\t{}\t{:.4}\t{:.4}\t{}",
-            b.from_hash,
-            b.indices.len(),
-            peak_lag[bi],
-            peak_score[bi],
-            p_peak[bi],
-            sig,
-        ));
-        for k in 1..nb {
-            tsv.push_str(&format!("\t{:.4}", corr[bi][k]));
-        }
-        tsv.push('\n');
-    }
-    fs::write(format!("{ROOT}/results/bucket_period.tsv"), tsv).unwrap();
-
-    // (2) 棒グラフ: 上位 N バケットの peak_score (peak_lag/p_peak をサイドカーへ)
-    let topn = DRIFT_TOPN.min(nrows);
-    let bars: Vec<f64> = (0..topn).map(|bi| peak_score[bi]).collect();
-    let bar_path = format!("{ROOT}/results/drift_period_peaks.png");
-    plot_bars(&bar_path, &bars, &RGBColor(64, 128, 200));
-    let mut cap = String::from(
-        "drift_period_peaks: bucket × peak circular auto-correlation of popcount(t)\n",
-    );
-    cap.push_str(&format!("x-axis ({topn}): bucket-rank (top by n_msgs)\n"));
-    cap.push_str("y-axis: peak normalized r(k>=1)  (1.0 = perfect periodic)\n");
-    cap.push_str(&format!(
-        "shuffle test: B={SHUFFLE_B}, p_peak = (#shuffle peak >= observed + 1)/(B+1)\n"
-    ));
-    cap.push_str(&format!(
-        "significance: '*' marks bucket with p_peak < {SIG_ALPHA}\n"
-    ));
-    for bi in 0..topn {
-        let sig = if p_peak[bi] < SIG_ALPHA { " *" } else { "" };
-        cap.push_str(&format!(
-            "  bucket #{bi} ({}…) n_msgs={} peak_lag={} peak_score={:.4} p_peak={:.4}{}\n",
-            &buckets[bi].from_hash[..8.min(buckets[bi].from_hash.len())],
-            buckets[bi].indices.len(),
-            peak_lag[bi],
-            peak_score[bi],
-            p_peak[bi],
-            sig,
-        ));
-    }
-    let _ = fs::write(format!("{bar_path}.caption.txt"), cap);
-
-    // (3) ヒートマップ: bucket × lag (k=1..N-1) の正規化相関スコア比較
-    //     負値はクリップして 0 とし、色は blue(low)→red(high)。
-    if nb >= 2 {
-        let mat: Vec<Vec<f64>> = (0..nrows)
-            .map(|bi| (1..nb).map(|k| corr[bi][k].max(0.0)).collect())
-            .collect();
-        plot_heatmap_labeled(
-            &format!("{ROOT}/results/drift_period_heatmap.png"),
-            &mat,
-            "bucket × lag k: circular auto-corr of popcount(t) (clipped ≥0)",
-            "lag k (1..N-1)",
-            "bucket-rank",
-        );
-    }
-}
-
-// ── 決定論的 PRNG (シャッフル検定用) ────────────────────────
-//   依存追加を避けるため、xorshift64* を最小実装で同梱する。
-//   seed は (bucket index, from_hash) から FNV-1a で派生させ、
-//   実行ごとの再現性を担保する。
-struct XorShift64 {
-    state: u64,
-}
-impl XorShift64 {
-    fn new(seed: u64) -> Self {
-        // 0 シードを避けるため必ず非ゼロ化する。
-        let s = if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed };
-        Self { state: s }
-    }
-    fn next_u64(&mut self) -> u64 {
-        let mut x = self.state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.state = x;
-        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-}
-fn shuffle_seed(bi: usize, from_hash: &str) -> u64 {
-    // FNV-1a 64-bit
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in from_hash.as_bytes() {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x100_0000_01b3);
-    }
-    h ^= bi as u64;
-    h = h.wrapping_mul(0x100_0000_01b3);
-    h
 }
 
 // ── スコア・生成 ─────────────────────────────────────────────
@@ -1083,329 +890,34 @@ const STAKEHOLDERS: &[(&str, &str)] = &[
     ("internal_pr", "進捗の社内アピール調"),
 ];
 
-// 英 / 日 / 中 の語彙を融合した stakeholder 別フィルタ。
-// EXCLUDE 系 (external) は any-hit を否定、INCLUDE 系は any-hit を採択。
-// 日本語/中国語は to_lowercase の影響を受けないので原文一致で判定する。
-//
-// 実体は config/lexicon.toml から起動時に一度だけロードする。
-// ファイル欠損 / パース失敗時は以下の DEFAULT_* にフォールバックする。
-const DEFAULT_LEX_EXTERNAL_NG: &[&str] = &[
-    // en
-    "todo", "fixme", "hack", "wtf", "broken",
-    // ja
-    "未対応", "暫定", "やっつけ", "握り潰", "バグ",
-    // zh
-    "待办", "未修", "凑合", "黑魔法", "缺陷",
-];
-const DEFAULT_LEX_INTERNAL_OK: &[&str] = &[
-    // en
-    "fix", "patch", "bug", "issue", "todo",
-    // ja
-    "修正", "対応", "障害", "不具合", "課題",
-    // zh
-    "修复", "补丁", "缺陷", "问题", "待办",
-];
-const DEFAULT_LEX_PR_OK: &[&str] = &[
-    // en
-    "improve", "better", "fast", "safe", "stable",
-    // ja
-    "改善", "向上", "高速", "安全", "安定",
-    // zh
-    "改进", "提升", "高速", "安全", "稳定",
-];
-const DEFAULT_LEX_TECHNICAL_OK: &[&str] = &[
-    // en / 記号
-    "(", "->", "::", "struct", "ret",
-    // ja
-    "関数", "引数", "構造体", "戻り値", "実装",
-    // zh
-    "函数", "参数", "结构体", "返回", "实现",
-];
-const DEFAULT_LEX_INTERNAL_PR_OK: &[&str] = &[
-    // en
-    "done", "merge", "ack", "review", "ship",
-    // ja
-    "完了", "マージ", "承認", "レビュー", "出荷",
-    // zh
-    "完成", "合并", "确认", "评审", "发布",
-];
-
-const LEXICON_TOML_PATH: &str = "artifacts/bitrag/experiment-82/config/lexicon.toml";
-
-#[derive(Default)]
-struct LexiconBundle {
-    external_ng: Vec<String>,
-    internal_ok: Vec<String>,
-    pr_ok: Vec<String>,
-    technical_ok: Vec<String>,
-    internal_pr_ok: Vec<String>,
-}
-
-/// 簡易 TOML サブセットパーサ。
-/// 受理する構文:
-///   - `# ...` 行コメント / 空行
-///   - `[stakeholder.kind]` セクションヘッダ (ドット区切りで 2 階層ちょうど)
-///   - `key = ["str1", "str2", ...]` 文字列配列 (1 行に閉じる前提、行末コメント不可)
-/// それ以外の構文 (複数行配列・行末コメント・エスケープ等) はエラーとし、
-/// 呼び出し側で DEFAULT_* にフォールバックする。
-fn parse_lexicon_toml(src: &str) -> Result<LexiconBundle, String> {
-    // sections[(stakeholder, kind, lang)] = Vec<String>
-    let mut sections: BTreeMap<(String, String, String), Vec<String>> = BTreeMap::new();
-    let mut cur: Option<(String, String)> = None; // (stakeholder, kind)
-
-    for (lineno, raw) in src.lines().enumerate() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            let inner = &line[1..line.len() - 1];
-            let parts: Vec<&str> = inner.split('.').map(|s| s.trim()).collect();
-            if parts.len() != 2 {
-                return Err(format!(
-                    "line {}: section must be [stakeholder.kind] (got [{}])",
-                    lineno + 1,
-                    inner
-                ));
-            }
-            cur = Some((parts[0].to_string(), parts[1].to_string()));
-            continue;
-        }
-        // key = [ ... ]
-        let eq = line.find('=').ok_or_else(|| {
-            format!("line {}: expected `key = [..]` (got `{}`)", lineno + 1, line)
-        })?;
-        let (k, v) = line.split_at(eq);
-        let key = k.trim().to_string();
-        let val = v[1..].trim();
-        if !(val.starts_with('[') && val.ends_with(']')) {
-            return Err(format!(
-                "line {}: value must be a [..] string array",
-                lineno + 1
-            ));
-        }
-        let body = &val[1..val.len() - 1];
-        let mut items: Vec<String> = Vec::new();
-        // 文字列リテラル "..." をエスケープなしで抽出 (CJK / 記号を許容)。
-        let bytes = body.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            // skip ws / comma
-            while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b',') {
-                i += 1;
-            }
-            if i >= bytes.len() {
-                break;
-            }
-            if bytes[i] != b'"' {
-                return Err(format!(
-                    "line {}: array elements must be \"..\" strings",
-                    lineno + 1
-                ));
-            }
-            i += 1;
-            let start = i;
-            while i < bytes.len() && bytes[i] != b'"' {
-                i += 1;
-            }
-            if i >= bytes.len() {
-                return Err(format!("line {}: unterminated string", lineno + 1));
-            }
-            // body は &str なので start..i バイト範囲は valid UTF-8 境界
-            items.push(body[start..i].to_string());
-            i += 1; // skip closing quote
-        }
-        let (st, kind) = cur
-            .clone()
-            .ok_or_else(|| format!("line {}: assignment outside any [section]", lineno + 1))?;
-        sections.insert((st, kind, key), items);
-    }
-
-    let take = |b: &mut LexiconBundle, st: &str, kind: &str, target: fn(&mut LexiconBundle) -> &mut Vec<String>| {
-        for lang in ["en", "ja", "zh"] {
-            if let Some(v) = sections.get(&(st.to_string(), kind.to_string(), lang.to_string())) {
-                target(b).extend(v.iter().cloned());
-            }
-        }
-    };
-    let mut b = LexiconBundle::default();
-    take(&mut b, "external", "exclude", |x| &mut x.external_ng);
-    take(&mut b, "internal", "include", |x| &mut x.internal_ok);
-    take(&mut b, "pr", "include", |x| &mut x.pr_ok);
-    take(&mut b, "technical", "include", |x| &mut x.technical_ok);
-    take(&mut b, "internal_pr", "include", |x| &mut x.internal_pr_ok);
-
-    // どれか 1 つでも空のままなら入力不備とみなしフォールバックさせる
-    if b.external_ng.is_empty()
-        || b.internal_ok.is_empty()
-        || b.pr_ok.is_empty()
-        || b.technical_ok.is_empty()
-        || b.internal_pr_ok.is_empty()
-    {
-        return Err("one or more stakeholder lexicons are empty after parse".to_string());
-    }
-    Ok(b)
-}
-
-fn defaults_bundle() -> LexiconBundle {
-    LexiconBundle {
-        external_ng: DEFAULT_LEX_EXTERNAL_NG.iter().map(|s| s.to_string()).collect(),
-        internal_ok: DEFAULT_LEX_INTERNAL_OK.iter().map(|s| s.to_string()).collect(),
-        pr_ok: DEFAULT_LEX_PR_OK.iter().map(|s| s.to_string()).collect(),
-        technical_ok: DEFAULT_LEX_TECHNICAL_OK.iter().map(|s| s.to_string()).collect(),
-        internal_pr_ok: DEFAULT_LEX_INTERNAL_PR_OK
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
-    }
-}
-
-fn lexicon() -> &'static LexiconBundle {
-    use std::sync::OnceLock;
-    static CELL: OnceLock<LexiconBundle> = OnceLock::new();
-    CELL.get_or_init(|| match fs::read_to_string(LEXICON_TOML_PATH) {
-        Ok(src) => match parse_lexicon_toml(&src) {
-            Ok(b) => {
-                eprintln!("[lexicon] loaded from {}", LEXICON_TOML_PATH);
-                b
-            }
-            Err(e) => {
-                eprintln!(
-                    "[lexicon] parse error in {}: {} — falling back to built-in defaults",
-                    LEXICON_TOML_PATH, e
-                );
-                defaults_bundle()
-            }
-        },
-        Err(_) => {
-            eprintln!(
-                "[lexicon] {} not found — using built-in defaults",
-                LEXICON_TOML_PATH
-            );
-            defaults_bundle()
-        }
-    })
-}
-
-fn contains_any(sentence_lc: &str, sentence_raw: &str, lex: &[String]) -> bool {
-    lex.iter().any(|kw| {
-        // ASCII 語彙は小文字化済み文字列で比較。CJK は原文で比較。
-        if kw.is_ascii() {
-            sentence_lc.contains(kw.as_str())
-        } else {
-            sentence_raw.contains(kw.as_str())
-        }
-    })
-}
-
 fn lexicon_filter(stakeholder: &str, sentence: &str) -> bool {
-    let s_lc = sentence.to_lowercase();
-    let lx = lexicon();
+    let s = sentence.to_lowercase();
     match stakeholder {
-        "external" => !contains_any(&s_lc, sentence, &lx.external_ng),
-        "internal" => contains_any(&s_lc, sentence, &lx.internal_ok),
-        "pr" => contains_any(&s_lc, sentence, &lx.pr_ok),
-        "technical" => contains_any(&s_lc, sentence, &lx.technical_ok),
-        "internal_pr" => contains_any(&s_lc, sentence, &lx.internal_pr_ok),
+        "external" => !s.contains("todo") && !s.contains("fixme") && !s.contains("hack"),
+        "internal" => s.contains("fix")
+            || s.contains("patch")
+            || s.contains("bug")
+            || s.contains("issue")
+            || s.contains("todo"),
+        "pr" => s.contains("improve")
+            || s.contains("better")
+            || s.contains("fast")
+            || s.contains("safe")
+            || s.contains("stable"),
+        "technical" => s.contains("(")
+            || s.contains("->")
+            || s.contains("::")
+            || s.contains("struct")
+            || s.contains("ret"),
+        "internal_pr" => s.contains("done")
+            || s.contains("merge")
+            || s.contains("ack")
+            || s.contains("review")
+            || s.contains("ship"),
         _ => true,
     }
 }
 
-// 文字を 4 系統に分類: en (ASCII letters) / ja (Hiragana, Katakana) /
-// zh (Bopomofo 等を含む CJK 統合漢字) / other (記号, 数字, etc.)
-// 注: 漢字単独で日中の判別は不可能なため、CJK 統合漢字は zh 側にカウントしつつ
-//     ja カナ存在で日本語色を、純漢字で中国語色を表現する近似指標とする。
-fn language_mix(text: &str) -> (f64, f64, f64, f64) {
-    let mut en = 0u64;
-    let mut ja = 0u64;
-    let mut zh = 0u64;
-    let mut other = 0u64;
-    for c in text.chars() {
-        let cp = c as u32;
-        if c.is_ascii_alphabetic() {
-            en += 1;
-        } else if (0x3040..=0x309F).contains(&cp) || (0x30A0..=0x30FF).contains(&cp) {
-            ja += 1;
-        } else if (0x4E00..=0x9FFF).contains(&cp)
-            || (0x3400..=0x4DBF).contains(&cp)
-            || (0xF900..=0xFAFF).contains(&cp)
-        {
-            zh += 1;
-        } else {
-            other += 1;
-        }
-    }
-    let total = (en + ja + zh + other).max(1) as f64;
-    (
-        en as f64 / total,
-        ja as f64 / total,
-        zh as f64 / total,
-        other as f64 / total,
-    )
-}
-
-// 主言語ラベル推定。CJK 統合漢字は en/ja/zh 単独では判別不能なため、
-// (1) かな存在比、(2) 簡体字に特徴的なシグネチャ語の出現密度 を組合せて、
-// zh バケット (=漢字) の帰属を ja/zh に振り分けてからスコアリングする。
-// 戻り値: 例 "ja", "zh", "ja+en" (近接スコアの混合表記)。
-fn primary_lang(text: &str, mix: (f64, f64, f64, f64)) -> String {
-    let (en, ja_kana, zh_han, other) = mix;
-    // 簡体字に特徴的で日本語ではほぼ使われない字 (カウントは部分集合だが密度シグナル)
-    const ZH_SIG: &[char] = &[
-        '你', '们', '个', '没', '这', '么', '吗', '呢', '哪', '啊', '说', '让',
-        '吧', '俩', '咱', '过', '为', '问', '别', '还', '给', '从', '应', '们',
-    ];
-    let mut sig = 0u64;
-    let mut han = 0u64;
-    let mut kana = 0u64;
-    for c in text.chars() {
-        let cp = c as u32;
-        if (0x4E00..=0x9FFF).contains(&cp)
-            || (0x3400..=0x4DBF).contains(&cp)
-            || (0xF900..=0xFAFF).contains(&cp)
-        {
-            han += 1;
-            if ZH_SIG.contains(&c) {
-                sig += 1;
-            }
-        } else if (0x3040..=0x309F).contains(&cp) || (0x30A0..=0x30FF).contains(&cp) {
-            kana += 1;
-        }
-    }
-    // 漢字に対する簡体字シグネチャ密度
-    let sig_density = if han > 0 { sig as f64 / han as f64 } else { 0.0 };
-    // しきい値: シグネチャが漢字 100 字あたり 1 字 (= 1%) 以上で zh 寄与とみなす
-    let zh_attr = if sig_density >= 0.01 {
-        zh_han
-    } else if kana > 0 {
-        // かな共起があれば漢字は日本語と推定
-        0.0
-    } else if han > 0 && ja_kana == 0.0 {
-        // かな皆無 + 漢字あり: シグネチャ無しでも控えめに zh 帰属
-        zh_han * 0.5
-    } else {
-        0.0
-    };
-    let ja_attr = (ja_kana + (zh_han - zh_attr)).max(0.0);
-    let scores = [("en", en), ("ja", ja_attr), ("zh", zh_attr), ("other", other)];
-    let mut sorted = scores.to_vec();
-    sorted.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    let top = sorted[0];
-    let second = sorted[1];
-    if top.1 <= 0.0 {
-        return "unknown".to_string();
-    }
-    // 二位が一位の 70% 以上かつ絶対値 0.15 以上であれば mixed 表記
-    if second.1 >= top.1 * 0.7 && second.1 >= 0.15 && second.0 != "other" && top.0 != "other" {
-        format!("{}+{}", top.0, second.0)
-    } else {
-        top.0.to_string()
-    }
-}
-
-// 戻り値: (report_text, body_lang_mix, primary_lang_label). body_lang_mix と
-// primary_lang_label はヘッダ行/CSV/PNG 間で一貫した指標とするため、本文のみ
-// (ヘッダ除く) から算出する。
 fn stakeholder_report(
     stakeholder: &str,
     descr: &str,
@@ -1413,7 +925,7 @@ fn stakeholder_report(
     fps: &[u64],
     idf2: &[u64; 64],
     fictional: &[String],
-) -> (String, (f64, f64, f64, f64), String) {
+) -> String {
     let q = format!("kernel review patch fix {} ", stakeholder);
     let q_fp = ngram4_bits(&q);
     let collect = |use_filter: bool| -> Vec<(String, u64)> {
@@ -1441,6 +953,10 @@ fn stakeholder_report(
         fallback_used = true;
     }
     let pick: Vec<String> = all.into_iter().take(20).map(|(s, _)| s).collect();
+    let header = format!(
+        "# Anonymized Kernel Review Report ({})\n# scope: {}\n# fallback_no_filter: {}\n\n",
+        stakeholder, descr, fallback_used
+    );
     let mut body = pick.join("\n\n");
     if body.trim().is_empty() {
         body.push_str("(no extractable sentences in this corpus subset)");
@@ -1448,16 +964,7 @@ fn stakeholder_report(
     if let Some(g) = fictional.first() {
         body.push_str(&format!("\n\n[fictional-anchor:{}]", g));
     }
-    let mix = language_mix(&body);
-    let (en, ja, zh, ot) = mix;
-    let plang = primary_lang(&body, mix);
-    let header = format!(
-        "# Anonymized Kernel Review Report ({})\n# scope: {}\n# fallback_no_filter: {}\n\
-         # lang_mix: en={:.3} ja={:.3} zh={:.3} other={:.3}\n\
-         # primary_lang: {}\n\n",
-        stakeholder, descr, fallback_used, en, ja, zh, ot, plang
-    );
-    (format!("{header}{body}\n"), mix, plang)
+    format!("{header}{body}\n")
 }
 
 fn compress(text: &str, ratio_pct: u32, idf2: &[u64; 64]) -> String {
@@ -1549,146 +1056,8 @@ fn plot_heatmap(path: &str, mat: &[Vec<f64>]) {
     }
 }
 
-// --- Embedded 3x5 bitmap font (uppercase + digits + common punctuation) ---
-// Each glyph is 5 rows; bits 2..0 of each byte encode the row left-to-right
-// (bit 2 = leftmost pixel). Used to draw axis/title/colorbar labels directly
-// into PNG so the heatmap is self-describing without relying on plotters fonts.
-const GLYPH_W: i32 = 3;
-const GLYPH_H: i32 = 5;
-
-fn glyph_bits(c: char) -> [u8; 5] {
-    match c {
-        '0' => [0b111, 0b101, 0b101, 0b101, 0b111],
-        '1' => [0b010, 0b110, 0b010, 0b010, 0b111],
-        '2' => [0b110, 0b001, 0b010, 0b100, 0b111],
-        '3' => [0b110, 0b001, 0b010, 0b001, 0b110],
-        '4' => [0b101, 0b101, 0b111, 0b001, 0b001],
-        '5' => [0b111, 0b100, 0b110, 0b001, 0b110],
-        '6' => [0b011, 0b100, 0b111, 0b101, 0b111],
-        '7' => [0b111, 0b001, 0b010, 0b010, 0b010],
-        '8' => [0b111, 0b101, 0b111, 0b101, 0b111],
-        '9' => [0b111, 0b101, 0b111, 0b001, 0b110],
-        'A' => [0b010, 0b101, 0b111, 0b101, 0b101],
-        'B' => [0b110, 0b101, 0b110, 0b101, 0b110],
-        'C' => [0b011, 0b100, 0b100, 0b100, 0b011],
-        'D' => [0b110, 0b101, 0b101, 0b101, 0b110],
-        'E' => [0b111, 0b100, 0b110, 0b100, 0b111],
-        'F' => [0b111, 0b100, 0b110, 0b100, 0b100],
-        'G' => [0b011, 0b100, 0b101, 0b101, 0b011],
-        'H' => [0b101, 0b101, 0b111, 0b101, 0b101],
-        'I' => [0b111, 0b010, 0b010, 0b010, 0b111],
-        'J' => [0b111, 0b001, 0b001, 0b101, 0b010],
-        'K' => [0b101, 0b101, 0b110, 0b101, 0b101],
-        'L' => [0b100, 0b100, 0b100, 0b100, 0b111],
-        'M' => [0b101, 0b111, 0b111, 0b101, 0b101],
-        'N' => [0b101, 0b111, 0b111, 0b111, 0b101],
-        'O' => [0b010, 0b101, 0b101, 0b101, 0b010],
-        'P' => [0b110, 0b101, 0b110, 0b100, 0b100],
-        'Q' => [0b010, 0b101, 0b101, 0b111, 0b011],
-        'R' => [0b110, 0b101, 0b110, 0b101, 0b101],
-        'S' => [0b011, 0b100, 0b010, 0b001, 0b110],
-        'T' => [0b111, 0b010, 0b010, 0b010, 0b010],
-        'U' => [0b101, 0b101, 0b101, 0b101, 0b011],
-        'V' => [0b101, 0b101, 0b101, 0b101, 0b010],
-        'W' => [0b101, 0b101, 0b111, 0b111, 0b101],
-        'X' => [0b101, 0b101, 0b010, 0b101, 0b101],
-        'Y' => [0b101, 0b101, 0b010, 0b010, 0b010],
-        'Z' => [0b111, 0b001, 0b010, 0b100, 0b111],
-        '-' => [0b000, 0b000, 0b111, 0b000, 0b000],
-        '_' => [0b000, 0b000, 0b000, 0b000, 0b111],
-        ':' => [0b000, 0b010, 0b000, 0b010, 0b000],
-        '.' => [0b000, 0b000, 0b000, 0b000, 0b010],
-        ',' => [0b000, 0b000, 0b000, 0b010, 0b100],
-        '=' => [0b000, 0b111, 0b000, 0b111, 0b000],
-        '(' => [0b010, 0b100, 0b100, 0b100, 0b010],
-        ')' => [0b010, 0b001, 0b001, 0b001, 0b010],
-        '#' => [0b101, 0b111, 0b101, 0b111, 0b101],
-        '/' => [0b001, 0b001, 0b010, 0b100, 0b100],
-        '+' => [0b000, 0b010, 0b111, 0b010, 0b000],
-        '<' => [0b001, 0b010, 0b100, 0b010, 0b001],
-        '>' => [0b100, 0b010, 0b001, 0b010, 0b100],
-        '*' => [0b101, 0b010, 0b111, 0b010, 0b101],
-        '?' => [0b110, 0b001, 0b010, 0b000, 0b010],
-        '!' => [0b010, 0b010, 0b010, 0b000, 0b010],
-        ' ' => [0, 0, 0, 0, 0],
-        _ => [0, 0, 0, 0, 0],
-    }
-}
-
-fn ascii_safe(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '×' => 'x',
-            '→' => '>',
-            '←' => '<',
-            '…' => '.',
-            c if c.is_ascii() => c,
-            _ => '?',
-        })
-        .collect()
-}
-
-fn draw_char(
-    area: &DrawingArea<BitMapBackend, plotters::coord::Shift>,
-    x: i32,
-    y: i32,
-    scale: i32,
-    color: &RGBColor,
-    c: char,
-) {
-    let bits = glyph_bits(c.to_ascii_uppercase());
-    for (ry, row) in bits.iter().enumerate() {
-        for cx in 0..3i32 {
-            if (row >> (2 - cx)) & 1 == 1 {
-                let px = x + cx * scale;
-                let py = y + ry as i32 * scale;
-                area.draw(&Rectangle::new(
-                    [(px, py), (px + scale, py + scale)],
-                    color.filled(),
-                ))
-                .unwrap();
-            }
-        }
-    }
-}
-
-fn draw_text(
-    area: &DrawingArea<BitMapBackend, plotters::coord::Shift>,
-    x: i32,
-    y: i32,
-    scale: i32,
-    color: &RGBColor,
-    text: &str,
-) {
-    let mut cx = x;
-    for ch in text.chars() {
-        draw_char(area, cx, y, scale, color, ch);
-        cx += (GLYPH_W + 1) * scale;
-    }
-}
-
-fn text_width(s: &str, scale: i32) -> i32 {
-    if s.is_empty() {
-        0
-    } else {
-        s.chars().count() as i32 * (GLYPH_W + 1) * scale - scale
-    }
-}
-
-fn draw_text_centered(
-    area: &DrawingArea<BitMapBackend, plotters::coord::Shift>,
-    cx: i32,
-    y: i32,
-    scale: i32,
-    color: &RGBColor,
-    text: &str,
-) {
-    let w = text_width(text, scale);
-    draw_text(area, cx - w / 2, y, scale, color, text);
-}
-
-/// 軸ラベル・タイトル・カラーバーを画像内に直接描画したヒートマップ。
-/// plotters のフォント機能に依存せず、自前の 3x5 ビットマップフォントで描く。
+/// テキスト描画なし (plotters のフォントに依存しない) で大判ヒートマップを描く。
+/// タイトル・軸ラベルは同名 `.caption.txt` サイドカーへ別途出力する。
 fn plot_heatmap_labeled(path: &str, mat: &[Vec<f64>], title: &str, xlab: &str, ylab: &str) {
     let n = mat.len();
     let m = if n == 0 { 0 } else { mat[0].len() };
@@ -1696,213 +1065,41 @@ fn plot_heatmap_labeled(path: &str, mat: &[Vec<f64>], title: &str, xlab: &str, y
         return;
     }
     let cell = 24u32;
-    let inner_w = (cell * m as u32).max(360);
-    let inner_h = (cell * n as u32).max(240);
-    let pad_top = 32u32;
-    let pad_bottom = 36u32;
-    let pad_left = 60u32;
-    let pad_right = 110u32;
-    let w = pad_left + inner_w + pad_right;
-    let h = pad_top + inner_h + pad_bottom;
-
+    let w = (cell * m as u32).max(360) + 40;
+    let h = (cell * n as u32).max(240) + 40;
     let area = BitMapBackend::new(path, (w, h)).into_drawing_area();
     area.fill(&WHITE).unwrap();
-
     let max_v = mat
         .iter()
         .flat_map(|r| r.iter())
         .copied()
         .fold(0.0_f64, f64::max)
         .max(1.0);
-
-    let cw = inner_w / m as u32;
-    let ch = inner_h / n as u32;
-    let used_w = cw * m as u32;
-    let used_h = ch * n as u32;
-
-    // cells (top row = first bucket, matching original orientation: row 0 at bottom)
+    let mut chart = ChartBuilder::on(&area)
+        .margin(10)
+        .x_label_area_size(0)
+        .y_label_area_size(0)
+        .build_cartesian_2d(0..m, 0..n)
+        .unwrap();
+    chart.configure_mesh().disable_mesh().draw().unwrap();
     for (i, row) in mat.iter().enumerate() {
         for (j, &v) in row.iter().enumerate() {
             let t = (v / max_v).clamp(0.0, 1.0);
             let r = (255.0 * t) as u8;
             let b = (255.0 * (1.0 - t)) as u8;
             let c = RGBColor(r, 64, b);
-            let x0 = (pad_left + j as u32 * cw) as i32;
-            let y0 = (pad_top + (n as u32 - 1 - i as u32) * ch) as i32;
-            area.draw(&Rectangle::new(
-                [(x0, y0), (x0 + cw as i32, y0 + ch as i32)],
-                c.filled(),
-            ))
-            .unwrap();
+            chart
+                .draw_series(std::iter::once(Rectangle::new(
+                    [(j, n - 1 - i), (j + 1, n - i)],
+                    c.filled(),
+                )))
+                .unwrap();
         }
     }
-
-    // border around heatmap area
-    area.draw(&Rectangle::new(
-        [
-            (pad_left as i32, pad_top as i32),
-            ((pad_left + used_w) as i32, (pad_top + used_h) as i32),
-        ],
-        BLACK.stroke_width(1),
-    ))
-    .unwrap();
-
-    // title (centered above the heatmap)
-    let title_a = ascii_safe(title);
-    draw_text_centered(
-        &area,
-        (pad_left + used_w / 2) as i32,
-        8,
-        2,
-        &BLACK,
-        &title_a,
+    let caption = format!(
+        "{title}\nx-axis ({m}): {xlab}\ny-axis ({n}): {ylab}\nvalue range: 0..{max_v}\ncolormap: blue(low) → red(high)\n"
     );
-
-    // x-axis label (centered below) including bin count
-    let xlab_a = ascii_safe(&format!("{xlab} (n={m})"));
-    draw_text_centered(
-        &area,
-        (pad_left + used_w / 2) as i32,
-        (pad_top + used_h + 10) as i32,
-        2,
-        &BLACK,
-        &xlab_a,
-    );
-
-    // y-axis label (drawn vertically, char-by-char, centered along y)
-    let ylab_a = ascii_safe(&format!("{ylab} (n={n})"));
-    let scale_y = 2i32;
-    let line_h = (GLYPH_H + 1) * scale_y;
-    let total_h = ylab_a.chars().count() as i32 * line_h - scale_y;
-    let y_start = pad_top as i32 + used_h as i32 / 2 - total_h / 2;
-    let x_y = 6i32;
-    for (k, ch) in ylab_a.chars().enumerate() {
-        draw_char(&area, x_y, y_start + k as i32 * line_h, scale_y, &BLACK, ch);
-    }
-
-    // colorbar (right side)
-    let cbar_x = (pad_left + used_w + 18) as i32;
-    let cbar_w = 18i32;
-    let cbar_y = pad_top as i32;
-    let cbar_h = used_h as i32;
-    for py in 0..cbar_h {
-        let t = 1.0 - py as f64 / cbar_h.max(1) as f64;
-        let r = (255.0 * t) as u8;
-        let b = (255.0 * (1.0 - t)) as u8;
-        let c = RGBColor(r, 64, b);
-        area.draw(&Rectangle::new(
-            [(cbar_x, cbar_y + py), (cbar_x + cbar_w, cbar_y + py + 1)],
-            c.filled(),
-        ))
-        .unwrap();
-    }
-    area.draw(&Rectangle::new(
-        [(cbar_x, cbar_y), (cbar_x + cbar_w, cbar_y + cbar_h)],
-        BLACK.stroke_width(1),
-    ))
-    .unwrap();
-
-    // colorbar tick labels: max at top, mid at middle, 0 at bottom
-    let label_x = cbar_x + cbar_w + 4;
-    let max_label = if max_v >= 100.0 {
-        format!("{:.0}", max_v)
-    } else {
-        format!("{:.2}", max_v)
-    };
-    let mid_label = if max_v >= 100.0 {
-        format!("{:.0}", max_v / 2.0)
-    } else {
-        format!("{:.2}", max_v / 2.0)
-    };
-    draw_text(&area, label_x, cbar_y - 2, 1, &BLACK, &max_label);
-    draw_text(
-        &area,
-        label_x,
-        cbar_y + cbar_h / 2 - 3,
-        1,
-        &BLACK,
-        &mid_label,
-    );
-    draw_text(&area, label_x, cbar_y + cbar_h - 5, 1, &BLACK, "0");
-
-    // colormap legend below colorbar labels
-    draw_text(
-        &area,
-        label_x,
-        cbar_y + cbar_h + 4,
-        1,
-        &BLACK,
-        "BLUE LOW",
-    );
-    draw_text(
-        &area,
-        label_x,
-        cbar_y + cbar_h + 4 + (GLYPH_H + 2),
-        1,
-        &BLACK,
-        "RED HIGH",
-    );
-}
-
-fn plot_histogram_with_marker(
-    path: &str,
-    samples: &[f64],
-    marker: f64,
-    n_bins: usize,
-    _title_text: &str,
-) {
-    if samples.is_empty() {
-        return;
-    }
-    let lo = samples
-        .iter()
-        .copied()
-        .fold(f64::INFINITY, f64::min)
-        .min(marker);
-    let hi = samples
-        .iter()
-        .copied()
-        .fold(f64::NEG_INFINITY, f64::max)
-        .max(marker);
-    let span = (hi - lo).max(1.0);
-    let lo = lo - span * 0.05;
-    let hi = hi + span * 0.05;
-    let n_bins = n_bins.max(2);
-    let w = (hi - lo) / n_bins as f64;
-    let mut counts = vec![0u32; n_bins];
-    for &v in samples {
-        let mut b = ((v - lo) / w).floor() as isize;
-        if b < 0 {
-            b = 0;
-        }
-        if b as usize >= n_bins {
-            b = n_bins as isize - 1;
-        }
-        counts[b as usize] += 1;
-    }
-    let max_c = *counts.iter().max().unwrap_or(&1) as f64;
-    let area = BitMapBackend::new(path, (900, 400)).into_drawing_area();
-    area.fill(&WHITE).unwrap();
-    let mut chart = ChartBuilder::on(&area)
-        .margin(10)
-        .x_label_area_size(0)
-        .y_label_area_size(0)
-        .build_cartesian_2d(lo..hi, 0.0_f64..(max_c * 1.15).max(1.0))
-        .unwrap();
-    chart.configure_mesh().disable_mesh().draw().unwrap();
-    chart
-        .draw_series(counts.iter().enumerate().map(|(i, &c)| {
-            let x0 = lo + i as f64 * w;
-            let x1 = x0 + w;
-            Rectangle::new([(x0, 0.0), (x1, c as f64)], BLUE.mix(0.55).filled())
-        }))
-        .unwrap();
-    chart
-        .draw_series(LineSeries::new(
-            vec![(marker, 0.0), (marker, max_c * 1.1)],
-            RED.stroke_width(3),
-        ))
-        .unwrap();
+    let _ = fs::write(format!("{path}.caption.txt"), caption);
 }
 
 fn plot_grouped_bars(
@@ -1943,63 +1140,6 @@ fn plot_grouped_bars(
                 .unwrap();
             cur += 1;
         }
-    }
-}
-
-// stakeholder × (cleansing, scope) 行ごとに en/ja/zh/other を縦に積む積み上げ棒。
-fn plot_language_mix(
-    path: &str,
-    rows: &[(String, String, String, f64, f64, f64, f64, String)],
-) {
-    if rows.is_empty() {
-        return;
-    }
-    let n = rows.len();
-    let w = (n as u32 * 36 + 80).max(400);
-    let area = BitMapBackend::new(path, (w, 360)).into_drawing_area();
-    area.fill(&WHITE).unwrap();
-    let mut chart = ChartBuilder::on(&area)
-        .margin(10)
-        .x_label_area_size(0)
-        .y_label_area_size(0)
-        .build_cartesian_2d(0..n, 0.0_f64..1.05)
-        .unwrap();
-    chart.configure_mesh().disable_mesh().draw().unwrap();
-    let c_en = RGBColor(70, 130, 200);
-    let c_ja = RGBColor(220, 80, 100);
-    let c_zh = RGBColor(240, 180, 60);
-    let c_ot = RGBColor(160, 160, 160);
-    for (i, (_, _, _, en, ja, zh, ot, _)) in rows.iter().enumerate() {
-        let mut base = 0.0_f64;
-        for (val, color) in [(*en, &c_en), (*ja, &c_ja), (*zh, &c_zh), (*ot, &c_ot)] {
-            let top = base + val;
-            chart
-                .draw_series(std::iter::once(Rectangle::new(
-                    [(i, base), (i + 1, top)],
-                    color.filled(),
-                )))
-                .unwrap();
-            base = top;
-        }
-    }
-    // 簡易レジェンド: 右上に色サンプル + ラベル文字
-    let style = ("sans-serif", 14).into_font();
-    for (k, (label, color)) in [
-        ("en", &c_en),
-        ("ja", &c_ja),
-        ("zh", &c_zh),
-        ("other", &c_ot),
-    ]
-    .iter()
-    .enumerate()
-    .map(|(k, (l, c))| (k, (*l, *c)))
-    {
-        let y = 10 + (k as i32) * 18;
-        let _ = area.draw(&Rectangle::new(
-            [(10, y), (28, y + 12)],
-            color.filled(),
-        ));
-        let _ = area.draw(&Text::new(label.to_string(), (32, y), style.clone()));
     }
 }
 
@@ -2044,21 +1184,9 @@ fn write_compressed_for(
     fictional: &[String],
     cleansing_tag: &str,
     scope_tag: &str,
-) -> Vec<(String, String, String, f64, f64, f64, f64, String)> {
-    let mut mix_rows = Vec::new();
+) {
     for (sk, descr) in STAKEHOLDERS {
-        let (r, (en, ja, zh, ot), plang) =
-            stakeholder_report(sk, descr, docs, fps, idf2, fictional);
-        mix_rows.push((
-            cleansing_tag.to_string(),
-            scope_tag.to_string(),
-            (*sk).to_string(),
-            en,
-            ja,
-            zh,
-            ot,
-            plang,
-        ));
+        let r = stakeholder_report(sk, descr, docs, fps, idf2, fictional);
         fs::write(
             format!("{ROOT}/reports/{cleansing_tag}_{scope_tag}_{sk}.txt"),
             &r,
@@ -2075,7 +1203,6 @@ fn write_compressed_for(
             .unwrap();
         }
     }
-    mix_rows
 }
 
 fn cmd_pipeline() {
@@ -2190,13 +1317,10 @@ fn cmd_pipeline() {
         "metempsychotic refcount under nmi storm",
         "hyperdimensional vfio drift compensator",
     ];
-    const N_BASELINE: usize = 100;
+    let mut rng_q: u64 = 0xa5a5_5a5a_dead_beef;
     let mut gen_scores_real: Vec<f64> = Vec::new();
     let mut gen_scores_rand: Vec<f64> = Vec::new();
     let mut gen_labels: Vec<String> = Vec::new();
-    let mut test_csv = String::from(
-        "query,n_baseline,real_score,baseline_min,baseline_mean,baseline_std,baseline_max,p_one_sided_ge,z_score\n",
-    );
     for (qi, q) in rare_queries.iter().enumerate() {
         let fictional = rare_grams_in_query(q, &fps_with);
         let g_whole = generate(q, &with_v, &fps_with, &idf2_with, &fictional, 12);
@@ -2217,14 +1341,32 @@ fn cmd_pipeline() {
             ),
         )
         .unwrap();
-        // ランダム baseline 分布: N=100 独立シードで文をランダム抽出 →
-        // 各サンプルの文体スコア分布を作り、bitRAG 生成スコアの p 値風位置を計算
+        // ランダム baseline: 文を無スコアでランダム選択
         let mut all_sents: Vec<String> = Vec::new();
         for d in &with_v {
             for s in split_sentences(d) {
                 all_sents.push(s);
             }
         }
+        let mut picked_rand = Vec::new();
+        for _ in 0..12 {
+            if all_sents.is_empty() {
+                break;
+            }
+            rng_q = rng_q
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let idx = (rng_q as usize) % all_sents.len();
+            picked_rand.push(all_sents[idx].clone());
+        }
+        let g_rand = picked_rand.join("\n\n");
+        fs::write(
+            format!("{ROOT}/generations/q{}_random_baseline.txt", qi),
+            format!("# query: {q}\n# scope: random baseline (no scoring)\n\n{g_rand}\n"),
+        )
+        .unwrap();
+        // 文体スコア = 文ごとに score_doc(q_fp, sent_fp, idf2) を平均
+        // (全体指紋は飽和しがちなため文単位で識別力を確保)
         let q_fp = ngram4_bits(q);
         let score = |t: &str| -> f64 {
             let sents = split_sentences(t);
@@ -2238,99 +1380,10 @@ fn cmd_pipeline() {
             }
             sum / sents.len() as f64
         };
-        let real_score = score(&g_whole);
-        // 試行ごとに独立シードを (qi, s_i) から決定論的に派生 (再現可能な独立サンプリング)
-        let mut baseline_scores: Vec<f64> = Vec::with_capacity(N_BASELINE);
-        let mut first_sample_text = String::new();
-        for s_i in 0..N_BASELINE {
-            let trial_seed: u64 = 0xa5a5_5a5a_dead_beef
-                ^ ((qi as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
-                ^ ((s_i as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9));
-            let mut rng_q: u64 = trial_seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let mut picked_rand: Vec<String> = Vec::with_capacity(12);
-            for _ in 0..12 {
-                if all_sents.is_empty() {
-                    break;
-                }
-                rng_q = rng_q
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                let idx = (rng_q as usize) % all_sents.len();
-                picked_rand.push(all_sents[idx].clone());
-            }
-            let g_rand = picked_rand.join("\n\n");
-            baseline_scores.push(score(&g_rand));
-            if s_i == 0 {
-                first_sample_text = g_rand;
-            }
-        }
-        // 後方互換: 単一サンプルファイルは初回シードのものを保持
-        fs::write(
-            format!("{ROOT}/generations/q{}_random_baseline.txt", qi),
-            format!(
-                "# query: {q}\n# scope: random baseline (no scoring; first of {N_BASELINE} seeds)\n\n{first_sample_text}\n",
-            ),
-        )
-        .unwrap();
-        // 分布統計
-        let n = baseline_scores.len() as f64;
-        let mean = baseline_scores.iter().sum::<f64>() / n.max(1.0);
-        let var = baseline_scores
-            .iter()
-            .map(|x| (x - mean).powi(2))
-            .sum::<f64>()
-            / n.max(1.0);
-        let std = var.sqrt();
-        let bmin = baseline_scores
-            .iter()
-            .copied()
-            .fold(f64::INFINITY, f64::min);
-        let bmax = baseline_scores
-            .iter()
-            .copied()
-            .fold(f64::NEG_INFINITY, f64::max);
-        // 片側 (右側) p 値風: P(baseline >= real)
-        let n_ge = baseline_scores.iter().filter(|&&x| x >= real_score).count();
-        let p_ge = (n_ge as f64 + 1.0) / (n + 1.0); // Laplace 補正
-        let z = if std > 0.0 { (real_score - mean) / std } else { 0.0 };
-        // 全 N サンプルの CSV
-        let mut samp_csv = String::from("seed_idx,score\n");
-        for (i, s) in baseline_scores.iter().enumerate() {
-            samp_csv.push_str(&format!("{i},{s}\n"));
-        }
-        fs::write(
-            format!("{ROOT}/generations/q{}_baseline_distribution.csv", qi),
-            samp_csv,
-        )
-        .unwrap();
-        // ヒストグラム + 実生成マーカー
-        plot_histogram_with_marker(
-            &format!("{ROOT}/results/baseline_distribution_q{}.png", qi),
-            &baseline_scores,
-            real_score,
-            20,
-            &format!(
-                "q{qi}: baseline N={N_BASELINE} (blue) vs bitRAG (red) | z={z:.2} p_ge={p_ge:.4}"
-            ),
-        );
-        test_csv.push_str(&format!(
-            "{q},{N_BASELINE},{real_score},{bmin},{mean},{std},{bmax},{p_ge},{z}\n",
-        ));
-        let outside = real_score > bmax;
-        println!(
-            "  q{qi}: real={real_score:.2} baseline μ={mean:.2} σ={std:.2} max={bmax:.2} z={z:.2} p_ge={p_ge:.4} outside_max={outside}",
-        );
-        gen_scores_real.push(real_score);
-        gen_scores_rand.push(mean);
+        gen_scores_real.push(score(&g_whole));
+        gen_scores_rand.push(score(&g_rand));
         gen_labels.push(format!("q{qi}"));
     }
-    fs::write(
-        format!("{ROOT}/results/generation_baseline_test.csv"),
-        test_csv,
-    )
-    .unwrap();
     // ランダム vs 実生成 比較プロット (グループ棒)
     let groups_gen: Vec<(String, Vec<f64>)> = vec![
         ("rare-vocab generation".to_string(), gen_scores_real.clone()),
@@ -2363,7 +1416,7 @@ fn cmd_pipeline() {
         let mut by_ratio_xnor: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         let mut by_ratio_cyc: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         for (sk, descr) in STAKEHOLDERS {
-            let (r0, _mix, _plang) = stakeholder_report(sk, descr, &with_v, &fps_with, &idf2_with, &global_fic);
+            let r0 = stakeholder_report(sk, descr, &with_v, &fps_with, &idf2_with, &global_fic);
             let f0 = ngram4_bits(&r0);
             for &ratio in RATIOS {
                 let c = compress(&r0, ratio, &idf2_with);
@@ -2406,49 +1459,31 @@ fn cmd_pipeline() {
     }
 
     // 4条件 (cleansing × scope) 全てのレポートと圧縮
-    let mut mix_all: Vec<(String, String, String, f64, f64, f64, f64, String)> = Vec::new();
-    mix_all.extend(write_compressed_for(
-        &with_v, &fps_with, &idf2_with, &global_fic, "cwith", "whole",
-    ));
-    mix_all.extend(write_compressed_for(
+    write_compressed_for(&with_v, &fps_with, &idf2_with, &global_fic, "cwith", "whole");
+    write_compressed_for(
         &without_v,
         &fps_without,
         &idf2_without,
         &global_fic,
         "cwithout",
         "whole",
-    ));
-    mix_all.extend(write_compressed_for(
+    );
+    write_compressed_for(
         &with_single,
         &fps_with_single,
         &idf2_with_single,
         &global_fic,
         "cwith",
         "single",
-    ));
-    mix_all.extend(write_compressed_for(
+    );
+    write_compressed_for(
         &without_single,
         &fps_without_single,
         &idf2_without_single,
         &global_fic,
         "cwithout",
         "single",
-    ));
-
-    // 言語混合比 CSV と stacked bar 可視化
-    {
-        let mut csv = String::from("cleansing,scope,stakeholder,en,ja,zh,other,primary_lang\n");
-        for (c, sc, sk, en, ja, zh, ot, pl) in &mix_all {
-            csv.push_str(&format!(
-                "{c},{sc},{sk},{en:.4},{ja:.4},{zh:.4},{ot:.4},{pl}\n"
-            ));
-        }
-        fs::write(format!("{ROOT}/reports/language_mix.csv"), csv).unwrap();
-        plot_language_mix(
-            &format!("{ROOT}/reports/language_mix.png"),
-            &mix_all,
-        );
-    }
+    );
 
     // 完全 DOE plan
     let plan = full_doe_plan();
@@ -2699,13 +1734,6 @@ A_{{b,t}} = XOR_{{d ∈ b ∧ d.fetched_at ∈ bin_t}} F_d を 8 個の
 `results/drift_cyclic_b{{0..5}}.png` に出力。詳細値は
 `results/bucket_drift.tsv` (bucket × bin で popcount, baseline 比較
 xnor_match, cyclic_peak)。これは個人特定でなく群間動態の観測。
-
-さらに各バケットの popcount(t) 系列をフーリエ風に分解するため、
-時間軸まわりの**回転相関** (circular auto-correlation, XCORR over t-axis)
-r(k) = (1/N) Σ_t (x[t]-μ)(x[(t+k)%N]-μ) / σ² を計算。peak lag/score 一覧を
-`results/bucket_period.tsv`、上位バケットの peak_score 棒グラフを
-`results/drift_period_peaks.png`、バケット × lag k の正規化相関ヒートマップを
-`results/drift_period_heatmap.png` に出力し、活動リズムを定量比較する。
 
 ## DOE 因子と主効果
 

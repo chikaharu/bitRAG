@@ -1,5 +1,7 @@
 # query: quantum coherent magnon transducer for bcache
-# scope: random baseline (no scoring; first of 100 seeds)
+# scope: random baseline (no scoring)
+
+signals and create a trigger into the CTI or generate interrupts to
 
 +	if (ret)
 
@@ -22,5 +24,3 @@ The initial goal was only to add support for the CPCAP used in the <NAME:01459f1
 <a  rel="nofollow" href="https://lore.
 
 +                             <54 IRQ_TYPE_NONE>, <57 IRQ_TYPE_NONE>;
-
--			sprintf(sgs[i].
