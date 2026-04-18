@@ -216,9 +216,14 @@ struct CyclicGoldBitTree {
 }
 
 impl CyclicGoldBitTree {
+    /// バイト列から木を構築する。
+    ///
+    /// リーフ容量: N_LEAVES=256 ワード × 8 バイト/ワード = 最大 **2048 バイト**。
+    /// それより長い入力は先頭 2048 バイトで**打ち切り (truncate)**。
+    /// 短い入力は 0 でゼロパディング。この制約は実験スコープ内では明示的なトレードオフ。
     fn build(bytes: &[u8], gold_bits: &[u8], gold_phase: usize) -> Self {
         let mut raw = build_leaf_words(bytes);
-        raw.resize(N_LEAVES, 0);
+        raw.resize(N_LEAVES, 0); // truncate >2048 B or zero-pad shorter inputs
 
         let framed: Vec<u64> = raw.iter().enumerate()
             .map(|(i, &w)| frame_mbs_gg_lbs(w, i, gold_bits, gold_phase))
@@ -1171,6 +1176,7 @@ fn build_result_md(
 | Sort16 実装 | popcount(w >> 48) — 上位 16bit 密度 (MBS セグメント 1-bit 率, explicit top-k ではない) |
 | Gini 実装 | mean(2p(64-p)) where p=popcount(w) — 整数化 Gini 不純度代理 |
 | 分類器方針 | per-depth 多段階: 各深度で gini_gain 最大の分割を選択し DEPTH+1 深度多数決 [FINAL] |
+| 入力上限 | N_LEAVES=256 × 8 B = **2048 B** でトランケート (それ以上は先頭のみ使用, 短い場合 0-pad) |
 | 制約 | float 禁止, ハイパーパラメータ禁止, 実プロセス起動なし |
 
 ## 数学的対応表
