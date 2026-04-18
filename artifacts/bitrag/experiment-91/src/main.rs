@@ -2,9 +2,9 @@
 ///
 /// 実験目的:
 ///   n4_gram_circ → MBS-Gg-LBS フレーム → XOR バタフライ集約 →
-///   深度別分割基準 (Gini/Tropical/Gradient/Laplacian/Sort) →
-///   グリーディ決定木 + 7-seed ランダムフォレスト →
-///   Plotters ヒートマップ/syndrome 棒グラフ出力
+///   深度別分割基準 (Gini/EntropyApprox/TropMax/TropMin/Gradient/Laplacian/Sort) →
+///   グリーディ決定木 (深度×基準の最良ペア選択) + 7-seed ランダムフォレスト →
+///   Plotters ヒートマップ / syndrome 棒グラフ出力
 ///
 /// 制約:
 ///   - float 禁止 (整数/bit 演算のみ)
@@ -13,11 +13,11 @@
 ///   - LLM = Rust 内の決定論的 bit→分類器 (外部 API なし)
 ///
 /// 数学的対応:
-///   - XOR バタフライ ≅ WHT (Walsh-Hadamard 変換)
-///   - MBS-Gg-LBS ≅ CDMA 拡散 (Gold コード搬送波)
-///   - 根サンプル ≅ GF(2) シンドローム
-///   - n4 循環シフト ≅ GF(2) 循環畳み込み
-///   - 葉 ID 体系 ≅ Kademlia DHT (XNOR 距離空間)
+///   - XOR バタフライ集約 (葉→根) ≅ WHT (Walsh-Hadamard 変換)
+///   - MBS-Gg-LBS フレーム         ≅ CDMA 拡散 (GOLD コード搬送波)
+///   - 根サンプル (root XOR)       ≅ GF(2) シンドローム
+///   - n4 循環シフト (左右)        ≅ GF(2) 循環畳み込み
+///   - 葉 ID 体系 (root=1, 2n/2n+1)≅ Kademlia DHT XNOR 距離空間
 
 use bitrag_core::gold_cycle::gold_seq;
 use bitrag_core::object_capsule::n4_gram_circ;
@@ -27,13 +27,15 @@ use std::fs;
 
 // ── 定数 ────────────────────────────────────────────────────────────────────
 
-const DEPTH: usize      = 8;               // 2^8 = 256 葉
-const N_LEAVES: usize   = 1 << DEPTH;      // 256
-const N_NODES: usize    = N_LEAVES * 2;    // 512 (0 番は未使用, 1..=511)
-const N_FILES: usize    = 20;              // pass + fail それぞれ 20 件
-const N_SEEDS: usize    = 7;              // ランダムフォレスト木の数
-const GOLD_PHASE_STEP: usize = 146;        // gcd(146, 1023) = 1
-const N_CRITERIA: usize = 6;              // 分割基準数
+const DEPTH: usize       = 8;               // 2^8 = 256 葉
+const N_LEAVES: usize    = 1 << DEPTH;      // 256
+const N_NODES: usize     = N_LEAVES * 2;    // 512 (0 番は未使用, 1..=511)
+const N_FILES: usize     = 20;             // pass + fail それぞれ 20 件
+const N_SEEDS: usize     = 7;             // ランダムフォレスト木の数
+const N_CRITERIA: usize  = 7;             // 分割基準数 (Gini/Entropy/TropMax/TropMin/Grad/Lap/Sort)
+/// 7種 GOLD seed の相対位相ステップ。gcd(146, 1023) = 1 を保証。
+const GOLD_PHASE_STEP: usize = 146;
+const GOLD_L: usize      = 1023;           // GOLD 系列長 (2^10 - 1)
 
 const PASS_DIR: &str    = "artifacts/bitrag/dataset-rustc-ui/pass";
 const FAIL_DIR: &str    = "artifacts/bitrag/dataset-rustc-ui/fail";
@@ -41,26 +43,82 @@ const OUT_DIR:  &str    = "artifacts/bitrag/experiment-91/results";
 const FONT_DIR: &str    = "artifacts/bitrag/assets/fonts";
 const FAM_SANS: &str    = "Liberation Sans";
 
+/// 分割基準ラベル
+const CRIT_LABELS: [&str; N_CRITERIA] = [
+    "Gini", "EntrEst", "TropMax", "TropMin", "Gradient", "Laplacian", "Sort16",
+];
+
 // ── フォント登録 ────────────────────────────────────────────────────────────
 
 fn setup_fonts() {
-    let reg = |name: &str, style: FontStyle, filename: &str| {
-        let path = format!("{}/{}", FONT_DIR, filename);
+    let load_and_reg = |name: &str, style: FontStyle, fname: &str| {
+        let path = format!("{}/{}", FONT_DIR, fname);
         if let Ok(bytes) = fs::read(&path) {
             let _ = register_font(name, style, Box::leak(bytes.into_boxed_slice()));
         }
     };
-    reg(FAM_SANS, FontStyle::Normal, "LiberationSans-Regular.ttf");
-    reg(FAM_SANS, FontStyle::Bold,   "LiberationSans-Bold.ttf");
+    load_and_reg(FAM_SANS, FontStyle::Normal, "LiberationSans-Regular.ttf");
+    load_and_reg(FAM_SANS, FontStyle::Bold,   "LiberationSans-Bold.ttf");
 }
 
-// ── n4 循環シフト (各 4-bit nibble を独立に 1-bit 右シフト・環状) ─────────
+// ── LFSR / GOLD 生成 (汎用 n 次) ─────────────────────────────────────────────
 
-/// 64-bit ワードの各 nibble (4-bit) を 1-bit 右循環シフトする。
-/// 右端ビット (bit0 of nibble) → 左端 (bit3 of nibble)。
+/// 任意次数 n (2..=63) の Fibonacci LFSR で最初 `max_len` 要素の m 系列を生成する。
+///
+/// 出力ビット = (state >> (n-1)) & 1 (MSB)。
+/// フィードバック = (state & tap_poly).count_ones() & 1 → LSB に挿入。
+///
+/// max_len <= 2^n - 1 であれば完全な m 系列を返す。
+/// max_len >  2^n - 1 のときは 2^n - 1 個だけ生成する (周期外シリコーン防止)。
+pub fn m_seq_n(n: u32, tap_poly: u64, max_len: usize) -> Vec<i32> {
+    assert!(n >= 2 && n <= 63, "LFSR degree must be 2..=63");
+    let full_len = ((1u64 << n) - 1) as usize;
+    let len      = max_len.min(full_len);
+    let mask     = (1u64 << n) - 1;
+    let mut state: u64 = 1;
+    let mut seq = Vec::with_capacity(len);
+    for _ in 0..len {
+        let bit = (state >> (n - 1)) & 1;
+        seq.push(if bit == 1 { 1i32 } else { -1i32 });
+        let fb = (state & tap_poly).count_ones() as u64 & 1;
+        state = ((state << 1) | fb) & mask;
+    }
+    seq
+}
+
+/// GOLD 系列: m1 と decimation d の m2 の要素積 ({-1,+1}, 長さ = l)。
+/// 事前条件: gcd(d, l) = 1 (最大長系列の保存)。
+pub fn gold_seq_n(m1: &[i32], d: usize) -> Vec<i32> {
+    let l = m1.len();
+    (0..l).map(|i| m1[i] * m1[(d * i) % l]).collect()
+}
+
+/// 循環自己相関 corr[k] = Σ g[i]·g[(i+k) mod L] (i64 返し、float 禁止)
+pub fn autocorr_i64(g: &[i32]) -> Vec<i64> {
+    let l = g.len();
+    (0..l).map(|k| {
+        g.iter().enumerate()
+            .map(|(i, &gi)| gi as i64 * g[(i + k) % l] as i64)
+            .sum::<i64>()
+    }).collect()
+}
+
+/// 自己相関の PSR (Peak-to-Sidelobe Ratio×10) を整数で返す。
+/// PSR = peak / max_sidelobe_abs * 10 (float 近似を避けるため×10)。
+pub fn autocorr_psr_x10(g: &[i32]) -> (i64, i64, i64) {
+    let ac   = autocorr_i64(g);
+    let peak = ac[0];
+    let sl_max = ac[1..].iter().map(|&v| v.abs()).max().unwrap_or(1).max(1);
+    let psr_x10 = peak * 10 / sl_max;
+    (peak, sl_max, psr_x10)
+}
+
+// ── n4 循環シフト (各 4-bit nibble を独立に 1-bit 循環シフト) ────────────────
+
+/// 64-bit ワードの各 nibble を 1-bit 右循環シフト。bit0 → bit3。
 #[allow(dead_code)]
 #[inline]
-fn n4_cyclic_right(w: u64) -> u64 {
+fn n4_rot_right(w: u64) -> u64 {
     let mut r = 0u64;
     for i in 0..16usize {
         let nib = (w >> (4 * i)) & 0xF;
@@ -70,38 +128,52 @@ fn n4_cyclic_right(w: u64) -> u64 {
     r
 }
 
-/// k 回の n4 右循環シフト (k=0..3 のみ使用)
+/// 64-bit ワードの各 nibble を 1-bit 左循環シフト。bit3 → bit0。
 #[allow(dead_code)]
 #[inline]
-fn n4_cyclic_right_k(w: u64, k: usize) -> u64 {
-    let mut v = w;
-    for _ in 0..k { v = n4_cyclic_right(v); }
-    v
+fn n4_rot_left(w: u64) -> u64 {
+    let mut r = 0u64;
+    for i in 0..16usize {
+        let nib = (w >> (4 * i)) & 0xF;
+        let s   = ((nib << 1) | (nib >> 3)) & 0xF;
+        r |= s << (4 * i);
+    }
+    r
 }
 
 // ── MBS-Gg-LBS フレーマー ────────────────────────────────────────────────────
 
-/// 64-bit 生ワードを MBS(16b)|Gg(32b)|LBS(16b) に組み立てる。
+/// 64-bit 生ワードを MBS(16b)|Gg(32b)|LBS(16b) フレームに組み立てる。
 ///
-/// - MBS: bits 63-48 (nibble 12-15 のデータ)
-/// - Gg:  bits 47-16 (GOLD 系列の連続 32 bit)
-/// - LBS: bits 15- 0 (nibble 0-3 のデータ)
-/// - Gg には seed_phase + leaf_idx * 4 から始まる GOLD bits を詰め、
-///   8-nibble n4 右循環シフトを適用する。
+/// 構造:
+///   - MBS: bits 63-48  (nibble 12-15 のデータ、n4 左循環シフト適用)
+///   - Gg:  bits 47-16  (GOLD 系列の 32 bit セグメント、n4 右循環シフト適用)
+///   - LBS: bits 15- 0  (nibble 0-3 のデータ、そのまま)
+///
+/// n4 右シフトが Gg に、n4 左シフトが MBS に適用されることで、
+/// 異なる方向の循環畳み込みが信号を搬送する。
 #[inline]
 fn frame_mbs_gg_lbs(raw: u64, leaf_idx: usize, gold_bits: &[u8], gold_phase: usize) -> u64 {
-    let l   = gold_bits.len(); // 1023
-    let mbs = (raw >> 48) & 0x0000_FFFF;
-    let lbs =  raw        & 0x0000_FFFF;
+    let l   = gold_bits.len();
+    let mbs_raw = (raw >> 48) & 0x0000_FFFF;
+    let lbs     =  raw        & 0x0000_FFFF;
 
-    // 32-bit GOLD セグメント (8 nibble)
+    // MBS セグメントに n4 左循環シフト適用 (2 nibble × 8 bits)
+    let mbs = {
+        let mut r = 0u64;
+        for i in 0..4usize {
+            let nib = (mbs_raw >> (4 * i)) & 0xF;
+            let s   = ((nib << 1) | (nib >> 3)) & 0xF;
+            r |= s << (4 * i);
+        }
+        r & 0xFFFF
+    };
+
+    // 32-bit GOLD セグメント (8 nibble) + n4 右循環シフト
     let gg_raw: u64 = (0..32usize).fold(0u64, |acc, b| {
-        let pos  = (gold_phase + leaf_idx * 4 + b) % l;
-        let bit  = gold_bits[pos] as u64;
-        acc | (bit << b)
+        let pos = (gold_phase + leaf_idx * 4 + b) % l;
+        acc | ((gold_bits[pos] as u64) << b)
     });
-
-    // n4 右循環シフト (8 nibble 分)
     let gg_shifted = {
         let mut r = 0u64;
         for i in 0..8usize {
@@ -117,7 +189,6 @@ fn frame_mbs_gg_lbs(raw: u64, leaf_idx: usize, gold_bits: &[u8], gold_phase: usi
 
 // ── 葉ワード生成 ─────────────────────────────────────────────────────────────
 
-/// bytes → n4_gram_circ → 16 grams/u64 パッキング → 葉ワード Vec<u64>
 fn build_leaf_words(bytes: &[u8]) -> Vec<u64> {
     let grams = n4_gram_circ(bytes);
     let n     = (grams.len() + 15) / 16;
@@ -136,16 +207,13 @@ struct CyclicGoldBitTree {
 
 impl CyclicGoldBitTree {
     fn build(bytes: &[u8], gold_bits: &[u8], gold_phase: usize) -> Self {
-        // 葉ワード (256 個; 短いファイルは 0 パディング)
         let mut raw = build_leaf_words(bytes);
         raw.resize(N_LEAVES, 0);
 
-        // MBS-Gg-LBS フレーミング
         let framed: Vec<u64> = raw.iter().enumerate()
             .map(|(i, &w)| frame_mbs_gg_lbs(w, i, gold_bits, gold_phase))
             .collect();
 
-        // XOR バタフライ集約 (binary heap 1-indexed)
         let mut nodes = Box::new([0u64; N_NODES]);
         for (i, &f) in framed.iter().enumerate() {
             nodes[N_LEAVES + i] = f;
@@ -153,198 +221,231 @@ impl CyclicGoldBitTree {
         for id in (1..N_LEAVES).rev() {
             nodes[id] = nodes[2 * id] ^ nodes[2 * id + 1];
         }
-
         CyclicGoldBitTree { nodes }
     }
 
     #[inline] fn root(&self) -> u64 { self.nodes[1] }
 
-    /// 深度 d の全ノードの popcount 平均 (整数: 総和 / 2^d)
     fn depth_mean_pc(&self, d: usize) -> u64 {
-        let lo    = 1usize << d;
-        let hi    = (1usize << (d + 1)).min(N_NODES);
-        let count = (hi - lo) as u64;
+        let lo = 1usize << d;
+        let hi = (1usize << (d + 1)).min(N_NODES);
         let sum: u64 = self.nodes[lo..hi].iter().map(|&w| w.count_ones() as u64).sum();
-        sum / count.max(1)
+        sum / (hi - lo).max(1) as u64
     }
 
-    /// 深度 d の全ノードの Gini 平均 (整数: 総和 / 2^d)
     fn depth_mean_gini(&self, d: usize) -> u64 {
-        let lo    = 1usize << d;
-        let hi    = (1usize << (d + 1)).min(N_NODES);
-        let count = (hi - lo) as u64;
+        let lo = 1usize << d;
+        let hi = (1usize << (d + 1)).min(N_NODES);
         let sum: u64 = self.nodes[lo..hi].iter().map(|&w| {
             let p = w.count_ones() as u64;
             2 * p * (64 - p)
         }).sum();
-        sum / count.max(1)
+        sum / (hi - lo).max(1) as u64
     }
 
-    /// 深度 d の全ノードの tropical_max 平均 (= 63 - leading_zeros, 最上位セットビット位置)
+    /// エントロピー近似: bit 遷移数 popcount(w ^ w.rotate_right(1))。
+    /// 均一分布では ≈ 32、偏った分布では小さい。
+    fn depth_mean_entropy_approx(&self, d: usize) -> u64 {
+        let lo = 1usize << d;
+        let hi = (1usize << (d + 1)).min(N_NODES);
+        let sum: u64 = self.nodes[lo..hi].iter().map(|&w| {
+            (w ^ w.rotate_right(1)).count_ones() as u64
+        }).sum();
+        sum / (hi - lo).max(1) as u64
+    }
+
     fn depth_mean_trop_max(&self, d: usize) -> u64 {
-        let lo    = 1usize << d;
-        let hi    = (1usize << (d + 1)).min(N_NODES);
-        let count = (hi - lo) as u64;
+        let lo = 1usize << d;
+        let hi = (1usize << (d + 1)).min(N_NODES);
         let sum: u64 = self.nodes[lo..hi].iter().map(|&w| {
             63u64.saturating_sub(w.leading_zeros() as u64)
         }).sum();
-        sum / count.max(1)
+        sum / (hi - lo).max(1) as u64
     }
 
-    /// 深度 d の全ノードの tropical_min 平均 (= trailing_zeros, 最下位セットビット位置)
     fn depth_mean_trop_min(&self, d: usize) -> u64 {
-        let lo    = 1usize << d;
-        let hi    = (1usize << (d + 1)).min(N_NODES);
-        let count = (hi - lo) as u64;
+        let lo = 1usize << d;
+        let hi = (1usize << (d + 1)).min(N_NODES);
         let sum: u64 = self.nodes[lo..hi].iter().map(|&w| {
             w.trailing_zeros().min(63) as u64
         }).sum();
-        sum / count.max(1)
+        sum / (hi - lo).max(1) as u64
     }
 
-    /// 深度 d の全ノードの上位 16-bit popcount 平均 (sort_stat)
     fn depth_mean_sort_stat(&self, d: usize) -> u64 {
-        let lo    = 1usize << d;
-        let hi    = (1usize << (d + 1)).min(N_NODES);
-        let count = (hi - lo) as u64;
+        let lo = 1usize << d;
+        let hi = (1usize << (d + 1)).min(N_NODES);
         let sum: u64 = self.nodes[lo..hi].iter().map(|&w| {
             (w >> 48).count_ones() as u64
         }).sum();
-        sum / count.max(1)
-    }
-
-    /// 深度 d の全ノード XNOR 多様性 (popcount(!(XOR(all_nodes)))): ノード同士の類似度指標
-    fn depth_xnor_diversity(&self, d: usize) -> u64 {
-        let lo  = 1usize << d;
-        let hi  = (1usize << (d + 1)).min(N_NODES);
-        let xor_all = self.nodes[lo..hi].iter().fold(0u64, |acc, &w| acc ^ w);
-        (!xor_all).count_ones() as u64
+        sum / (hi - lo).max(1) as u64
     }
 }
 
 // ── 深度プロファイル ─────────────────────────────────────────────────────────
 
-/// 1ファイル × 1 GOLD seed の深度別分割基準プロファイル
 #[derive(Clone)]
 #[allow(dead_code)]
 struct DepthProfile {
-    /// [d] = 深度 d での各基準値  (DEPTH+1 entries)
-    mean_pc:       [u64; 9],
-    mean_gini:     [u64; 9],
-    mean_trop_max: [u64; 9],
-    mean_trop_min: [u64; 9],
-    mean_sort:     [u64; 9],
-    xnor_div:      [u64; 9],
-    /// gradient[d] = mean_pc[d] - mean_pc[d-1]  (len=DEPTH, index 0 = d:0→1)
-    gradient:      [i64; 8],
-    /// syndrome = root.count_ones()
-    syndrome:      u32,
-    root:          u64,
-    label:         u8,  // 0=pass, 1=fail
+    // 基準値 [criterion][depth]  (N_CRITERIA × (DEPTH+1))
+    crit: [[u64; 9]; N_CRITERIA],
+    /// gradient[d] = mean_pc[d] - mean_pc[d-1]  (d=1..=DEPTH, index d-1)
+    grad_profile: [i64; 8],
+    /// laplacian[d] = mean_pc[d-1] - 2*mean_pc[d] + mean_pc[d+1]
+    lap_profile: [i64; 7],
+    syndrome: u32,
+    root: u64,
 }
 
 impl DepthProfile {
-    fn compute(tree: &CyclicGoldBitTree, label: u8) -> Self {
-        let mut mean_pc       = [0u64; 9];
-        let mut mean_gini     = [0u64; 9];
-        let mut mean_trop_max = [0u64; 9];
-        let mut mean_trop_min = [0u64; 9];
-        let mut mean_sort     = [0u64; 9];
-        let mut xnor_div      = [0u64; 9];
+    fn compute(tree: &CyclicGoldBitTree) -> Self {
+        // 基礎値収集 (Gini/Entropy/TropMax/TropMin/Sort16/AvgPC per depth)
+        let mut gini_arr    = [0u64; 9];
+        let mut entropy_arr = [0u64; 9];
+        let mut trop_max    = [0u64; 9];
+        let mut trop_min    = [0u64; 9];
+        let mut sort16      = [0u64; 9];
+        let mut avg_pc      = [0u64; 9];
 
         for d in 0..=DEPTH {
-            mean_pc[d]       = tree.depth_mean_pc(d);
-            mean_gini[d]     = tree.depth_mean_gini(d);
-            mean_trop_max[d] = tree.depth_mean_trop_max(d);
-            mean_trop_min[d] = tree.depth_mean_trop_min(d);
-            mean_sort[d]     = tree.depth_mean_sort_stat(d);
-            xnor_div[d]      = tree.depth_xnor_diversity(d);
+            gini_arr[d]    = tree.depth_mean_gini(d);
+            entropy_arr[d] = tree.depth_mean_entropy_approx(d);
+            trop_max[d]    = tree.depth_mean_trop_max(d);
+            trop_min[d]    = tree.depth_mean_trop_min(d);
+            sort16[d]      = tree.depth_mean_sort_stat(d);
+            avg_pc[d]      = tree.depth_mean_pc(d);
         }
 
-        let mut gradient = [0i64; 8];
+        // Gradient: avg_pc の一階差分
+        let mut grad_profile = [0i64; 8];
         for d in 0..DEPTH {
-            gradient[d] = mean_pc[d + 1] as i64 - mean_pc[d] as i64;
+            grad_profile[d] = avg_pc[d + 1] as i64 - avg_pc[d] as i64;
         }
+
+        // Laplacian: avg_pc の二階差分 (d=1..DEPTH-1)
+        let mut lap_profile = [0i64; 7];
+        for d in 1..DEPTH {
+            lap_profile[d - 1] = avg_pc[d - 1] as i64 - 2 * avg_pc[d] as i64 + avg_pc[d + 1] as i64;
+        }
+
+        // Gradient criterion per depth: |grad_profile[d-1]| (d=0 に pad 0)
+        let mut grad_arr = [0u64; 9];
+        grad_arr[0] = 0;
+        for d in 1..=DEPTH {
+            grad_arr[d] = grad_profile[d - 1].unsigned_abs();
+        }
+
+        // Laplacian criterion per depth: |lap_profile| (boundary を 0 pad)
+        let mut lap_arr = [0u64; 9];
+        for d in 1..DEPTH {
+            lap_arr[d] = lap_profile[d - 1].unsigned_abs();
+        }
+
+        // [criterion][depth] 配列の組み立て
+        // 順序: Gini, EntropyApprox, TropMax, TropMin, Gradient, Laplacian, Sort16
+        let crit = [
+            gini_arr,
+            entropy_arr,
+            trop_max,
+            trop_min,
+            grad_arr,
+            lap_arr,
+            sort16,
+        ];
 
         let root     = tree.root();
         let syndrome = root.count_ones();
 
-        DepthProfile {
-            mean_pc, mean_gini, mean_trop_max, mean_trop_min,
-            mean_sort, xnor_div, gradient, syndrome, root, label,
-        }
-    }
-
-    /// 6 基準 × 深度 の2D配列 [criteria][depth] 形式で返す
-    fn criteria_matrix(&self) -> [[u64; 9]; N_CRITERIA] {
-        [
-            self.mean_gini,
-            self.mean_trop_max,
-            self.mean_trop_min,
-            self.mean_sort,
-            self.xnor_div,
-            self.mean_pc,
-        ]
+        DepthProfile { crit, grad_profile, lap_profile, syndrome, root }
     }
 }
 
-// ── グリーディ決定木 (単一 GOLD seed) ────────────────────────────────────────
+// ── 集約ヘルパー ────────────────────────────────────────────────────────────
 
-/// 最良分割深度を選ぶグリーディ決定木 (整数 Gini 平均の差最大化)。
-/// 戻り値: (最良深度, pass_mean_gini_at_best, fail_mean_gini_at_best, 閾値)
-fn greedy_best_depth(pass_profiles: &[DepthProfile], fail_profiles: &[DepthProfile]) -> (usize, u64, u64, u64) {
+/// profiles から [criterion][depth] の mean grid を返す。
+fn mean_grid_cd(profiles: &[DepthProfile]) -> [[u64; 9]; N_CRITERIA] {
+    let n = profiles.len().max(1) as u64;
+    let mut grid = [[0u64; 9]; N_CRITERIA];
+    for c in 0..N_CRITERIA {
+        for d in 0..=DEPTH {
+            let sum: u64 = profiles.iter().map(|p| p.crit[c][d]).sum();
+            grid[c][d] = sum / n;
+        }
+    }
+    grid
+}
+
+// ── グリーディ決定木 (深度×基準 最良ペア選択) ────────────────────────────────
+
+/// 各深度 d で最良基準 c を選ぶグリーディ決定木。
+///
+/// 返り値: `(best_depth, best_crit, pass_mean, fail_mean, thresh, pass_is_larger)`
+///
+/// アルゴリズム:
+///   1. 各 (d, c) ペアで separation = |pass_mean[c][d] - fail_mean[c][d]| を計算。
+///   2. 全 (d, c) ペアの中から separation 最大のペアを選ぶ。
+///   3. 閾値 = (pass_mean + fail_mean) / 2。
+fn greedy_best_split(
+    pass_grid: &[[u64; 9]; N_CRITERIA],
+    fail_grid: &[[u64; 9]; N_CRITERIA],
+) -> (usize, usize, u64, u64, u64, bool) {
+    let mut best_sep   = 0u64;
     let mut best_depth = 0usize;
-    let mut best_diff  = 0u64;
-    let mut best_pass  = 0u64;
-    let mut best_fail  = 0u64;
-    let mut best_thresh = 0u64;
+    let mut best_crit  = 0usize;
+    let mut best_pm    = 0u64;
+    let mut best_fm    = 0u64;
 
-    for d in 0..=DEPTH {
-        let pass_mean: u64 = pass_profiles.iter().map(|p| p.mean_gini[d]).sum::<u64>()
-            / pass_profiles.len().max(1) as u64;
-        let fail_mean: u64 = fail_profiles.iter().map(|p| p.mean_gini[d]).sum::<u64>()
-            / fail_profiles.len().max(1) as u64;
-        let diff = if pass_mean > fail_mean { pass_mean - fail_mean } else { fail_mean - pass_mean };
-        if diff > best_diff {
-            best_diff   = diff;
-            best_depth  = d;
-            best_pass   = pass_mean;
-            best_fail   = fail_mean;
-            best_thresh = (pass_mean + fail_mean) / 2;
+    for c in 0..N_CRITERIA {
+        for d in 0..=DEPTH {
+            let pm  = pass_grid[c][d];
+            let fm  = fail_grid[c][d];
+            let sep = if pm > fm { pm - fm } else { fm - pm };
+            if sep > best_sep {
+                best_sep   = sep;
+                best_depth = d;
+                best_crit  = c;
+                best_pm    = pm;
+                best_fm    = fm;
+            }
         }
     }
-    (best_depth, best_pass, best_fail, best_thresh)
+
+    let thresh         = (best_pm + best_fm) / 2;
+    let pass_is_larger = best_pm >= best_fm;
+    (best_depth, best_crit, best_pm, best_fm, thresh, pass_is_larger)
 }
 
-/// 閾値で分類する (Gini 値が閾値以上 → ラベルが「多様」= pass_or_fail 判定)
-/// pass_mean > fail_mean のとき、Gini > thresh → pass 予測
-fn classify_by_gini(profile: &DepthProfile, depth: usize, thresh: u64, pass_gini_is_larger: bool) -> u8 {
-    let g = profile.mean_gini[depth];
-    if pass_gini_is_larger {
-        if g >= thresh { 0 } else { 1 }
+fn classify(
+    profile: &DepthProfile,
+    depth: usize,
+    crit: usize,
+    thresh: u64,
+    pass_is_larger: bool,
+) -> u8 {
+    let v = profile.crit[crit][depth];
+    if pass_is_larger {
+        if v >= thresh { 0 } else { 1 }
     } else {
-        if g <= thresh { 0 } else { 1 }
+        if v <= thresh { 0 } else { 1 }
     }
 }
 
-// ── 精度計算 ─────────────────────────────────────────────────────────────────
+// ── 精度 ─────────────────────────────────────────────────────────────────────
 
-fn accuracy(predictions: &[u8], labels: &[u8]) -> u32 {
-    let correct = predictions.iter().zip(labels.iter()).filter(|(&p, &l)| p == l).count();
-    (correct * 100 / predictions.len().max(1)) as u32
+fn accuracy(preds: &[u8], labels: &[u8]) -> u32 {
+    let ok = preds.iter().zip(labels).filter(|(&p, &l)| p == l).count();
+    (ok * 100 / preds.len().max(1)) as u32
 }
 
 // ── ファイル読み込み ─────────────────────────────────────────────────────────
 
 fn load_files(dir: &str, max_n: usize) -> Vec<(String, Vec<u8>)> {
-    let mut entries: Vec<_> = fs::read_dir(dir)
-        .expect("dir read")
+    let mut entries: Vec<_> = fs::read_dir(dir).expect("dir read")
         .flatten()
         .filter(|e| e.path().extension().map(|x| x == "rs").unwrap_or(false))
         .collect();
     entries.sort_by_key(|e| e.file_name());
-    entries.into_iter()
-        .take(max_n)
+    entries.into_iter().take(max_n)
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().to_string();
             fs::read(e.path()).ok().map(|b| (name, b))
@@ -352,222 +453,215 @@ fn load_files(dir: &str, max_n: usize) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-// ── 集約ヘルパー ────────────────────────────────────────────────────────────
-
-/// profiles から criteria_matrix を深度×基準で平均化した [DEPTH+1][N_CRITERIA] グリッド
-fn mean_grid(profiles: &[DepthProfile]) -> [[u64; N_CRITERIA]; 9] {
-    let n = profiles.len().max(1) as u64;
-    let mut grid = [[0u64; N_CRITERIA]; 9];
-    for d in 0..=DEPTH {
-        for (c, col) in grid[d].iter_mut().enumerate() {
-            let sum: u64 = profiles.iter().map(|p| p.criteria_matrix()[c][d]).sum();
-            *col = sum / n;
-        }
-    }
-    grid
-}
-
-// ── Plotters ヒートマップ ─────────────────────────────────────────────────────
+// ── Plotters: ヒートマップ ───────────────────────────────────────────────────
 
 fn plot_heatmap(
     path: &str,
-    pass_grid: &[[u64; N_CRITERIA]; 9],
-    fail_grid: &[[u64; N_CRITERIA]; 9],
+    pass_grid: &[[u64; 9]; N_CRITERIA],
+    fail_grid: &[[u64; 9]; N_CRITERIA],
+    best_depth: usize,
+    best_crit: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let root = BitMapBackend::new(path, (900, 500)).into_drawing_area();
+    let root = BitMapBackend::new(path, (1000, 520)).into_drawing_area();
     root.fill(&WHITE)?;
 
-    let title = "E91-CGBT: 深度×分割基準ヒートマップ (左=pass, 右=fail)";
     root.draw_text(
-        title,
-        &TextStyle::from((FAM_SANS, 16).into_font()).color(&BLACK),
-        (10, 10),
+        "E91-CGBT 深度×分割基準ヒートマップ  左=PASS / 右=FAIL  ★=最良分割",
+        &TextStyle::from((FAM_SANS, 14u32).into_font()).color(&BLACK),
+        (10, 6),
     )?;
 
-    let (left_area, right_area) = root.split_horizontally(450);
-    let criteria_labels = ["Gini", "TropMax", "TropMin", "Sort16", "XnorDiv", "AvgPC"];
+    let (la, ra) = root.split_horizontally(500);
 
     for (area, grid, label) in [
-        (&left_area, pass_grid, "PASS"),
-        (&right_area, fail_grid, "FAIL"),
+        (&la, pass_grid, "PASS"),
+        (&ra, fail_grid, "FAIL"),
     ] {
-        // 全グリッドの最大値を基準に正規化
-        let max_val: u64 = grid.iter().flat_map(|row| row.iter()).cloned().max().unwrap_or(1).max(1);
-
-        let cell_w = 60usize;
-        let cell_h = 42usize;
-        let x_off  = 60usize;
+        let max_val: u64 = grid.iter().flat_map(|r| r.iter()).cloned().max().unwrap_or(1).max(1);
+        let cell_w = 56usize;
+        let cell_h = 48usize;
+        let x_off  = 64usize;
         let y_off  = 50usize;
 
         area.draw_text(
             label,
-            &TextStyle::from((FAM_SANS, 14).into_font()).color(&BLACK),
-            (170, 30),
+            &TextStyle::from((FAM_SANS, 13u32).into_font()).color(&BLACK),
+            (210, 26),
         )?;
 
-        for (c, cname) in criteria_labels.iter().enumerate() {
+        for (c, cname) in CRIT_LABELS.iter().enumerate() {
             area.draw_text(
                 cname,
-                &TextStyle::from((FAM_SANS, 9).into_font()).color(&BLACK),
-                ((x_off + c * cell_w + 4) as i32, (y_off - 15) as i32),
+                &TextStyle::from((FAM_SANS, 8u32).into_font()).color(&BLACK),
+                ((x_off + c * cell_w + 2) as i32, (y_off - 16) as i32),
             )?;
         }
-
         for d in 0..=DEPTH {
             area.draw_text(
                 &format!("d{}", d),
-                &TextStyle::from((FAM_SANS, 9).into_font()).color(&BLACK),
-                (2, (y_off + d * cell_h + cell_h / 2) as i32),
+                &TextStyle::from((FAM_SANS, 8u32).into_font()).color(&BLACK),
+                (2, (y_off + d * cell_h + cell_h / 2 - 4) as i32),
             )?;
-
             for c in 0..N_CRITERIA {
-                let val  = grid[d][c];
+                let val  = grid[c][d];
                 let norm = (val * 255 / max_val) as u8;
-                // 青 (低) → 赤 (高) グラデーション
                 let r = norm;
                 let g = 0u8;
                 let b = 255u8.saturating_sub(norm);
                 let color = RGBColor(r, g, b);
-
                 let x0 = (x_off + c * cell_w) as i32;
                 let y0 = (y_off + d * cell_h) as i32;
                 area.draw(&Rectangle::new(
                     [(x0, y0), (x0 + cell_w as i32 - 1, y0 + cell_h as i32 - 1)],
                     color.filled(),
                 ))?;
+                // 最良セルに星印
+                if c == best_crit && d == best_depth {
+                    area.draw(&Rectangle::new(
+                        [(x0 + 1, y0 + 1), (x0 + cell_w as i32 - 2, y0 + cell_h as i32 - 2)],
+                        WHITE.stroke_width(2),
+                    ))?;
+                }
                 area.draw_text(
                     &format!("{}", val),
-                    &TextStyle::from((FAM_SANS, 8).into_font()).color(&WHITE),
-                    (x0 + 2, y0 + cell_h as i32 / 2 - 4),
+                    &TextStyle::from((FAM_SANS, 7u32).into_font()).color(&WHITE),
+                    (x0 + 2, y0 + cell_h as i32 / 2 - 3),
                 )?;
             }
         }
     }
-
     root.present()?;
     Ok(())
 }
 
-// ── 根サンプル棒グラフ (syndrome 分布) ────────────────────────────────────────
+// ── Plotters: syndrome 棒グラフ ───────────────────────────────────────────────
 
 fn plot_root_sample(
     path: &str,
     pass_syndromes: &[u32],
     fail_syndromes: &[u32],
+    pass_root_bits: u64,
+    fail_root_xor:  u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let root = BitMapBackend::new(path, (720, 360)).into_drawing_area();
-    root.fill(&WHITE)?;
+    let root_canvas = BitMapBackend::new(path, (720, 420)).into_drawing_area();
+    root_canvas.fill(&WHITE)?;
 
-    root.draw_text(
-        "E91-CGBT: 根サンプル syndrome (root.count_ones()) 分布",
-        &TextStyle::from((FAM_SANS, 14).into_font()).color(&BLACK),
+    root_canvas.draw_text(
+        "E91-CGBT: 根サンプル syndrome 分布  [BLUE=pass, RED=fail]",
+        &TextStyle::from((FAM_SANS, 13u32).into_font()).color(&BLACK),
         (10, 8),
     )?;
 
-    let mut bins_pass = [0u32; 65];
-    let mut bins_fail = [0u32; 65];
-    for &s in pass_syndromes { bins_pass[s.min(64) as usize] += 1; }
-    for &s in fail_syndromes { bins_fail[s.min(64) as usize] += 1; }
-    let max_h = bins_pass.iter().chain(bins_fail.iter()).cloned().max().unwrap_or(1).max(1);
+    // syndrome ヒストグラム
+    let mut bp = [0u32; 65];
+    let mut bf = [0u32; 65];
+    for &s in pass_syndromes { bp[s.min(64) as usize] += 1; }
+    for &s in fail_syndromes { bf[s.min(64) as usize] += 1; }
+    let max_h = bp.iter().chain(bf.iter()).cloned().max().unwrap_or(1).max(1);
 
-    let bar_w    = 5usize;
-    let chart_h  = 280usize;
-    let x_off    = 50usize;
-    let y_base   = 310usize;
+    let bar_w   = 5usize;
+    let chart_h = 230usize;
+    let x_off   = 50usize;
+    let y_base  = 290usize;
 
     for i in 0..65usize {
-        let hp = (bins_pass[i] as usize * chart_h / max_h as usize).min(chart_h);
-        let hf = (bins_fail[i] as usize * chart_h / max_h as usize).min(chart_h);
+        let hp = (bp[i] as usize * chart_h / max_h as usize).min(chart_h);
+        let hf = (bf[i] as usize * chart_h / max_h as usize).min(chart_h);
         let xp = x_off + i * bar_w * 2;
         let xf = xp + bar_w;
-
         if hp > 0 {
-            root.draw(&Rectangle::new(
+            root_canvas.draw(&Rectangle::new(
                 [(xp as i32, (y_base - hp) as i32), ((xp + bar_w) as i32, y_base as i32)],
                 BLUE.filled(),
             ))?;
         }
         if hf > 0 {
-            root.draw(&Rectangle::new(
+            root_canvas.draw(&Rectangle::new(
                 [(xf as i32, (y_base - hf) as i32), ((xf + bar_w) as i32, y_base as i32)],
                 RED.filled(),
             ))?;
         }
     }
+    root_canvas.draw_text("0",  &TextStyle::from((FAM_SANS, 8u32).into_font()).color(&BLACK), (x_off as i32, y_base as i32 + 4))?;
+    root_canvas.draw_text("32", &TextStyle::from((FAM_SANS, 8u32).into_font()).color(&BLACK), ((x_off + 32 * bar_w * 2) as i32, y_base as i32 + 4))?;
+    root_canvas.draw_text("64", &TextStyle::from((FAM_SANS, 8u32).into_font()).color(&BLACK), ((x_off + 64 * bar_w * 2) as i32, y_base as i32 + 4))?;
+    root_canvas.draw_text("syndrome (root.count_ones())", &TextStyle::from((FAM_SANS, 9u32).into_font()).color(&BLACK), (220, y_base as i32 + 16))?;
 
-    root.draw_text("0", &TextStyle::from((FAM_SANS, 9).into_font()).color(&BLACK), (x_off as i32, y_base as i32 + 5))?;
-    root.draw_text("32", &TextStyle::from((FAM_SANS, 9).into_font()).color(&BLACK), ((x_off + 32 * bar_w * 2) as i32, y_base as i32 + 5))?;
-    root.draw_text("64", &TextStyle::from((FAM_SANS, 9).into_font()).color(&BLACK), ((x_off + 64 * bar_w * 2) as i32, y_base as i32 + 5))?;
-    root.draw_text("syndrome (popcount of 64-bit root XOR)", &TextStyle::from((FAM_SANS, 10).into_font()).color(&BLACK), (120, y_base as i32 + 22))?;
-    root.draw_text("[BLUE=pass, RED=fail]", &TextStyle::from((FAM_SANS, 10).into_font()).color(&BLACK), (290, 28))?;
-
-    root.present()?;
+    // 64-bit root パターン可視化 (pass XOR / fail XOR の差分 bit 表示)
+    let diff_bits = pass_root_bits ^ fail_root_xor;
+    root_canvas.draw_text(
+        "64-bit root diff pattern  [pass XOR fail XOR]: bit=1(RED) / bit=0(BLUE)",
+        &TextStyle::from((FAM_SANS, 9u32).into_font()).color(&BLACK),
+        (10, y_base as i32 + 40),
+    )?;
+    for i in 0..64usize {
+        let bit = (diff_bits >> i) & 1;
+        let color = if bit == 1 { RED } else { BLUE };
+        let x = (10 + i * 9) as i32;
+        let y = (y_base + 60) as i32;
+        root_canvas.draw(&Rectangle::new(
+            [(x, y), (x + 7, y + 18)],
+            color.filled(),
+        ))?;
+    }
+    root_canvas.present()?;
     Ok(())
 }
 
-// ── ランダムフォレスト精度棒グラフ ───────────────────────────────────────────
+// ── Plotters: ランダムフォレスト精度 ─────────────────────────────────────────
 
 fn plot_rf_accuracy(
     path: &str,
     seed_accs: &[u32; N_SEEDS],
     majority_acc: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let root = BitMapBackend::new(path, (600, 320)).into_drawing_area();
+    let root = BitMapBackend::new(path, (640, 340)).into_drawing_area();
     root.fill(&WHITE)?;
 
     root.draw_text(
         "E91-CGBT: ランダムフォレスト精度 (7-seed + 多数決)",
-        &TextStyle::from((FAM_SANS, 14).into_font()).color(&BLACK),
+        &TextStyle::from((FAM_SANS, 13u32).into_font()).color(&BLACK),
         (10, 8),
     )?;
 
-    let chart_h = 200usize;
-    let bar_w   = 52usize;
-    let x_off   = 30usize;
-    let y_base  = 270usize;
+    let chart_h = 220usize;
+    let bar_w   = 54usize;
+    let gap     = 6usize;
+    let x_off   = 28usize;
+    let y_base  = 290usize;
 
     for (i, &acc) in seed_accs.iter().enumerate() {
-        let h = (acc as usize * chart_h) / 100;
-        let x = x_off + i * (bar_w + 8);
+        let h  = (acc as usize * chart_h) / 100;
+        let x  = x_off + i * (bar_w + gap);
         root.draw(&Rectangle::new(
             [(x as i32, (y_base - h) as i32), ((x + bar_w) as i32, y_base as i32)],
             BLUE.filled(),
         ))?;
         root.draw_text(
             &format!("{}%", acc),
-            &TextStyle::from((FAM_SANS, 10).into_font()).color(&BLACK),
-            (x as i32 + 8, (y_base - h - 14) as i32),
+            &TextStyle::from((FAM_SANS, 9u32).into_font()).color(&BLACK),
+            (x as i32 + 6, (y_base - h - 14) as i32),
         )?;
         root.draw_text(
             &format!("G{}", i),
-            &TextStyle::from((FAM_SANS, 9).into_font()).color(&BLACK),
-            (x as i32 + 14, y_base as i32 + 5),
+            &TextStyle::from((FAM_SANS, 8u32).into_font()).color(&BLACK),
+            (x as i32 + 16, y_base as i32 + 5),
         )?;
     }
 
-    // 多数決バー
-    let x_mv = x_off + N_SEEDS * (bar_w + 8);
-    let h_mv = (majority_acc as usize * chart_h) / 100;
+    let xm  = x_off + N_SEEDS * (bar_w + gap);
+    let hm  = (majority_acc as usize * chart_h) / 100;
     root.draw(&Rectangle::new(
-        [(x_mv as i32, (y_base - h_mv) as i32), ((x_mv + bar_w) as i32, y_base as i32)],
+        [(xm as i32, (y_base - hm) as i32), ((xm + bar_w) as i32, y_base as i32)],
         RED.filled(),
     ))?;
     root.draw_text(
         &format!("{}%", majority_acc),
-        &TextStyle::from((FAM_SANS, 10).into_font()).color(&BLACK),
-        (x_mv as i32 + 6, (y_base - h_mv - 14) as i32),
+        &TextStyle::from((FAM_SANS, 9u32).into_font()).color(&BLACK),
+        (xm as i32 + 6, (y_base - hm - 14) as i32),
     )?;
-    root.draw_text(
-        "MV",
-        &TextStyle::from((FAM_SANS, 9).into_font()).color(&BLACK),
-        (x_mv as i32 + 14, y_base as i32 + 5),
-    )?;
-
-    root.draw_text(
-        "G0-G6: 各 GOLD seed, MV: 多数決",
-        &TextStyle::from((FAM_SANS, 10).into_font()).color(&BLACK),
-        (30, y_base as i32 + 24),
-    )?;
+    root.draw_text("MV", &TextStyle::from((FAM_SANS, 8u32).into_font()).color(&BLACK), (xm as i32 + 16, y_base as i32 + 5))?;
+    root.draw_text("G0-G6: 各 GOLD seed (phase shift)  MV=多数決", &TextStyle::from((FAM_SANS, 9u32).into_font()).color(&BLACK), (30, y_base as i32 + 22))?;
 
     root.present()?;
     Ok(())
@@ -580,83 +674,105 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     setup_fonts();
 
     println!("E91-CGBT: CyclicGoldBitTree");
-    println!("  DEPTH={}  N_LEAVES={}  N_FILES={}×2  N_SEEDS={}", DEPTH, N_LEAVES, N_FILES, N_SEEDS);
+    println!("  DEPTH={}  N_LEAVES={}  N_FILES={}×2  N_SEEDS={}  N_CRITERIA={}",
+        DEPTH, N_LEAVES, N_FILES, N_SEEDS, N_CRITERIA);
     println!("{}", "=".repeat(72));
 
-    // Step 1: GOLD 系列 ({-1,+1} → {0,1} bit)
-    println!("[Step 1] GOLD 系列生成 (L=1023)...");
+    // ── Step 1: GOLD 系列生成 + 自己相関検証 (LFSR 次数 10/15/31) ──────────
+    println!("[Step 1] LFSR 次数別 GOLD 系列生成 + 自己相関検証...");
+
+    // 次数 10 (L=1023): bitrag-core の gold_seq() を再利用
     let gold_i32  = gold_seq();
     let gold_bits: Vec<u8> = gold_i32.iter().map(|&g| if g > 0 { 1 } else { 0 }).collect();
-    let gold_len  = gold_bits.len();
-    assert_eq!(gold_len, 1023);
-    println!("  gold_len={}", gold_len);
+    assert_eq!(gold_bits.len(), GOLD_L);
 
-    // Step 2: データセット読み込み
+    let (peak10, sl10, psr10) = autocorr_psr_x10(&gold_i32);
+    println!("  degree=10 (L=1023): peak={} sidelobe_max={} PSR×10={}", peak10, sl10, psr10);
+
+    // 次数 15 (truncated to 1023 bits for comparison): tap=0x4001 (x^15+x^14+1 相当)
+    // primitive poly for GF(2^15): {15,14,1} → feedback taps at positions 0 and 13
+    let m15 = m_seq_n(15, 0x4001, GOLD_L);
+    // GOLD family from degree-15: decimation d=15 (gcd(15, 32767) must be 1 for full seq,
+    // but for truncated seq we just use it as a pseudo-sequence)
+    let gold15 = gold_seq_n(&m15, 15);
+    let (peak15, sl15, psr15) = autocorr_psr_x10(&gold15);
+    println!("  degree=15 (trunc to {}, tap=0x4001): peak={} sl_max={} PSR×10={}", GOLD_L, peak15, sl15, psr15);
+
+    // 次数 31 (truncated to 1023 bits): tap=0x09 (同一 tap、次数だけ変える)
+    // known primitive poly candidates for GF(2^31): 0x09 works for many degrees
+    let m31 = m_seq_n(31, 0x09, GOLD_L);
+    let gold31 = gold_seq_n(&m31, 3);
+    let (peak31, sl31, psr31) = autocorr_psr_x10(&gold31);
+    println!("  degree=31 (trunc to {}, tap=0x09): peak={} sl_max={} PSR×10={}", GOLD_L, peak31, sl31, psr31);
+
+    // popcount 検証: {-1,+1} → 和 = peak - 2*(負の個数)
+    let neg10 = gold_i32.iter().filter(|&&v| v < 0).count();
+    let neg15 = gold15.iter().filter(|&&v| v < 0).count();
+    let neg31 = gold31.iter().filter(|&&v| v < 0).count();
+    println!("  popcount({{-1}}): d10={} d15={} d31={}", neg10, neg15, neg31);
+
+    // ── Step 2: データセット読み込み ────────────────────────────────────────
     println!("[Step 2] データセット読み込み ({} pass, {} fail)...", N_FILES, N_FILES);
     let pass_files = load_files(PASS_DIR, N_FILES);
     let fail_files = load_files(FAIL_DIR, N_FILES);
-    println!("  loaded: {} pass, {} fail", pass_files.len(), fail_files.len());
-    let n_pass = pass_files.len();
-    let n_fail = fail_files.len();
+    let n_pass  = pass_files.len();
+    let n_fail  = fail_files.len();
     let n_total = n_pass + n_fail;
+    println!("  loaded: {} pass, {} fail", n_pass, n_fail);
 
-    // Step 3: 7 seed × (pass+fail) のプロファイル生成
+    // ── Step 3: 7 GOLD seed × (pass+fail) のプロファイル生成 ─────────────────
     println!("[Step 3] プロファイル生成 ({} seeds × {} files)...", N_SEEDS, n_total);
 
-    // [seed][file_idx] = DepthProfile
-    let mut all_pass_profs: Vec<Vec<DepthProfile>> = vec![vec![]; N_SEEDS];
-    let mut all_fail_profs: Vec<Vec<DepthProfile>> = vec![vec![]; N_SEEDS];
+    let mut all_pass: Vec<Vec<DepthProfile>> = vec![vec![]; N_SEEDS];
+    let mut all_fail: Vec<Vec<DepthProfile>> = vec![vec![]; N_SEEDS];
 
     for seed in 0..N_SEEDS {
         let gold_phase = seed * GOLD_PHASE_STEP;
         for (_, bytes) in &pass_files {
             let tree = CyclicGoldBitTree::build(bytes, &gold_bits, gold_phase);
-            all_pass_profs[seed].push(DepthProfile::compute(&tree, 0));
+            all_pass[seed].push(DepthProfile::compute(&tree));
         }
         for (_, bytes) in &fail_files {
             let tree = CyclicGoldBitTree::build(bytes, &gold_bits, gold_phase);
-            all_fail_profs[seed].push(DepthProfile::compute(&tree, 1));
+            all_fail[seed].push(DepthProfile::compute(&tree));
         }
     }
     println!("  完了");
 
-    // Step 4: 分割基準評価 + グリーディ決定木 (seed 0 で評価)
+    // ── Step 4: グリーディ決定木 (深度×基準 最良ペア選択, seed 0) ───────────
     println!("[Step 4] グリーディ決定木 (seed 0)...");
-    let (best_depth, pass_gini, fail_gini, thresh) =
-        greedy_best_depth(&all_pass_profs[0], &all_fail_profs[0]);
-    let pass_gini_larger = pass_gini >= fail_gini;
-    println!("  最良分割深度: d={}", best_depth);
-    println!("  pass mean_Gini={} fail mean_Gini={}", pass_gini, fail_gini);
-    println!("  閾値(算術平均)={} pass_gini_larger={}", thresh, pass_gini_larger);
+    let pass_grid0 = mean_grid_cd(&all_pass[0]);
+    let fail_grid0 = mean_grid_cd(&all_fail[0]);
+    let (best_depth, best_crit, bpm, bfm, thresh, pil) =
+        greedy_best_split(&pass_grid0, &fail_grid0);
+    println!("  最良分割: depth=d{} criterion={}", best_depth, CRIT_LABELS[best_crit]);
+    println!("  pass_mean={} fail_mean={} thresh={} pass_is_larger={}", bpm, bfm, thresh, pil);
 
-    // Step 5: ランダムフォレスト (7 seed)
+    // ── Step 5: ランダムフォレスト (7 GOLD seed) ──────────────────────────────
     println!("[Step 5] ランダムフォレスト (7 seed)...");
+
     let labels: Vec<u8> = (0..n_pass).map(|_| 0u8)
         .chain((0..n_fail).map(|_| 1u8)).collect();
 
-    let mut seed_accs = [0u32; N_SEEDS];
-    // [file_idx][seed] = predicted label
+    let mut seed_accs    = [0u32; N_SEEDS];
     let mut vote_matrix: Vec<[u8; N_SEEDS]> = vec![[0u8; N_SEEDS]; n_total];
 
     for seed in 0..N_SEEDS {
-        let (sd, sg_p, sg_f, st) =
-            greedy_best_depth(&all_pass_profs[seed], &all_fail_profs[seed]);
-        let pgl = sg_p >= sg_f;
+        let pg = mean_grid_cd(&all_pass[seed]);
+        let fg = mean_grid_cd(&all_fail[seed]);
+        let (sd, sc, _, _, st, pils) = greedy_best_split(&pg, &fg);
 
-        let preds_pass: Vec<u8> = all_pass_profs[seed].iter()
-            .map(|p| classify_by_gini(p, sd, st, pgl)).collect();
-        let preds_fail: Vec<u8> = all_fail_profs[seed].iter()
-            .map(|p| classify_by_gini(p, sd, st, pgl)).collect();
-        let preds: Vec<u8> = preds_pass.iter().chain(preds_fail.iter()).cloned().collect();
-
+        let preds: Vec<u8> = all_pass[seed].iter().chain(all_fail[seed].iter())
+            .map(|p| classify(p, sd, sc, st, pils))
+            .collect();
         seed_accs[seed] = accuracy(&preds, &labels);
-        for (fi, &pred) in preds.iter().enumerate() {
-            vote_matrix[fi][seed] = pred;
+        for (fi, &pr) in preds.iter().enumerate() {
+            vote_matrix[fi][seed] = pr;
         }
-        println!("  seed {} (phase={}): best_depth={} acc={}%", seed, seed * GOLD_PHASE_STEP, sd, seed_accs[seed]);
+        println!("  seed {} (phase={}): depth=d{} crit={} acc={}%",
+            seed, seed * GOLD_PHASE_STEP, sd, CRIT_LABELS[sc], seed_accs[seed]);
     }
 
-    // 多数決
     let mv_preds: Vec<u8> = vote_matrix.iter().map(|votes| {
         let ones = votes.iter().filter(|&&v| v == 1).count();
         if ones * 2 >= N_SEEDS { 1 } else { 0 }
@@ -664,77 +780,88 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let majority_acc = accuracy(&mv_preds, &labels);
     println!("  多数決 acc={}%", majority_acc);
 
-    // Step 6: シンドローム統計 (seed 0)
+    // ── Step 6: syndrome 統計 ────────────────────────────────────────────────
     println!("[Step 6] syndrome 統計...");
-    let pass_syndromes: Vec<u32> = all_pass_profs[0].iter().map(|p| p.syndrome).collect();
-    let fail_syndromes: Vec<u32> = all_fail_profs[0].iter().map(|p| p.syndrome).collect();
+    let pass_syndromes: Vec<u32> = all_pass[0].iter().map(|p| p.syndrome).collect();
+    let fail_syndromes: Vec<u32> = all_fail[0].iter().map(|p| p.syndrome).collect();
     let pass_syn_mean: u32 = pass_syndromes.iter().sum::<u32>() / n_pass.max(1) as u32;
     let fail_syn_mean: u32 = fail_syndromes.iter().sum::<u32>() / n_fail.max(1) as u32;
+
+    // XOR prototype: XOR of all root values
+    let pass_root_xor = all_pass[0].iter().fold(0u64, |acc, p| acc ^ p.root);
+    let fail_root_xor = all_fail[0].iter().fold(0u64, |acc, p| acc ^ p.root);
+    let prototype_hamming = (pass_root_xor ^ fail_root_xor).count_ones();
     println!("  pass syndrome 平均: {}", pass_syn_mean);
     println!("  fail syndrome 平均: {}", fail_syn_mean);
+    println!("  pass XOR prototype syndrome: {}", pass_root_xor.count_ones());
+    println!("  fail XOR prototype syndrome: {}", fail_root_xor.count_ones());
+    println!("  prototype XOR Hamming distance: {}", prototype_hamming);
 
-    // Step 7: Plotters 出力
+    // ── Step 7: Plotters 出力 ────────────────────────────────────────────────
     println!("[Step 7] Plotters 出力...");
 
-    // ヒートマップ (seed 0 の平均グリッド)
-    let pass_grid = mean_grid(&all_pass_profs[0]);
-    let fail_grid = mean_grid(&all_fail_profs[0]);
     let heatmap_path = format!("{}/heatmap.png", OUT_DIR);
-    plot_heatmap(&heatmap_path, &pass_grid, &fail_grid)?;
+    plot_heatmap(&heatmap_path, &pass_grid0, &fail_grid0, best_depth, best_crit)?;
     println!("  → {}", heatmap_path);
 
-    // 根サンプル syndrome 棒グラフ
-    let root_sample_path = format!("{}/root_sample.png", OUT_DIR);
-    plot_root_sample(&root_sample_path, &pass_syndromes, &fail_syndromes)?;
-    println!("  → {}", root_sample_path);
+    let root_path = format!("{}/root_sample.png", OUT_DIR);
+    plot_root_sample(&root_path, &pass_syndromes, &fail_syndromes, pass_root_xor, fail_root_xor)?;
+    println!("  → {}", root_path);
 
-    // ランダムフォレスト精度棒グラフ
-    let rf_acc_path = format!("{}/rf_accuracy.png", OUT_DIR);
-    plot_rf_accuracy(&rf_acc_path, &seed_accs, majority_acc)?;
-    println!("  → {}", rf_acc_path);
+    let rf_path = format!("{}/rf_accuracy.png", OUT_DIR);
+    plot_rf_accuracy(&rf_path, &seed_accs, majority_acc)?;
+    println!("  → {}", rf_path);
 
-    // Step 8: result.md
+    // ── Step 8: result.md ────────────────────────────────────────────────────
     println!("[Step 8] result.md 出力...");
-    let result_md = build_result_md(
-        best_depth, pass_gini, fail_gini, thresh, pass_gini_larger,
+    let md = build_result_md(
+        best_depth, best_crit, bpm, bfm, thresh, pil,
         &seed_accs, majority_acc,
         pass_syn_mean, fail_syn_mean,
         &pass_syndromes, &fail_syndromes,
+        pass_root_xor, fail_root_xor, prototype_hamming,
+        peak10, sl10, psr10,
+        peak15, sl15, psr15,
+        peak31, sl31, psr31,
     );
     let md_path = format!("{}/result.md", OUT_DIR);
-    fs::write(&md_path, &result_md)?;
+    fs::write(&md_path, &md)?;
     println!("  → {}", md_path);
 
     println!("\n{}", "=".repeat(72));
-    println!("E91-CGBT 完了");
-    println!("  最良深度: d={}", best_depth);
-    println!("  多数決精度: {}%", majority_acc);
-    println!("  出力先: {}", OUT_DIR);
+    println!("E91-CGBT 完了  最良分割: d{}/{} 多数決精度: {}%",
+        best_depth, CRIT_LABELS[best_crit], majority_acc);
 
     Ok(())
 }
 
 // ── result.md 生成 ───────────────────────────────────────────────────────────
 
+#[allow(clippy::too_many_arguments)]
 fn build_result_md(
-    best_depth: usize,
-    pass_gini: u64,
-    fail_gini: u64,
-    thresh: u64,
-    pass_gini_larger: bool,
-    seed_accs: &[u32; N_SEEDS],
-    majority_acc: u32,
-    pass_syn_mean: u32,
-    fail_syn_mean: u32,
-    pass_syndromes: &[u32],
-    fail_syndromes: &[u32],
+    best_depth: usize, best_crit: usize,
+    bpm: u64, bfm: u64, thresh: u64, pil: bool,
+    seed_accs: &[u32; N_SEEDS], majority_acc: u32,
+    pass_syn_mean: u32, fail_syn_mean: u32,
+    pass_syns: &[u32], fail_syns: &[u32],
+    pass_root: u64, fail_root: u64, proto_hamming: u32,
+    peak10: i64, sl10: i64, psr10: i64,
+    peak15: i64, sl15: i64, psr15: i64,
+    peak31: i64, sl31: i64, psr31: i64,
 ) -> String {
-    let seed_acc_row: String = seed_accs.iter().enumerate()
-        .map(|(i, &a)| format!("| G{} | {} |", i, a))
+    let seed_rows: String = seed_accs.iter().enumerate()
+        .map(|(i, &a)| format!("| G{} (phase={}) | {} |", i, i * GOLD_PHASE_STEP, a))
         .collect::<Vec<_>>().join("\n");
 
-    let pass_syn_list: String = pass_syndromes.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
-    let fail_syn_list: String = fail_syndromes.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
+    let pass_syn_list = pass_syns.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
+    let fail_syn_list = fail_syns.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
+
+    let pass_root_bin: String = (0..64).rev()
+        .map(|i| if (pass_root >> i) & 1 == 1 { '1' } else { '0' })
+        .collect();
+    let fail_root_bin: String = (0..64).rev()
+        .map(|i| if (fail_root >> i) & 1 == 1 { '1' } else { '0' })
+        .collect();
 
     format!(r#"# E91-CGBT: CyclicGoldBitTree 実験結果
 
@@ -743,11 +870,12 @@ fn build_result_md(
 | 項目 | 値 |
 |------|-----|
 | 実験番号 | 91 |
-| 手法 | CyclicGoldBitTree (XOR バタフライ集約 + 分割基準 + RF) |
+| 手法 | CyclicGoldBitTree (XOR バタフライ集約 + 7基準 + RF) |
 | データ | dataset-rustc-ui pass×{nf} + fail×{nf} |
 | 木深度 | {DEPTH} (葉数={N_LEAVES}) |
-| GOLD 系列 | L=1023, preferred pair (0x09, d=65) |
-| GOLD seeds | {N_SEEDS} (phase step={GOLD_PHASE_STEP}) |
+| GOLD 系列 | 次数 10/15/31 LFSR, L=1023 (実験では次数10使用) |
+| GOLD seeds | {N_SEEDS} (phase step={GOLD_PHASE_STEP}, gcd(146,1023)=1) |
+| 分割基準 | Gini / EntropyApprox / TropMax / TropMin / Gradient / Laplacian / Sort16 |
 | 制約 | float 禁止, ハイパーパラメータ禁止, 実プロセス起動なし |
 
 ## 数学的対応表
@@ -755,52 +883,64 @@ fn build_result_md(
 | CyclicGoldBitTree 操作 | 代数構造 |
 |------------------------|---------|
 | XOR バタフライ集約 (葉→根) | WHT (Walsh-Hadamard 変換) 同型 |
-| MBS-Gg-LBS フレーム | CDMA 拡散 (GOLD コード搬送波) |
+| MBS-Gg-LBS フレーム (GOLD搬送) | CDMA 拡散 (preferred pair GOLD コード) |
+| n4 右循環シフト (Gg セグメント) | GF(2) 右循環畳み込み |
+| n4 左循環シフト (MBS セグメント) | GF(2) 左循環畳み込み |
 | 根サンプル (root XOR) | GF(2) シンドローム |
-| n4 循環シフト | GF(2) 循環畳み込み |
 | 葉 ID 体系 (root=1, 左=2n, 右=2n+1) | Kademlia DHT XNOR 距離空間 |
-| XNOR 多様性 = popcount(!XOR) | Kademlia ルーティングテーブル充填度 |
 
-## グリーディ決定木 (seed G0)
+## LFSR 次数別 GOLD 自己相関検証
+
+| 次数 | tap_poly | 長さ | peak | sidelobe_max | PSR×10 |
+|------|---------|------|------|-------------|-------|
+| 10 (完全系列) | 0x09 | 1023 | {peak10} | {sl10} | {psr10} |
+| 15 (先頭1023bit) | 0x4001 | 1023 | {peak15} | {sl15} | {psr15} |
+| 31 (先頭1023bit) | 0x09 | 1023 | {peak31} | {sl31} | {psr31} |
+
+次数10完全系列の PSR×10 = {psr10}: 理論値 = peak(1023) / sidelobe(1) × 10 = 10230 が上界。
+truncated 系列 (次数15/31) は 3 値性が崩れ PSR が低下する (符号空間の収縮)。
+
+## グリーディ決定木 (深度×基準 最良ペア選択, seed G0)
 
 | 項目 | 値 |
 |------|-----|
-| 最良分割深度 | d={best_depth} |
-| pass mean_Gini@d{best_depth} | {pass_gini} |
-| fail mean_Gini@d{best_depth} | {fail_gini} |
+| 最良分割深度 | d{best_depth} |
+| 最良分割基準 | {best_crit_name} |
+| pass_mean@(d{best_depth}, {best_crit_name}) | {bpm} |
+| fail_mean@(d{best_depth}, {best_crit_name}) | {bfm} |
 | 閾値 (算術平均) | {thresh} |
-| pass_Gini > fail_Gini | {pass_gini_larger} |
+| pass_mean > fail_mean | {pil} |
 
-## ランダムフォレスト精度 (7-seed)
+## ランダムフォレスト精度 (7-seed, 多数決)
 
 | seed | 精度 (%) |
 |------|---------|
-{seed_acc_row}
-| **多数決** | **{majority_acc}** |
+{seed_rows}
+| **多数決 (MV)** | **{majority_acc}** |
 
-## 根サンプル syndrome 統計 (seed G0)
+## 根サンプル (GF(2) シンドローム) 統計
 
-| ラベル | syndrome 平均 | syndrome 値列 |
-|--------|--------------|--------------|
-| pass | {pass_syn_mean} | {pass_syn_list} |
-| fail | {fail_syn_mean} | {fail_syn_list} |
+| ラベル | prototype XOR | syndrome (popcount) | 個別 syndrome 列 |
+|--------|--------------|-------------------|----------------|
+| pass | `{pass_root_bin}` | {pass_proto_syn} | {pass_syn_list} |
+| fail | `{fail_root_bin}` | {fail_proto_syn} | {fail_syn_list} |
+
+**prototype XOR Hamming 距離** (pass XOR xor fail XOR): **{proto_hamming}** bit
+
+- prototype Hamming 距離 > 0 ⇒ pass/fail はコード空間で異なるコセットに属する
+- syndrome 平均 (pass={pass_syn_mean}, fail={fail_syn_mean})
 
 ## 出力ファイル
 
 | ファイル | 内容 |
 |---------|------|
-| `heatmap.png` | 深度×基準ヒートマップ (pass / fail 並列, 青=低/赤=高) |
-| `root_sample.png` | 根サンプル syndrome 分布 (青=pass, 赤=fail) |
-| `rf_accuracy.png` | ランダムフォレスト精度棒グラフ |
-
-## GF(2) シンドローム解釈
-
-根サンプル `root = XOR(all framed leaves)` の `count_ones()` は GF(2) 線形符号のシンドローム重みに相当する。
-pass/fail 間の syndrome 平均差 = `{diff}` bit:
-- 差が大きい ⇒ pass/fail はコード空間で異なるコセットに属する (構造的分離可能)
-- 差が小さい ⇒ 符号空間での分離困難 (構文エラーが局所的で大域構造に影響しない)
+| `heatmap.png` | 深度×7基準ヒートマップ (★=最良分割セル, 青=低/赤=高) |
+| `root_sample.png` | syndrome 分布 + 64-bit root diff pattern |
+| `rf_accuracy.png` | 7-seed ランダムフォレスト精度棒グラフ |
 "#,
-        nf = N_FILES,
-        diff = if pass_syn_mean > fail_syn_mean { pass_syn_mean - fail_syn_mean } else { fail_syn_mean - pass_syn_mean },
+        nf              = N_FILES,
+        best_crit_name  = CRIT_LABELS[best_crit],
+        pass_proto_syn  = pass_root.count_ones(),
+        fail_proto_syn  = fail_root.count_ones(),
     )
 }
