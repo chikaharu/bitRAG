@@ -1,0 +1,11 @@
+[package]
+name = "experiment-111"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "e111_global_ablation"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
