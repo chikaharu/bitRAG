@@ -686,7 +686,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         DEPTH, N_LEAVES, N_FILES, N_SEEDS, N_CRITERIA);
     println!("{}", "=".repeat(72));
 
-    // ── Step 1: GOLD 系列生成 + 自己相関検証 (LFSR 次数 10/15/31) ──────────
+    // ── Step 1: GOLD 系列生成 + 自己相関検証 (LFSR 次数 10/63/31) ──────────
     println!("[Step 1] LFSR 次数別 GOLD 系列生成 + 自己相関検証...");
 
     // 次数 10 (L=1023): bitrag-core の gold_seq() を再利用
@@ -710,8 +710,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 完全系列長 = 2^63-1 は実行不可なため先頭 1023 bit を使用 (PSR 品質は低下するが関数の汎用性を示す)
     let m63 = m_seq_n(63, 0x1B, GOLD_L);
     // GOLD: decimation d=5, gcd(5, truncated_1023) ≈ gcd(5,1023)=1 → pseudo-GOLD
-    let gold15 = gold_seq_n(&m63, 5);
-    let (peak15, sl15, psr15) = autocorr_psr_x10(&gold15);
+    let gold63 = gold_seq_n(&m63, 5);
+    let (peak15, sl15, psr15) = autocorr_psr_x10(&gold63);
     println!("  degree=63 (trunc to {}, tap=0x1B): peak={} sl_max={} PSR×10={}", GOLD_L, peak15, sl15, psr15);
 
     // 次数 31 (truncated to 1023 bits): tap=0x09 (同一 tap、次数だけ変える)
@@ -723,7 +723,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // popcount 検証: {-1,+1} → 和 = peak - 2*(負の個数)
     let neg10 = gold_i32.iter().filter(|&&v| v < 0).count();
-    let neg15 = gold15.iter().filter(|&&v| v < 0).count();
+    let neg15 = gold63.iter().filter(|&&v| v < 0).count();
     let neg31 = gold31.iter().filter(|&&v| v < 0).count();
     println!("  popcount({{-1}}): d10={} d15={} d31={}", neg10, neg15, neg31);
 
@@ -889,7 +889,7 @@ fn build_result_md(
 | 手法 | CyclicGoldBitTree (XOR バタフライ集約 + 7基準 + RF) |
 | データ | dataset-rustc-ui pass×{nf} + fail×{nf} |
 | 木深度 | {DEPTH} (葉数={N_LEAVES}) |
-| GOLD 系列 | 次数 10/15/31 LFSR, L=1023 (実験では次数10使用) |
+| GOLD 系列 | 次数 10/63/31 LFSR, L=1023 (実験では次数10使用) |
 | GOLD seeds | {N_SEEDS} (phase step={GOLD_PHASE_STEP}, gcd(146,1023)=1) |
 | 分割基準 | Gini / EntropyApprox / TropMax / TropMin / Gradient / Laplacian / Sort16 |
 | 制約 | float 禁止, ハイパーパラメータ禁止, 実プロセス起動なし |
