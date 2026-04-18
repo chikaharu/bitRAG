@@ -438,16 +438,97 @@ fn classify(
     }
 }
 
-/// per-depth グリーディ決定木による多段階分類。
+/// 整数化 Gini 利得による最良分割選択 (個別サンプルデータを使用)。
+///
+/// 各 (depth, criterion) ペアで全 (pass + fail) サンプルの実値をソートし、
+/// Gini 利得 × (n_l × n_r × n_total²) を最大化する閾値を探索する。
+///
+/// 整数化:
+///   Gini_gain × n_l × n_r × n_total²
+///   = 2*n_pass*n_fail × n_l × n_r
+///     - 2*n_l_pass*n_l_fail × n_r × n_total
+///     - 2*n_r_pass*n_r_fail × n_l × n_total
+///
+/// n_total ≤ 40 → 全値は u64 に収まる (max ≈ 2 × 20² × 40² = 1.28M)。
+fn gini_gain_best_split(
+    pass_profs: &[DepthProfile],
+    fail_profs: &[DepthProfile],
+) -> (usize, usize, u64, bool) {
+    let np = pass_profs.len() as u64;
+    let nf = fail_profs.len() as u64;
+    let n  = np + nf;
+    let gini_before = 2 * np * nf;   // Gini_before × n²
+
+    let mut best_gain: i64 = -1;
+    let mut best_d = 0usize;
+    let mut best_c = 0usize;
+    let mut best_t = 0u64;
+    let mut best_pil = true;         // pass is on right (larger) side
+
+    for c in 0..N_CRITERIA {
+        for d in 0..=DEPTH {
+            let mut vals: Vec<(u64, u8)> = pass_profs.iter()
+                .map(|p| (p.crit[c][d], 0u8))
+                .chain(fail_profs.iter().map(|p| (p.crit[c][d], 1u8)))
+                .collect();
+            vals.sort_unstable_by_key(|&(v, _)| v);
+
+            let mut nl_pass: u64 = 0;
+            let mut nl_fail: u64 = 0;
+
+            for (i, &(v, lbl)) in vals.iter().enumerate() {
+                if lbl == 0 { nl_pass += 1; } else { nl_fail += 1; }
+                let nl = (i + 1) as u64;
+                let nr = n - nl;
+                if nr == 0 { continue; }
+                // 次の値と同じなら tie → 分割点をスキップ
+                if i + 1 < vals.len() && vals[i + 1].0 == v { continue; }
+
+                let nr_pass = np - nl_pass;
+                let nr_fail = nf - nl_fail;
+
+                let gain = (gini_before * nl * nr) as i64
+                    - (2 * nl_pass * nl_fail * nr * n) as i64
+                    - (2 * nr_pass * nr_fail * nl * n) as i64;
+
+                if gain > best_gain {
+                    best_gain = gain;
+                    best_d    = d;
+                    best_c    = c;
+                    best_t    = v;
+                    // pass_is_right (右側が pass クラスの多数) = 正解数比較で決定
+                    // 右=pass: correct = nr_pass + nl_fail
+                    // 右=fail: correct = nl_pass + nr_fail
+                    best_pil = nr_pass + nl_fail >= nl_pass + nr_fail;
+                }
+            }
+        }
+    }
+    (best_d, best_c, best_t, best_pil)
+}
+
+/// Gini 利得で選択した分割を使う分類器。
+/// 閾値は「左パーティションの最大値」なので v > thresh が右側 (大きい側)。
+#[inline]
+fn classify_gini(
+    profile: &DepthProfile,
+    depth: usize,
+    crit: usize,
+    thresh: u64,
+    pass_is_right: bool,
+) -> u8 {
+    let v = profile.crit[crit][depth];
+    if pass_is_right { if v > thresh { 0 } else { 1 } }
+    else             { if v <= thresh { 0 } else { 1 } }
+}
+
+/// per-depth グリーディ決定木による多段階分類 (参照実装)。
 ///
 /// 各深度 d について独立に最良基準 c*(d) と閾値を計算し、
 /// DEPTH+1 個の深度投票の多数決で予測する (float 禁止・決定論的)。
-///
-/// アルゴリズム:
-///   for d in 0..=DEPTH:
-///     best_c[d] = argmax_c sep(c, d)     ← per-depth greedy
-///     vote[d]   = classify(profile, d, best_c[d], thresh[d], pil[d])
-///   return majority_vote(vote[0..DEPTH+1])
+/// 主要 RF では classify_gini (整数化 Gini 利得) を使用しているため、
+/// この関数は参照実装として保持する。
+#[allow(dead_code)]
 fn classify_multidepth(
     profile: &DepthProfile,
     pass_grid: &[[u64; DEPTH_P1]; N_CRITERIA],
@@ -836,15 +917,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for seed in 0..N_SEEDS {
         let pg = mean_grid_cd(&all_pass[seed]);
         let fg = mean_grid_cd(&all_fail[seed]);
-        let (sd, sc, _, _, st, pils) = greedy_best_split(&pg, &fg);
 
-        // global stump 予測
+        // (A) separation stump (mean-based): 比較用
+        let (sd, sc, _, _, st, pils) = greedy_best_split(&pg, &fg);
         let preds: Vec<u8> = all_pass[seed].iter().chain(all_fail[seed].iter())
             .map(|p| classify(p, sd, sc, st, pils))
             .collect();
-        // per-depth multidepth 予測
+
+        // (B) 整数化 Gini 利得 stump (個別サンプルデータを使用): 主要分類器
+        let (gd, gc, gt, gpil) = gini_gain_best_split(&all_pass[seed], &all_fail[seed]);
         let preds_md: Vec<u8> = all_pass[seed].iter().chain(all_fail[seed].iter())
-            .map(|p| classify_multidepth(p, &pg, &fg))
+            .map(|p| classify_gini(p, gd, gc, gt, gpil))
             .collect();
 
         seed_accs[seed]    = accuracy(&preds, &labels);
@@ -853,10 +936,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             vote_matrix[fi][seed]    = pr;
             vote_matrix_md[fi][seed] = prmd;
         }
-        println!("  seed {} (phase={}): stump=[d{} {}] acc={}%  per-depth-md acc={}%",
+        println!("  seed {} (phase={}): sep[d{} {}]={}%  gini[d{} {}]={}%",
             seed, seed * GOLD_PHASE_STEP,
-            sd, CRIT_LABELS[sc],
-            seed_accs[seed], seed_md_accs[seed]);
+            sd, CRIT_LABELS[sc], seed_accs[seed],
+            gd, CRIT_LABELS[gc], seed_md_accs[seed]);
     }
 
     let mv_preds: Vec<u8> = vote_matrix.iter().map(|votes| {
@@ -968,7 +1051,9 @@ fn build_result_md(
 | データ | dataset-rustc-ui pass×{nf} + fail×{nf} |
 | 木深度 | {DEPTH} (葉数={N_LEAVES}) |
 | GOLD 系列 | 次数 10/63/31 LFSR, L=1023 (実験では次数10使用) |
-| GOLD seeds | {N_SEEDS} (phase step={GOLD_PHASE_STEP}, gcd(146,1023)=1) |
+| GOLD seeds | {N_SEEDS} 種 (単一 degree-10 preferred-pair GOLD 系列の位相シフト) |
+| シード多様性 | 位相オフセット 0/146/292/.../876 (gcd(146,1023)=1 → 全周期カバー) |
+| 注意 | seeds は独立した LFSR 多項式ではなく同一系列の位相シフト (decimation バリアントではない) |
 | 分割基準 | Gini / EntropyApprox / TropMax / TropMin / Gradient / Laplacian / Sort16 |
 | 制約 | float 禁止, ハイパーパラメータ禁止, 実プロセス起動なし |
 
