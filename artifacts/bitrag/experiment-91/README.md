@@ -31,24 +31,55 @@ cargo build --manifest-path artifacts/bitrag/experiment-91/Cargo.toml --release 
 |---------|------|
 | `heatmap.png` | depth × criteria 平均値ヒートマップ (pass vs fail) |
 | `root_sample.png` | 根サンプル (GF(2) シンドローム) 64 bit 可視化 |
-| `rf_accuracy.png` | 7-seed RF 精度棒グラフ (sep stump / Gini stump / 多数決) |
+| `rf_accuracy.png` | 7-seed RF 精度棒グラフ (sep stump / per-depth Gini / 多数決) |
 | `result.md` | 全指標の詳細レポート (GOLD自己相関・分割結果・精度) |
 
 標準出力には以下の形式でステップ進行と精度が表示される：
 
 ```
 [Step 1] GOLD 系列生成...
-  degree=10 (L=1023): peak=1023 sidelobe_max=... PSR×10=...
+  degree=10 (L=1023): peak=1023 sidelobe_max=1 PSR×10=10230 [AC-GATE-OK]
+[Step 6] syndrome 統計...
+  pass XOR prototype (64-bit): 0101...
+  pass XOR prototype syndrome: 32
+  fail XOR prototype (64-bit): 1010...
+  fail XOR prototype syndrome: 30
+  prototype XOR Hamming distance: N
 [Step 5] ランダムフォレスト (7 seed)...
-  seed 0 (phase=0): sep[d7 Gini]=65%  gini[d2 Gini]=70%
+  seed 0 (decimation=2): sep[d6/Gini]=65%  gini[d2/Gini]=70%
   ...
-  多数決 (stump) acc=70%  多数決 (per-depth) acc=70%
-E91-CGBT 完了  最良分割: d7/Gini 多数決精度: 70%
+  多数決 (stump) acc=67%  多数決 (per-depth Gini) acc=70%
+========================================================================
+E91-CGBT 完了  最良 sep-stump 分割: d6/Gini
+主要分類器 (per-depth Gini 多段階) 多数決精度: 70%  [FINAL]
+比較 sep-stump 多数決精度: 67%
 ```
 
-## 分類器設計の選択
+## 分類器設計
 
-RF の各 seed では **単一分割 Gini stump** (`gini_gain_best_split`) を採用している。
-多段階 per-depth 分類器 (`classify_multidepth`) は参照実装として保持されているが、
-N=40 の小規模データでは多段階投票が過学習に近い振る舞いを示したため、
-単純な単一 Gini stump + 7-seed 多数決を主要分類器として選択した。
+### 主要分類器 (per-depth Gini 多段階) — FINAL
+
+RF の各 seed では **`classify_gini_multidepth`** を主要分類器として採用している。
+各深度 d (d=0..=DEPTH) で `gini_gain_at_depth()` を呼び出し、
+その深度で Gini 利得が最大となる分割を選択する。
+DEPTH+1 深度の予測を多数決して最終ラベルを決定する。
+
+7-seed RF 多数決精度 (per-depth Gini): **70% [FINAL]**
+
+### 比較用実装 (sep-stump)
+
+`gini_gain_best_split` / `classify_gini` は `#[allow(dead_code)]` で参照実装として保持。
+単一分割 Gini stump の 7-seed 多数決精度は 67% (比較値)。
+
+### 基準実装の近似
+
+| 基準 | 実装 | 備考 |
+|------|------|------|
+| EntrEst | `popcount(w ^ w.rotate_right(1))` | ビット遷移数近似 (Shannon log 不使用, float 禁止のため) |
+| Sort16 | `popcount(w >> 48)` | MBS 上位 16bit 密度 (explicit top-k ビット位置ではない) |
+| Gini | `mean(2p(64-p))` where `p=popcount(w)` | 整数化 Gini 不純度代理 |
+
+### 入力上限
+
+N_LEAVES=256 × 8 B = **最大 2048 バイト** でトランケート。
+それ以上の入力は先頭 2048 バイトのみ使用。短い場合は 0 パディング。

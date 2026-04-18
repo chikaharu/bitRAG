@@ -1080,7 +1080,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let prototype_hamming = (pass_root_xor ^ fail_root_xor).count_ones();
     println!("  pass syndrome 平均: {}", pass_syn_mean);
     println!("  fail syndrome 平均: {}", fail_syn_mean);
+    println!("  pass XOR prototype (64-bit): {:064b}", pass_root_xor);
     println!("  pass XOR prototype syndrome: {}", pass_root_xor.count_ones());
+    println!("  fail XOR prototype (64-bit): {:064b}", fail_root_xor);
     println!("  fail XOR prototype syndrome: {}", fail_root_xor.count_ones());
     println!("  prototype XOR Hamming distance: {}", prototype_hamming);
 
