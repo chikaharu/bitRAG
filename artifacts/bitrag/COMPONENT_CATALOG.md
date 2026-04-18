@@ -242,3 +242,4 @@ C12 ──(E84)──→ ObjectCapsule カプセル化 + Rust stub 生成
 | 56 | C01, C11, P17 |
 | 83 sub1 | C12 (clz4/ctz4/inv4, n4_gram_circ のみ) |
 | 84 | C12, C13 |
+| 91 | gold_cycle::gold_seq, C12 (n4_gram_circ), XOR-butterfly tree, MBS-Gg-LBS framer |
