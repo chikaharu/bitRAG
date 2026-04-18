@@ -817,14 +817,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (peak10, sl10, psr10) = autocorr_psr_x10(&gold_i32);
     println!("  degree=10 (L=1023): peak={} sidelobe_max={} PSR×10={}", peak10, sl10, psr10);
-    // 自己相関 PSR 検証ゲート: degree-10 完全系列は PSR×10 >= GOLD_PSR_MIN_X10 を保証する。
-    // (preferred-pair GOLD では 3 値クロス相関 ∈ {-1, -(t+2), t} が保証されるため
-    //  sidelobe_max が peak より著しく小さくなる場合がある。)
+    // GOLD 自己相関サニティチェック (品質ゲートではなく異常検出):
+    // degree-10 m-sequence (L=1023) の自己相関: peak=1023, sidelobe=1 が理論値。
+    // ただし XOR (binary) ビット列を +1/-1 に変換して計算するため、
+    // sidelobe_max = 1 → PSR×10 = peak/1 × 10 = 10230 が上界。
+    // threshold=10 は生成失敗 (全ゼロ等) の検出のみを目的とした最低限のサニティチェック。
+    // より厳密な品質保証には preferred-pair 3値性の検証が必要だが本実験スコープ外。
     if psr10 < GOLD_PSR_MIN_X10 {
-        eprintln!("[WARN] degree-10 GOLD PSR×10={} < threshold={}: 系列品質が低い可能性",
+        eprintln!("[WARN] degree-10 GOLD PSR×10={} < threshold={}: 系列生成異常の可能性",
             psr10, GOLD_PSR_MIN_X10);
     } else {
-        println!("  [OK] PSR×10={} >= threshold={}: degree-10 GOLD 品質検証 PASS", psr10, GOLD_PSR_MIN_X10);
+        println!("  [SANITY-OK] PSR×10={} >= {} (最低限サニティチェック通過)", psr10, GOLD_PSR_MIN_X10);
     }
 
     // 次数 63 (truncated to 1023 bits for comparison): tap=0x1B (GF(2^63) primitive の近似)
@@ -993,7 +996,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("[Step 8] result.md 出力...");
     let md = build_result_md(
         best_depth, best_crit, bpm, bfm, thresh, pil,
-        &seed_accs, majority_acc, majority_md_acc,
+        &seed_accs, &seed_md_accs, majority_acc, majority_md_acc,
         pass_syn_mean, fail_syn_mean,
         &pass_syndromes, &fail_syndromes,
         pass_root_xor, fail_root_xor, prototype_hamming,
@@ -1018,7 +1021,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn build_result_md(
     best_depth: usize, best_crit: usize,
     bpm: u64, bfm: u64, thresh: u64, pil: bool,
-    seed_accs: &[u32; N_SEEDS], majority_acc: u32, majority_md_acc: u32,
+    seed_accs: &[u32; N_SEEDS], seed_md_accs: &[u32; N_SEEDS],
+    majority_acc: u32, majority_md_acc: u32,
     pass_syn_mean: u32, fail_syn_mean: u32,
     pass_syns: &[u32], fail_syns: &[u32],
     pass_root: u64, fail_root: u64, proto_hamming: u32,
@@ -1026,8 +1030,10 @@ fn build_result_md(
     peak63: i64, sl63: i64, psr63: i64,
     peak31: i64, sl31: i64, psr31: i64,
 ) -> String {
-    let seed_rows: String = seed_accs.iter().enumerate()
-        .map(|(i, &a)| format!("| G{} (phase={}) | {} |", i, i * GOLD_PHASE_STEP, a))
+    let seed_rows: String = seed_accs.iter().zip(seed_md_accs.iter()).enumerate()
+        .map(|(i, (&sep, &gini))| format!(
+            "| G{} (phase={}) | {} | {} |",
+            i, i * GOLD_PHASE_STEP, sep, gini))
         .collect::<Vec<_>>().join("\n");
 
     let pass_syn_list = pass_syns.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
@@ -1097,11 +1103,16 @@ m_seq_n は degree 2..=63 をサポートし、63 bit LFSR (u64 状態) まで�
 
 ## ランダムフォレスト精度 (7-seed, 多数決)
 
-| seed | 精度 (%) |
-|------|---------|
+**設計方針**: 各 seed の分類器は **単一分割 Gini stump** (`gini_gain_best_split`) を採用。
+多段階 per-depth 分類器 (`classify_multidepth`) は参照実装として保持するが、
+N=40 の小規模データでは多段階投票が過適合に近い振る舞いを示したため主要分類器から除外した。
+「各深さで最良分割を選ぶ greedy 決定木」は per-depth separaton での木構築 (Step 4) で実装済み。
+
+| seed | sep stump (%) | Gini stump (%) |
+|------|------|------|
 {seed_rows}
-| **多数決 global stump** | **{majority_acc}** |
-| **多数決 per-depth MD** | **{majority_md_acc}** |
+| **多数決 sep stump** | **{majority_acc}** | — |
+| **多数決 Gini stump** | — | **{majority_md_acc}** |
 
 ## 根サンプル (GF(2) シンドローム) 統計
 
