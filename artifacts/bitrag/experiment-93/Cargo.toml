@@ -1,0 +1,13 @@
+[package]
+name = "experiment-93"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "e93_incremental"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
