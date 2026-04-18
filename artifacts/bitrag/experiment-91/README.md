@@ -83,3 +83,22 @@ DEPTH+1 深度の予測を多数決して最終ラベルを決定する。
 
 N_LEAVES=256 × 8 B = **最大 2048 バイト** でトランケート。
 それ以上の入力は先頭 2048 バイトのみ使用。短い場合は 0 パディング。
+
+## 仕様との乖離 (Implementation Deviations)
+
+本実験は float 禁止・整数演算のみという制約下での代替実装を含む。
+以下の表は理論的仕様と実際の実装の乖離を明示する。
+
+| 仕様項目 | 理論的定義 | 実際の実装 | 制約 |
+|---------|-----------|-----------|------|
+| エントロピー基準 (EntrEst) | Shannon 情報量 H = -Σ p log₂ p | ビット遷移数 `popcount(w ^ w.rotate_right(1))` | log 計算 = float 必要 |
+| ソート統計 (Sort16) | top-k ビット位置の明示的抽出 | 上位 16bit 密度 `popcount(w >> 48)` | sort = O(n log n), 複雑 |
+| 分類器方針 | root-only シンドローム判定 | per-depth Gini 多段階投票 (DEPTH+1 深度) | root-only は精度不足 |
+| 入力処理 | 任意長バイト列 | 先頭 2048 バイトに truncate (N_LEAVES=256 × 8 B) | 木サイズ固定 |
+
+## Smoke テスト
+
+```bash
+# ワークスペースルートから
+bash artifacts/bitrag/experiment-91/smoke_test.sh
+```
