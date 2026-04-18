@@ -1102,8 +1102,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  → {}", md_path);
 
     println!("\n{}", "=".repeat(72));
-    println!("E91-CGBT 完了  最良分割: d{}/{} 多数決精度: {}%",
-        best_depth, CRIT_LABELS[best_crit], majority_acc);
+    println!("E91-CGBT 完了  最良 sep-stump 分割: d{}/{}", best_depth, CRIT_LABELS[best_crit]);
+    println!("主要分類器 (per-depth Gini 多段階) 多数決精度: {}%  [FINAL]", majority_md_acc);
+    println!("比較 sep-stump 多数決精度: {}%", majority_acc);
 
     Ok(())
 }
@@ -1151,9 +1152,10 @@ fn build_result_md(
 | データ | dataset-rustc-ui pass×{nf} + fail×{nf} |
 | 木深度 | {DEPTH} (葉数={N_LEAVES}) |
 | GOLD 系列 | 次数 10/63/31 LFSR, L=1023 (実験では次数10使用) |
-| GOLD seeds | {N_SEEDS} 種 (単一 degree-10 preferred-pair GOLD 系列の位相シフト) |
-| シード多様性 | 位相オフセット 0/146/292/.../876 (gcd(146,1023)=1 → 全周期カバー) |
-| 注意 | seeds は独立した LFSR 多項式ではなく同一系列の位相シフト (decimation バリアントではない) |
+| GOLD seeds | {N_SEEDS} 種 (decimation 値 [2,4,5,7,8,13,14] による 7つの異なる GOLD 系列) |
+| シード多様性 | 各 seed は gold_seq_n(&m1_prim, d_i) = m1[i]*m1[d_i*i % L]; d_i ≠ d_j → 系列が異なる |
+| m1 生成 | tap=0x204 (degree-10 primitive, period=1023) の最大長系列 |
+| gcd 条件 | gcd(d_i, 1023)=1 (1023=3×11×31 の因数を d_i が持たない) を全値で確認 |
 | 分割基準 | Gini / EntropyApprox / TropMax / TropMin / Gradient / Laplacian / Sort16 |
 | 制約 | float 禁止, ハイパーパラメータ禁止, 実プロセス起動なし |
 
