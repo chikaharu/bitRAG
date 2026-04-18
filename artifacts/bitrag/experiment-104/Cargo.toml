@@ -1,0 +1,14 @@
+[package]
+name = "experiment-104"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "e104_context_sweep"
+path = "src/main.rs"
+
+[dependencies]
+plotters = { version = "0.3", default-features = false, features = ["bitmap_backend", "bitmap_encoder", "full_palette", "line_series", "point_series"] }
+
+[profile.release]
+opt-level = 3
