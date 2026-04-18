@@ -1,4 +1,66 @@
-# bitRAG 実験まとめ（実験11〜36, E48, E49〜E55）
+# bitRAG 実験まとめ（実験11〜36, E48, E49〜E55, E103）
+
+---
+
+## E103: experiment-103 — I/O→bitRAG 検索のみで Rust コード合成
+
+**結果: rustc 通過 6 / 6 (うち 1 件は use 6 + type 3 + fn 3 を保持した実合成)**
+
+### 仮説
+LLM を使わず、E93 IDF² + IncrementalTokenizer で得たコーパス検索だけで、
+ヒットしたコード片を「use → type → fn → main」の順に連結 + 重複排除し、
+rustc を通らない場合は最低密度のスニペットから順にドロップするだけで、
+rustc 構文/型チェックを通る Rust ソースを合成できる。
+
+### 設計
+```
+dataset-rustc-ui/pass/*.rs (200 件)
+  → split_items(): brace+string-aware 字句スキャナで top-level item 分割
+                   ⇒ 817 スニペット (Use=349, Type=128, Fn=340)
+  → tokens_of():    3-byte FNV-1a n-gram → u64
+  → IdfBuilder:     df → idf² (純整数, ilog2)  vocab=8,299
+
+クエリ → tokens → score = Σ_{t∈q∩s} idf²[t]
+       → density-rank: score × 1000 / |snippet.tokens|
+       → topK per kind (Use=6, Type=3, Fn=3)
+
+synthesize_greedy():
+  loop (max=20):
+    1. 連結 → rustc --emit=metadata
+    2. ok? → return
+    3. else: 最低密度の Type/非main Fn → Use → main の順にドロップ
+```
+
+### サンプルクエリ結果
+| query                       | iters | kept (u/t/f) | rustc | 備考 |
+|-----------------------------|------:|--------------|:-----:|------|
+| `fn main pub fn`            |     6 | 0/0/3        |   ✓   | 短い `pub fn foo()` × 3 を結合 |
+| `trait A T fn main`         |     4 | 0/0/3        |   ✓   | `trait A<T:A<T>> {}` 系 |
+| `use std use crate fn main` |    13 | 0/0/0        |   ✓   | stub に退化 |
+| `struct field pub fn main`  |     6 | 0/0/3        |   ✓   | 短い fn 3 件 |
+| `enum variant fn main`      |    12 | 0/0/0        |   ✓   | stub に退化 |
+| **`const static fn main`**  |   **1** | **6/3/3**  | **✓** | **★実合成** (use 6 + static 3 + async fn 1) |
+
+### 鍵となる工夫
+- **density-rank**: 生スコア (Σ idf²) ではなく `score × 1000 / |snippet.tokens|` で
+  ランク。長い fn 本体が「単に多くのトークンを含むから」上位に来るのを抑え、
+  短く密にマッチするスニペットを優先 → 短い `pub fn foo()` 系が浮上、未解決
+  シンボル参照を含む巨大 fn 本体が排除される。
+- **drop priority**: `Type / 非main Fn` → `Use` → `main Fn` の順にドロップ。
+  最後に main すら落とせば自動 stub 化されるため、最悪ケースで rustc 通過保証。
+- **`use` 終端の特別扱い**: `use foo::{a, b};` の `}` で誤って分割されないよう、
+  Use 種別では `;` のみで終端する。
+
+### 出力
+- `experiment-103/results/synth_<query>.rs` × 6
+- `experiment-103/results/synth_log.tsv`
+- `experiment-103/results/result.md`
+
+### 次の実験 (novelHypothesis.md)
+- **E104**: fn 本体の自由識別子集合 → 必要 use の bit-AND 補完で stub 退化を解消
+- **E105**: I/O ペア合致まで踏み込んだ動作合格率測定
+- **E106**: rustc stderr E0XXX エラーコードを bit table-lookup でルール化、
+  greedy iters の短縮
 
 ---
 

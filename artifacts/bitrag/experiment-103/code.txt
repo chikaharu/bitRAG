@@ -1,0 +1,38 @@
+実験No.103 コード要点
+
+言語・環境
+  Rust 1.x edition 2021, 依存ゼロ (std のみ), 単一クレート bin
+  ビルド: cargo build --manifest-path artifacts/bitrag/experiment-103/Cargo.toml --release
+  バイナリ: artifacts/bitrag/experiment-103/target/release/e103_synth
+
+主要モジュール (すべて src/main.rs 内)
+  fnv1a_3byte_ngram(text)                3-byte FNV-1a → u64 トークン列
+  load_corpus()                          dataset-rustc-ui/pass を読み split
+  split_top_level_items(src)             ブレース+文字列リテラル+ライン
+                                         コメント+ブロックコメント認識つき
+                                         top-level item splitter
+                                         (Use のみ ';' 終端特例)
+  IdfBuilder / .finalize() -> idf²       idf² = (ilog2(N/df).max(1))²  整数のみ
+  topk_per_kind(query, ...)              密度ランク score×1000/|tokens|
+                                         Use=6 / Type=3 / Fn=3
+  synthesize_greedy(hits, out, work)     書く → rustc → 落とす → 最大 20 反復
+                                         drop priority: Type/non-main-Fn → Use → main
+                                         全滅時 fn main(){} に退化
+  rustc_check(path)                      --edition 2021 --crate-type bin
+                                         -A warnings --emit=metadata
+  parse_cli() / run_single_query(...)    --query / --out のオンデマンド合成
+
+ハードガード
+  panic!("E103 FATAL: ...") を corpus 読込失敗 / 0 件通過 / CLI 引数欠落で発火
+  silent fallback / 既定値で隠蔽 は禁止 (bitRAG 規約)
+
+スコア式 (純整数)
+  score(s|q) = Σ_{t ∈ q ∩ s} idf²[t]
+  rank_key(s|q) = score(s|q) * 1000 / max(1, |s.tokens|)
+                  + tiebreak: 短い snippet を優先
+
+サンプルクエリ (SAMPLE_QUERIES)
+  q1 fn main pub fn        q4 struct field pub fn main
+  q2 trait A T fn main     q5 enum variant fn main
+  q3 use std use crate fn main
+  q6 const static fn main  ← 1 反復で 6 use + 3 static + async fn を保持して通過

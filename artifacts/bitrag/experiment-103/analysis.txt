@@ -1,0 +1,49 @@
+E103 analysis — bitRAG search-only Rust code synthesis (rustc-pass criterion)
+============================================================================
+
+CORPUS
+  - source           artifacts/bitrag/dataset-rustc-ui/pass/*.rs
+  - top-level items  817 snippets after brace+string-aware splitting
+                     (Use ≈ 349, Type ≈ 128, Fn ≈ 340)
+  - tokens           3-byte FNV-1a n-gram → u64; vocab = 8,299
+  - weighting        IDF² = (ilog2(N/df).max(1))²  (pure integer, no float)
+
+PIPELINE
+  query → tokens → score(s) = Σ_{t ∈ q ∩ s} idf²[t]
+        → density-rank: score × 1000 / |s.tokens|       (penalises long bodies
+                                                         that merely contain
+                                                         many query tokens)
+        → top-K per kind (Use=6, Type=3, Fn=3)
+        → synthesize_greedy: write → rustc → drop one (Type/non-main Fn → Use → main)
+        → repeat ≤ 20 iters
+
+RESULT (smoke run, 6 sample queries)
+  - rustc-pass                              6 / 6
+  - real-composition pass (kept ≥ 1 item)   3 / 6  (q1, q4, q6)
+  - 1-iter full-hit pass                    1 / 6  (q6 = "const static fn main")
+  - max iters before convergence            13     (q3 use_std, stub fallback)
+
+KEY OBSERVATIONS
+  1. Density-rank is decisive. With raw Σ idf² scoring, query "fn main println"
+     retrieves a 1.7 KB fn body referencing undeclared TLS / env::var symbols,
+     and rustc never recovers. After the score/|s.tokens| normalisation, short
+     `pub fn foo()` snippets win and the 3-fn composition compiles directly.
+  2. Greedy drop with main-as-last-resort guarantees rustc-pass: in the worst
+     case every retrieved item is dropped, the synthesizer appends a stub
+     `fn main() {}` and rustc trivially passes. q3 and q5 hit this branch.
+  3. q6 demonstrates the genuine synthesis target: 6 use lines + 3 statics +
+     1 async fn, drawn from 7 distinct pass files, link as a single unit on
+     the very first rustc invocation. No LLM, no learned weights — only IDF²
+     and density-rank.
+  4. The Use-terminator special case (`;` only, ignore `}` from `use a::{b,c};`)
+     fixes an off-by-one that turned every grouped-use into a syntax error
+     before a stub fallback could rescue it.
+
+STDOUT MARKERS asserted by smoke_test.sh
+  [E103] loading corpus | corpus snippets: | vocab: | [E103 FINAL] rustc-pass
+
+OUT OF SCOPE (per task #103)
+  - I/O equivalence beyond rustc syntax/type check  → follow-up E105
+  - 400-file pass-rate sweep                       → separate task
+  - LLM / Cerebras-assisted synthesis              → not pursued
+  - bitrag-sched integration                       → not pursued

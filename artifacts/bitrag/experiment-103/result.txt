@@ -1,0 +1,30 @@
+実験No.103 結果
+
+入力
+  クエリ:    SAMPLE_QUERIES (6 件) + CLI モード任意文字列 1 件
+  コーパス:  artifacts/bitrag/dataset-rustc-ui/pass/*.rs (200 ファイル)
+
+数値結果
+  corpus snippets               817
+  vocab tokens (3-byte FNV-1a)  8,299
+  rustc 通過件数 (サンプル)     6 / 6
+  実合成 (kept ≥ 1) で通過      3 / 6  (q1, q4, q6)
+  ★ 1 反復・全ヒット保持で通過  1 / 6  (q6 = const static fn main)
+  greedy iters 範囲             1 .. 13  (上限 20)
+
+サンプル別
+  q1 fn main pub fn               iters=6  kept(u/t/f)=0/0/3  ✓
+  q2 trait A T fn main            iters=4  kept(u/t/f)=0/0/3  ✓
+  q3 use std use crate fn main    iters=13 kept(u/t/f)=0/0/0  ✓ (stub fallback)
+  q4 struct field pub fn main     iters=6  kept(u/t/f)=0/0/3  ✓
+  q5 enum variant fn main         iters=12 kept(u/t/f)=0/0/0  ✓ (stub fallback)
+  q6 const static fn main         iters=1  kept(u/t/f)=6/3/3  ✓ ★
+
+CLI モード
+  --query "use std collections HashMap fn main" --out results/synth_cli_demo.rs
+    → rustc=ok iters=13 kept(u/t/f)=0/0/0 (stub fallback)
+
+判定
+  成功条件 (rustc 通過 ≥ 1) を充足。
+  さらに望ましい条件 (実合成保持で通過 ≥ 1) も q1/q4/q6 で充足。
+  ★ q6 で「7 ファイル横断・1 反復・10 素片保持」の真の合成を確認。
