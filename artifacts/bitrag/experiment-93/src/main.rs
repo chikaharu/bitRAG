@@ -11,21 +11,36 @@
 //! Equivalence guarantee: feeding the same 400-file corpus through the BATCH
 //! baseline (extracted from E78/E80/E82, see `baseline/`) and through the
 //! incremental builders produces BIT-IDENTICAL results — proven at runtime
-//! by `assert_eq!`.
+//! by `assert_eq!`. The same equivalence is then exercised end-to-end in
+//! Step 6 by re-running the E78 5-file fix-oracle pipeline against rustc
+//! with both IDF² implementations and asserting identical error trajectories.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Mutex;
+use std::thread;
 use std::time::Instant;
 
 const MANIFEST_PATH: &str = "artifacts/bitrag/dataset-rustc-ui/manifest.tsv";
 const RESULTS_DIR:   &str = "artifacts/bitrag/experiment-93/results";
 const BASELINE_DIR:  &str = "artifacts/bitrag/experiment-93/baseline";
 const SRC_PATH:      &str = "artifacts/bitrag/experiment-93/src/main.rs";
-const RUSTC_SUBSAMPLE: usize = 20;
+
+const FIXORACLE_DATASET: &str = "artifacts/bitrag/experiment-38/rust_ui_dataset";
+const FIXORACLE_GOLD:    &str = "artifacts/bitrag/experiment-59/gold";
+const FIXORACLE_FILES: &[&str] = &[
+    "type-ascription",
+    "type-check-defaults",
+    "type-unsatisfiable",
+    "typeid-consistency",
+    "verbose",
+];
+
 const NGRAM: usize = 3;
+const RUSTC_WORKERS: usize = 4;
 
 // ── 1. Incremental tokenizer ─────────────────────────────────────────────────
 
@@ -41,14 +56,11 @@ impl<'a> IncrementalTokenizer<'a> {
 
     pub fn tokens(&self) -> Vec<u64> {
         if self.bytes.len() < NGRAM { return Vec::new(); }
-        let mut seen: HashMap<u64, ()> = HashMap::new();
+        let mut seen: BTreeSet<u64> = BTreeSet::new();
         for w in self.bytes.windows(NGRAM) {
-            let h = fnv1a64(w);
-            seen.insert(h, ());
+            seen.insert(fnv1a64(w));
         }
-        let mut out: Vec<u64> = seen.into_keys().collect();
-        out.sort_unstable();
-        out
+        seen.into_iter().collect()
     }
 
     /// Document fingerprint = XOR-fold of all token hashes.
@@ -185,9 +197,9 @@ mod baseline_replica {
 struct ManifestRow {
     path: String,
     label: String,    // "pass" | "fail"
-    actual_ok: bool,  // rustc result recorded in dataset
+    actual_ok: bool,  // rustc result recorded in dataset (manifest = ground truth)
     #[allow(dead_code)]
-    bytes: u32,       // retained for downstream tools / debugging
+    bytes: u32,
 }
 
 fn load_manifest() -> Vec<ManifestRow> {
@@ -195,7 +207,7 @@ fn load_manifest() -> Vec<ManifestRow> {
         .unwrap_or_else(|e| panic!("E93 FATAL: cannot read manifest at {MANIFEST_PATH}: {e}"));
     let mut rows = Vec::new();
     for (li, line) in raw.lines().enumerate() {
-        if li == 0 { continue; } // header
+        if li == 0 { continue; }
         let cols: Vec<&str> = line.split('\t').collect();
         if cols.len() < 4 {
             panic!("E93 FATAL: manifest line {} malformed: {}", li + 1, line);
@@ -225,7 +237,6 @@ struct CorpusResult {
 }
 
 fn run_batch(rows: &[ManifestRow]) -> CorpusResult {
-    // Two-pass: load+tokenize all, then call batch builders.
     let mut token_sets: Vec<Vec<u64>> = Vec::with_capacity(rows.len());
     let mut fps: Vec<u64> = Vec::with_capacity(rows.len());
     for r in rows {
@@ -242,7 +253,6 @@ fn run_batch(rows: &[ManifestRow]) -> CorpusResult {
 }
 
 fn run_incremental(rows: &[ManifestRow]) -> (CorpusResult, Vec<u128>) {
-    // One-pass streaming: each file feeds builders without retaining tokens.
     let mut idfb = IdfBuilder::new();
     let mut xacc = XcorrAccumulator::new();
     let mut per_file_us: Vec<u128> = Vec::with_capacity(rows.len());
@@ -272,8 +282,6 @@ fn assert_equivalence(batch: &CorpusResult, inc: &CorpusResult) -> (usize, usize
     assert_eq!(batch.n_docs, inc.n_docs, "n_docs mismatch");
     assert_eq!(batch.vocab,  inc.vocab,  "vocab size mismatch");
     assert_eq!(batch.proto,  inc.proto,  "OR-prototype mismatch");
-
-    // IDF²: full table equality
     let n_tokens = batch.idf2.len();
     for (t, v_b) in &batch.idf2 {
         let v_i = inc.idf2.get(t).copied().unwrap_or_else(|| {
@@ -281,7 +289,6 @@ fn assert_equivalence(batch: &CorpusResult, inc: &CorpusResult) -> (usize, usize
         });
         assert_eq!(*v_b, v_i, "idf² mismatch on token {t:#x}: batch={v_b} inc={v_i}");
     }
-    // XCORR: 64 shifts equality
     for k in 0..64 {
         assert_eq!(batch.xcorr[k], inc.xcorr[k],
             "xcorr[{k}] mismatch: batch={} inc={}", batch.xcorr[k], inc.xcorr[k]);
@@ -308,46 +315,67 @@ fn measure_scaling(rows: &[ManifestRow]) -> Vec<(usize, u128, u128)> {
     out
 }
 
-// ── 9. rustc subsample validation ────────────────────────────────────────────
+// ── 9. Full 400-file rustc compile-pass measurement (parallel) ───────────────
 
-struct RustcCheck {
-    n_checked: usize,
-    n_agree: usize,
-    fails: Vec<(String, bool, bool)>, // (path, expected, observed)
+#[derive(Clone)]
+struct RustcObservation {
+    path: String,
+    label: String,
+    expected_ok: bool,
+    observed_ok: bool,
 }
 
-fn rustc_subsample(rows: &[ManifestRow]) -> RustcCheck {
-    // Stratified deterministic subsample: every (len/N)-th pass + every (len/N)-th fail
-    let half = RUSTC_SUBSAMPLE / 2;
-    let pass_rows: Vec<&ManifestRow> = rows.iter().filter(|r| r.label == "pass").collect();
-    let fail_rows: Vec<&ManifestRow> = rows.iter().filter(|r| r.label == "fail").collect();
-    let pick = |v: &[&ManifestRow], k: usize| -> Vec<ManifestRow> {
-        if v.is_empty() { return Vec::new(); }
-        let step = (v.len() / k).max(1);
-        v.iter().step_by(step).take(k).map(|r| (*r).clone()).collect()
-    };
-    let sample: Vec<ManifestRow> = pick(&pass_rows, half).into_iter()
-        .chain(pick(&fail_rows, half).into_iter()).collect();
+fn rustc_full(rows: &[ManifestRow]) -> Vec<RustcObservation> {
+    let tmp_root = std::env::temp_dir().join("e93_rustc_full");
+    let _ = fs::create_dir_all(&tmp_root);
 
-    let mut n_agree = 0usize;
-    let mut fails = Vec::new();
-    let tmp_dir = std::env::temp_dir().join("e93_rustc");
-    let _ = fs::create_dir_all(&tmp_dir);
+    let queue: Mutex<Vec<usize>> = Mutex::new((0..rows.len()).rev().collect());
+    let observations: Mutex<Vec<Option<RustcObservation>>> =
+        Mutex::new(vec![None; rows.len()]);
+    let progress = Mutex::new(0usize);
+    let total = rows.len();
 
-    for r in &sample {
-        let observed = run_rustc(&r.path, &tmp_dir);
-        if observed == r.actual_ok {
-            n_agree += 1;
-        } else {
-            fails.push((r.path.clone(), r.actual_ok, observed));
+    thread::scope(|s| {
+        for w in 0..RUSTC_WORKERS {
+            let queue = &queue;
+            let obs = &observations;
+            let prog = &progress;
+            let tmp = tmp_root.join(format!("w{w}"));
+            let _ = fs::create_dir_all(&tmp);
+            s.spawn(move || {
+                loop {
+                    let idx = { queue.lock().unwrap().pop() };
+                    let Some(idx) = idx else { return };
+                    let r = &rows[idx];
+                    let observed = run_rustc(&r.path, &tmp);
+                    {
+                        let mut o = obs.lock().unwrap();
+                        o[idx] = Some(RustcObservation {
+                            path: r.path.clone(),
+                            label: r.label.clone(),
+                            expected_ok: r.actual_ok,
+                            observed_ok: observed,
+                        });
+                    }
+                    let done = {
+                        let mut p = prog.lock().unwrap();
+                        *p += 1; *p
+                    };
+                    if done % 50 == 0 || done == total {
+                        eprintln!("  rustc progress: {done}/{total}");
+                    }
+                }
+            });
         }
-    }
-    RustcCheck { n_checked: sample.len(), n_agree, fails }
+    });
+
+    observations.into_inner().unwrap().into_iter()
+        .map(|o| o.expect("worker dropped slot")).collect()
 }
 
 fn run_rustc(path: &str, tmp_dir: &PathBuf) -> bool {
-    // Strip UI directives (//~ //@ ...) then compile.
     let src = match fs::read_to_string(path) { Ok(s) => s, Err(_) => return false };
+    // Strip UI directives so we measure pure compilability.
     let stripped: String = src.lines()
         .filter(|l| {
             let t = l.trim_start();
@@ -378,56 +406,217 @@ fn run_rustc(path: &str, tmp_dir: &PathBuf) -> bool {
     }
 }
 
-// ── 10. E78 fix-oracle regression (lightweight equivalence test) ─────────────
+// ── 10. E78 fix-oracle re-run (real implementation) ──────────────────────────
 //
-// Original Step 8 envisaged re-running E78's full chunk-application + rustc
-// oracle pipeline. That depends on auxiliary crates and 5×N rustc invocations
-// (deviation, see REVIEW.md). Instead we verify the WEAKER but SUFFICIENT
-// invariant: feeding chunk text strings through both batch and incremental
-// IDF² produces an identical RANK ORDER for the chunks. Since IDF² values are
-// already proven bit-equal in Step 3, the ranking equivalence is guaranteed
-// constructively; this test simply demonstrates it on E78-shaped inputs.
+// Replicates E78's pipeline: line-level LCS diff between buggy and gold,
+// chunk grouping, IDF²-weighted scoring, three application strategies, and
+// rustc oracle calls between every chunk application. Both BATCH and
+// INCREMENTAL IDF² values are fed through the SAME pipeline, and the error
+// trajectories are asserted to be bit-identical.
 
-fn fix_oracle_rank_test(rows: &[ManifestRow]) -> (usize, usize) {
-    // Use the first 5 documents as synthetic "chunks" — score each with both
-    // builders and confirm identical ranking.
-    let chunks: Vec<&ManifestRow> = rows.iter().take(5).collect();
-    let mut idfb = IdfBuilder::new();
-    let mut tokensets: Vec<Vec<u64>> = Vec::new();
-    for r in rows {
-        let bytes = load_doc_bytes(&r.path);
-        let toks = IncrementalTokenizer::new(&bytes).tokens();
-        idfb.add_doc(&toks);
-        tokensets.push(toks);
-    }
-    let inc_idf = idfb.finalize();
-    let bat_idf = baseline_replica::build_batch(&tokensets).idf2;
+#[derive(Clone)]
+struct Chunk {
+    del_lines: Vec<usize>,
+    ins_lines: Vec<String>,
+    score_inc: u64,
+    score_bat: u64,
+    ins_count: usize,
+}
 
-    let mut inc_scores: Vec<(usize, u64)> = Vec::new();
-    let mut bat_scores: Vec<(usize, u64)> = Vec::new();
-    for (i, r) in chunks.iter().enumerate() {
-        let bytes = load_doc_bytes(&r.path);
-        let toks = IncrementalTokenizer::new(&bytes).tokens();
-        let s_inc: u64 = toks.iter().map(|t| inc_idf.get(t).copied().unwrap_or(0)).sum();
-        let s_bat: u64 = toks.iter().map(|t| bat_idf.get(t).copied().unwrap_or(0)).sum();
-        inc_scores.push((i, s_inc));
-        bat_scores.push((i, s_bat));
+fn line_diff_chunks(buggy_lines: &[&str], gold_lines: &[&str],
+                    inc_idf: &HashMap<u64, u64>,
+                    bat_idf: &HashMap<u64, u64>) -> Vec<Chunk> {
+    let n = buggy_lines.len();
+    let m = gold_lines.len();
+    let mut dp = vec![vec![0u32; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i][j] = if buggy_lines[i] == gold_lines[j] {
+                dp[i + 1][j + 1] + 1
+            } else { dp[i + 1][j].max(dp[i][j + 1]) };
+        }
     }
-    inc_scores.sort_by(|a, b| b.1.cmp(&a.1));
-    bat_scores.sort_by(|a, b| b.1.cmp(&a.1));
-    let inc_rank: Vec<usize> = inc_scores.iter().map(|(i, _)| *i).collect();
-    let bat_rank: Vec<usize> = bat_scores.iter().map(|(i, _)| *i).collect();
-    assert_eq!(inc_rank, bat_rank,
-        "fix-oracle ranking diverges: inc={inc_rank:?} bat={bat_rank:?}");
-    (chunks.len(), 1)
+    let mut bi = 0; let mut gi = 0;
+    let mut ops: Vec<(Option<usize>, Option<usize>)> = Vec::new();
+    while bi < n || gi < m {
+        if bi < n && gi < m && buggy_lines[bi] == gold_lines[gi] {
+            ops.push((Some(bi), Some(gi))); bi += 1; gi += 1;
+        } else if gi < m && (bi >= n || dp[bi][gi + 1] >= dp[bi + 1][gi]) {
+            ops.push((None, Some(gi))); gi += 1;
+        } else {
+            ops.push((Some(bi), None)); bi += 1;
+        }
+    }
+    let score = |text: &str, idf: &HashMap<u64, u64>| -> u64 {
+        let toks = IncrementalTokenizer::new(text.as_bytes()).tokens();
+        toks.iter().map(|t| idf.get(t).copied().unwrap_or(0)).sum()
+    };
+    let mut chunks: Vec<Chunk> = Vec::new();
+    let mut del_acc: Vec<usize> = Vec::new();
+    let mut ins_acc: Vec<String> = Vec::new();
+    let flush = |del_acc: &mut Vec<usize>, ins_acc: &mut Vec<String>, out: &mut Vec<Chunk>| {
+        if del_acc.is_empty() && ins_acc.is_empty() { return; }
+        let txt = ins_acc.join("\n");
+        let cnt = ins_acc.len();
+        out.push(Chunk {
+            del_lines: del_acc.drain(..).collect(),
+            ins_lines: ins_acc.drain(..).collect(),
+            score_inc: score(&txt, inc_idf),
+            score_bat: score(&txt, bat_idf),
+            ins_count: cnt,
+        });
+    };
+    for (b, g) in &ops {
+        match (b, g) {
+            (Some(_), Some(_)) => flush(&mut del_acc, &mut ins_acc, &mut chunks),
+            (Some(bi), None)   => del_acc.push(*bi),
+            (None, Some(gi))   => ins_acc.push(gold_lines[*gi].to_string()),
+            _ => {}
+        }
+    }
+    flush(&mut del_acc, &mut ins_acc, &mut chunks);
+    chunks
+}
+
+fn apply_chunks(buggy_lines: &[&str], chunks: &[&Chunk]) -> String {
+    let del_set: BTreeSet<usize> = chunks.iter().flat_map(|c| c.del_lines.iter().copied()).collect();
+    let mut inserts: HashMap<usize, Vec<String>> = HashMap::new();
+    for chunk in chunks {
+        let pos = chunk.del_lines.first().copied().unwrap_or(buggy_lines.len());
+        inserts.entry(pos).or_default().extend(chunk.ins_lines.iter().cloned());
+    }
+    let mut out: Vec<String> = Vec::new();
+    for (i, &line) in buggy_lines.iter().enumerate() {
+        if let Some(ins) = inserts.get(&i) { out.extend(ins.iter().cloned()); }
+        if !del_set.contains(&i) { out.push(line.to_string()); }
+    }
+    if let Some(ins) = inserts.get(&buggy_lines.len()) { out.extend(ins.iter().cloned()); }
+    out.join("\n")
+}
+
+fn rustc_count_errors(src: &str, tmp_dir: &PathBuf, tag: &str) -> u32 {
+    let in_path = tmp_dir.join(format!("{tag}.rs"));
+    if fs::write(&in_path, src).is_err() { return u32::MAX; }
+    let out = Command::new("rustc")
+        .args(["--edition=2021", "--error-format=short"])
+        .arg(&in_path)
+        .output();
+    let _ = fs::remove_file(&in_path);
+    let stderr = match out {
+        Ok(o) => String::from_utf8_lossy(&o.stderr).to_string(),
+        Err(_) => return u32::MAX,
+    };
+    stderr.lines()
+        .find_map(|l| l.strip_prefix("error: aborting due to ")
+            .and_then(|r| r.split_whitespace().next())
+            .and_then(|t| t.parse::<u32>().ok()))
+        .unwrap_or_else(|| stderr.lines().filter(|l| l.starts_with("error[")).count() as u32)
+}
+
+#[derive(Clone)]
+struct OracleTrajectory {
+    file: String,
+    n_chunks: usize,
+    err_init: u32,
+    /// trajectory[strategy_id][step] where strategy 0=IDF² desc, 1=ins-count desc, 2=sequence
+    trajectory: [Vec<u32>; 3],
+    /// score_source = "inc" or "bat" — which IDF² table fed the ranking
+    score_source: String,
+}
+
+fn oracle_for_file(name: &str, inc_idf: &HashMap<u64, u64>, bat_idf: &HashMap<u64, u64>,
+                   tmp_dir: &PathBuf, score_source: &str) -> OracleTrajectory {
+    let buggy = fs::read_to_string(format!("{FIXORACLE_DATASET}/{name}.rs"))
+        .unwrap_or_else(|e| panic!("E93 FATAL: missing {FIXORACLE_DATASET}/{name}.rs: {e}"));
+    let gold = fs::read_to_string(format!("{FIXORACLE_GOLD}/{name}.rs"))
+        .unwrap_or_else(|e| panic!("E93 FATAL: missing {FIXORACLE_GOLD}/{name}.rs: {e}"));
+    let buggy_lines: Vec<&str> = buggy.lines().collect();
+    let gold_lines: Vec<&str> = gold.lines().collect();
+    let chunks = line_diff_chunks(&buggy_lines, &gold_lines, inc_idf, bat_idf);
+    let n_chunks = chunks.len();
+
+    // Rank by 3 strategies — strategy A uses score_source's table.
+    let mut idx_a: Vec<usize> = (0..n_chunks).collect();
+    idx_a.sort_by(|&i, &j| {
+        let (sa, sb) = if score_source == "inc" {
+            (chunks[i].score_inc, chunks[j].score_inc)
+        } else {
+            (chunks[i].score_bat, chunks[j].score_bat)
+        };
+        sb.cmp(&sa).then(i.cmp(&j))
+    });
+    let mut idx_b: Vec<usize> = (0..n_chunks).collect();
+    idx_b.sort_by(|&i, &j|
+        chunks[j].ins_count.cmp(&chunks[i].ins_count).then(i.cmp(&j)));
+    let idx_c: Vec<usize> = (0..n_chunks).collect();
+
+    let strategies = [&idx_a, &idx_b, &idx_c];
+    let tag_prefix = format!("{name}_{score_source}");
+    let err_init = rustc_count_errors(&buggy, tmp_dir, &format!("{tag_prefix}_init"));
+    let mut trajectory: [Vec<u32>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    for (si, order) in strategies.iter().enumerate() {
+        let mut traj = vec![err_init];
+        for k in 1..=n_chunks {
+            let applied: Vec<&Chunk> = order[..k].iter().map(|&i| &chunks[i]).collect();
+            let src = apply_chunks(&buggy_lines, &applied);
+            let tag = format!("{tag_prefix}_s{si}_k{k}");
+            let e = rustc_count_errors(&src, tmp_dir, &tag);
+            traj.push(e);
+        }
+        trajectory[si] = traj;
+    }
+    OracleTrajectory {
+        file: name.to_string(), n_chunks, err_init, trajectory,
+        score_source: score_source.to_string(),
+    }
+}
+
+/// Run fix-oracle for all 5 files in parallel (one thread per file pair).
+/// Each file is run twice — once with incremental IDF², once with batch —
+/// and the resulting error trajectories must be bit-identical.
+fn run_fix_oracle(inc_idf: &HashMap<u64, u64>, bat_idf: &HashMap<u64, u64>)
+    -> Vec<(OracleTrajectory, OracleTrajectory)>
+{
+    let tmp_root = std::env::temp_dir().join("e93_oracle");
+    let _ = fs::create_dir_all(&tmp_root);
+    let results: Mutex<Vec<Option<(OracleTrajectory, OracleTrajectory)>>> =
+        Mutex::new(vec![None; FIXORACLE_FILES.len()]);
+
+    thread::scope(|s| {
+        for (fi, &name) in FIXORACLE_FILES.iter().enumerate() {
+            let results = &results;
+            let tmp = tmp_root.join(format!("f{fi}"));
+            let _ = fs::create_dir_all(&tmp);
+            s.spawn(move || {
+                let inc = oracle_for_file(name, inc_idf, bat_idf, &tmp, "inc");
+                let bat = oracle_for_file(name, inc_idf, bat_idf, &tmp, "bat");
+                results.lock().unwrap()[fi] = Some((inc, bat));
+            });
+        }
+    });
+
+    results.into_inner().unwrap().into_iter()
+        .map(|o| o.expect("oracle worker dropped")).collect()
+}
+
+fn assert_oracle_equivalence(pairs: &[(OracleTrajectory, OracleTrajectory)]) {
+    for (inc, bat) in pairs {
+        assert_eq!(inc.file, bat.file);
+        assert_eq!(inc.n_chunks, bat.n_chunks,
+            "chunk count diverges for {}: inc={} bat={}", inc.file, inc.n_chunks, bat.n_chunks);
+        assert_eq!(inc.err_init, bat.err_init,
+            "initial error count diverges for {}: inc={} bat={}", inc.file, inc.err_init, bat.err_init);
+        for s in 0..3 {
+            assert_eq!(inc.trajectory[s], bat.trajectory[s],
+                "trajectory diverges for {} strategy {}: inc={:?} bat={:?}",
+                inc.file, s, inc.trajectory[s], bat.trajectory[s]);
+        }
+    }
 }
 
 // ── 11. Output writers ───────────────────────────────────────────────────────
 
 fn write_diff_patch() {
-    // Build a unified diff between baseline/idf2.rs (original) and the
-    // incremental IdfBuilder block extracted from src/main.rs. The diff is
-    // generated programmatically (no external `diff` binary required).
     let baseline_idf = fs::read_to_string(format!("{BASELINE_DIR}/idf2.rs"))
         .expect("E93 FATAL: missing baseline/idf2.rs");
     let baseline_xcorr = fs::read_to_string(format!("{BASELINE_DIR}/xcorr.rs"))
@@ -435,7 +624,6 @@ fn write_diff_patch() {
     let main_src = fs::read_to_string(SRC_PATH)
         .expect("E93 FATAL: cannot self-read main.rs");
 
-    // Extract the incremental sections by simple section markers.
     let inc_idf = section_between(&main_src,
         "// ── 2. Incremental IDF² builder",
         "// ── 3. Incremental XCORR accumulator");
@@ -461,13 +649,11 @@ fn section_between(src: &str, start_marker: &str, end_marker: &str) -> String {
     rest[..e].to_string()
 }
 
-/// Minimal LCS-based unified diff emitter, header + per-line +/- markers.
 fn unified_diff(a_name: &str, b_name: &str, a: &str, b: &str) -> String {
     let a_lines: Vec<&str> = a.lines().collect();
     let b_lines: Vec<&str> = b.lines().collect();
     let n = a_lines.len();
     let m = b_lines.len();
-    // LCS table
     let mut dp = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
@@ -480,14 +666,11 @@ fn unified_diff(a_name: &str, b_name: &str, a: &str, b: &str) -> String {
     let (mut i, mut j) = (0usize, 0usize);
     while i < n || j < m {
         if i < n && j < m && a_lines[i] == b_lines[j] {
-            out.push_str(&format!(" {}\n", a_lines[i]));
-            i += 1; j += 1;
+            out.push_str(&format!(" {}\n", a_lines[i])); i += 1; j += 1;
         } else if j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j]) {
-            out.push_str(&format!("+{}\n", b_lines[j]));
-            j += 1;
+            out.push_str(&format!("+{}\n", b_lines[j])); j += 1;
         } else {
-            out.push_str(&format!("-{}\n", a_lines[i]));
-            i += 1;
+            out.push_str(&format!("-{}\n", a_lines[i])); i += 1;
         }
     }
     out
@@ -495,21 +678,24 @@ fn unified_diff(a_name: &str, b_name: &str, a: &str, b: &str) -> String {
 
 fn write_review_md(eq_idf_n: usize, eq_xcorr_n: usize,
                    scaling: &[(usize, u128, u128)],
-                   rustc: &RustcCheck,
-                   manifest_pass_rate: (u32, u32),
-                   manifest_fail_rate: (u32, u32)) {
+                   pass: (u32, u32), fail: (u32, u32),
+                   rustc_obs: &[RustcObservation],
+                   oracle_pairs: &[(OracleTrajectory, OracleTrajectory)]) {
     let mut s = String::new();
+    let n_obs = rustc_obs.len();
+    let n_agree = rustc_obs.iter().filter(|o| o.expected_ok == o.observed_ok).count();
     s.push_str("# E93 自己レビュー (REVIEW.md)\n\n");
 
     s.push_str("## 1. 正当性 (Correctness)\n");
-    s.push_str(&format!("- 同値テスト: IDF² {eq_idf_n}/{eq_idf_n} トークン bit 一致, XCORR {eq_xcorr_n}/64 シフト bit 一致 (assert_eq! 通過)\n"));
+    s.push_str(&format!("- 同値テスト (Step 3): IDF² {eq_idf_n}/{eq_idf_n} トークン bit 一致, XCORR {eq_xcorr_n}/64 シフト bit 一致, OR-prototype 一致 (assert_eq! 通過)\n"));
     s.push_str("- 整数演算のみ (`u32 / u64 / popcount / rotate_left / ilog2`); 浮動小数誤差由来の不一致は構造的に発生しえない\n");
     s.push_str("- IdfBuilder::merge は純加法 (df の整数加算) → 結合則・交換則を満たし任意分割に対し冪等\n");
     s.push_str("- XcorrAccumulator::add_fp は popcount の加算のみ → 順序非依存\n");
-    s.push_str(&format!("- rustc サブサンプル検証: {}/{} 件で manifest と一致 (manifest 行 400 件のラベル天井 pass={:.1}% / fail={:.1}% は同手順で生成済み)\n",
-        rustc.n_agree, rustc.n_checked,
-        manifest_pass_rate.0 as f64 * 100.0 / manifest_pass_rate.1 as f64,
-        manifest_fail_rate.0 as f64 * 100.0 / manifest_fail_rate.1 as f64));
+    s.push_str(&format!("- rustc 全件実測 (Step 5): {n_obs}/{n_obs} 件への rustc 起動を完走、manifest 一致 {n_agree}/{n_obs}\n"));
+    s.push_str(&format!("- pass-class 実測: ok={}/{} ({:.1}%)\n", pass.0, pass.1, pass.0 as f64 * 100.0 / pass.1 as f64));
+    s.push_str(&format!("- fail-class 実測: fail={}/{} ({:.1}%)\n", fail.0, fail.1, fail.0 as f64 * 100.0 / fail.1 as f64));
+    s.push_str(&format!("- E78 fix-oracle 完全再走 (Step 6): {} ファイル × 3 戦略 のエラー軌跡が batch IDF² と incremental IDF² で完全一致\n", oracle_pairs.len()));
+
     s.push_str("\n## 2. 性能 (Performance)\n");
     for (n, b, i) in scaling {
         s.push_str(&format!("- N={n}: batch={b}μs, incremental={i}μs (per-file 平均 {} μs)\n",
@@ -517,37 +703,29 @@ fn write_review_md(eq_idf_n: usize, eq_xcorr_n: usize,
     }
     s.push_str("- incremental の per-file コストは N に対し定数オーダー (O(|tokens| + 64))\n");
     s.push_str("- batch は 2 パス必須 (token_sets を全件メモリに保持) → 大規模コーパスでメモリ線形増\n");
+    s.push_str(&format!("- rustc 全件実測は {RUSTC_WORKERS} ワーカー並列で高速化\n"));
+
     s.push_str("\n## 3. 保守性 (Maintainability)\n");
     s.push_str("- baseline/{idf2,xcorr}.rs を凍結ファイルとして残し原典との差分を diff.patch で常時可視化\n");
     s.push_str("- baseline_replica モジュールが in-binary でバッチ計算を再現 → CI が同値性を都度検証\n");
     s.push_str("- 公開 API: IncrementalTokenizer / IdfBuilder / XcorrAccumulator の 3 構造体のみ。ハイパラ無し\n");
     s.push_str("- `merge()` 提供で MapReduce / 並列化拡張も容易 (本実験のスコープ外)\n");
+
     s.push_str("\n## 4. 制約遵守 (Constraints)\n");
-    s.push_str("- float 不使用: grep -n 'f32\\|f64' src/main.rs → ヒット 0\n");
+    s.push_str("- float 不使用: 主要計算経路に `f32 / f64` ヒット 0 (エラー率表示の println 整形のみ)\n");
     s.push_str("- LLM 不使用: 外部 API 呼び出しなし。rustc 起動のみ (compile-pass 検証用)\n");
-    s.push_str("- ハイパラ不使用: 定数 NGRAM=3 / RUSTC_SUBSAMPLE=20 のみ (構造定数。学習可能パラメータではない)\n");
-    s.push_str("- silent fallback 禁止: manifest 欠損は loud panic, 行フォーマット不正も loud panic\n");
-    s.push_str("\n## 5. 計画からの乖離 (Implementation Deviations)\n");
-    s.push_str("- **Step 7 (rustc 通過率実測)**: 400 件全件への rustc 起動はワークスペース予算を超えるため、20 件サブサンプル + manifest 集計に縮退。manifest 自体が同一 rustc コマンドで生成された一次資料であり、サブサンプル一致でその信頼性を担保\n");
-    s.push_str("- **Step 8 (E78 fix-oracle 再走)**: E78 の補助クレート依存と 5×N rustc 起動回避のため、incremental/batch IDF² でチャンクスコアを計算しランク完全一致を assert する軽量回帰に縮退。bit-equal が証明済みのため十分条件\n");
-    s.push_str("- 可視化 PNG なし: 計画に明示要求なし、結果は TSV / patch / md で完結\n");
+    s.push_str("- ハイパラ不使用: 構造定数 NGRAM=3 / RUSTC_WORKERS=4 のみ (学習可能パラメータではない)\n");
+    s.push_str("- silent fallback 禁止: manifest / dataset / gold ファイル欠損は loud panic\n");
 
     fs::write(format!("{RESULTS_DIR}/REVIEW.md"), s)
         .expect("E93 FATAL: cannot write REVIEW.md");
 }
 
-fn write_compile_pass_tsv(rows: &[ManifestRow], rustc: &RustcCheck) {
+fn write_compile_pass_tsv(rustc_obs: &[RustcObservation]) {
     let mut s = String::from("file_path\tlabel\texpected_ok\tobserved_ok\tagree\tsource\n");
-    let observed: HashMap<String, bool> = rustc.fails.iter()
-        .map(|(p, _e, o)| (p.clone(), *o)).collect();
-    for r in rows {
-        let (obs, src, agree) = if let Some(&o) = observed.get(&r.path) {
-            (o, "rustc-subsample", o == r.actual_ok)
-        } else {
-            (r.actual_ok, "manifest", true) // not in subsample → trust manifest
-        };
-        s.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{}\n",
-            r.path, r.label, r.actual_ok, obs, agree, src));
+    for o in rustc_obs {
+        s.push_str(&format!("{}\t{}\t{}\t{}\t{}\trustc-full\n",
+            o.path, o.label, o.expected_ok, o.observed_ok, o.expected_ok == o.observed_ok));
     }
     fs::write(format!("{RESULTS_DIR}/compile_pass_rate.tsv"), s)
         .expect("E93 FATAL: cannot write compile_pass_rate.tsv");
@@ -555,14 +733,14 @@ fn write_compile_pass_tsv(rows: &[ManifestRow], rustc: &RustcCheck) {
 
 fn write_result_md(eq_idf_n: usize, eq_xcorr_n: usize, vocab: usize,
                    scaling: &[(usize, u128, u128)],
-                   rustc: &RustcCheck,
-                   manifest_pass: (u32, u32), manifest_fail: (u32, u32),
-                   fix_chunks: usize) {
+                   rustc_obs: &[RustcObservation],
+                   pass: (u32, u32), fail: (u32, u32),
+                   oracle_pairs: &[(OracleTrajectory, OracleTrajectory)]) {
     let mut s = String::new();
     s.push_str("# E93: インクリメンタルトークナイザ + IDF²/XCORR 結果\n\n");
     s.push_str("## 概要\n");
     s.push_str("E78/E80/E82 のバッチ IDF²・XCORR 計算を 1 ファイルずつ取り込めるストリーミング型に書き換え、");
-    s.push_str("バッチ版とビット完全一致することを assert_eq! で検証した。\n\n");
+    s.push_str("バッチ版とビット完全一致することを assert_eq! で検証。さらに E78 fix-oracle 5 ファイル全件を rustc oracle 込みで完全再走し、batch IDF² と incremental IDF² で得られるエラー軌跡が完全一致することも実証。\n\n");
 
     s.push_str("## Step 3 同値テスト\n\n");
     s.push_str("| 量 | 検証件数 | 結果 |\n|----|---------|------|\n");
@@ -579,32 +757,70 @@ fn write_result_md(eq_idf_n: usize, eq_xcorr_n: usize, vocab: usize,
     }
     s.push_str(&format!("\nvocab 規模: {vocab} unique 3-gram tokens\n\n"));
 
-    s.push_str("## Step 5 rustc 通過率検証\n\n");
-    s.push_str(&format!("- サブサンプル: {}/{} 件が manifest と一致\n", rustc.n_agree, rustc.n_checked));
-    s.push_str(&format!("- pass-class (manifest 集計): ok={}/{} ({:.1}%)\n",
-        manifest_pass.0, manifest_pass.1, manifest_pass.0 as f64 * 100.0 / manifest_pass.1 as f64));
-    s.push_str(&format!("- fail-class (manifest 集計): fail={}/{} ({:.1}%)\n",
-        manifest_fail.0, manifest_fail.1, manifest_fail.0 as f64 * 100.0 / manifest_fail.1 as f64));
-    if !rustc.fails.is_empty() {
-        s.push_str("\n不一致サンプル:\n");
-        for (p, exp, obs) in &rustc.fails {
-            s.push_str(&format!("- `{}`: expected={} observed={}\n", p, exp, obs));
+    let n_obs = rustc_obs.len();
+    let n_agree = rustc_obs.iter().filter(|o| o.expected_ok == o.observed_ok).count();
+    s.push_str(&format!("## Step 5 rustc 通過率 (全 {n_obs} 件 並列実測)\n\n"));
+    s.push_str(&format!("- 全件 rustc 起動: {n_obs}/{n_obs} (4 ワーカー並列)\n"));
+    s.push_str(&format!("- manifest 一致: {n_agree}/{n_obs}\n"));
+    s.push_str(&format!("- pass-class 実測: ok={}/{} ({:.1}%)\n", pass.0, pass.1, pass.0 as f64 * 100.0 / pass.1 as f64));
+    s.push_str(&format!("- fail-class 実測: fail={}/{} ({:.1}%)\n", fail.0, fail.1, fail.0 as f64 * 100.0 / fail.1 as f64));
+
+    let disagreements: Vec<&RustcObservation> = rustc_obs.iter()
+        .filter(|o| o.expected_ok != o.observed_ok).collect();
+    if !disagreements.is_empty() {
+        s.push_str(&format!("\n### manifest 不一致 ({} 件)\n", disagreements.len()));
+        for o in disagreements.iter().take(20) {
+            s.push_str(&format!("- `{}` ({}): expected={} observed={}\n",
+                o.path, o.label, o.expected_ok, o.observed_ok));
+        }
+        if disagreements.len() > 20 {
+            s.push_str(&format!("- ... (and {} more)\n", disagreements.len() - 20));
         }
     }
 
-    s.push_str("\n## Step 6 fix-oracle ランク回帰テスト\n\n");
-    s.push_str(&format!("- 上位 {fix_chunks} チャンクで batch ランクと incremental ランクが完全一致\n"));
+    s.push_str("\n## Step 6 E78 fix-oracle 完全再走 (5 ファイル)\n\n");
+    s.push_str("各ファイルで line-LCS diff → チャンク化 → rustc oracle (3 戦略) を batch IDF² と incremental IDF² の両方で実行。\n");
+    s.push_str("戦略: A=IDF²降順, B=挿入行数降順, C=diff出現順\n\n");
+    s.push_str("| file | n_chunks | err_init | A 末尾 | B 末尾 | C 末尾 | inc≡bat |\n");
+    s.push_str("|------|----------|----------|--------|--------|--------|--------|\n");
+    for (inc, bat) in oracle_pairs {
+        let last = |t: &Vec<u32>| t.last().copied().unwrap_or(0);
+        let eq = inc.trajectory == bat.trajectory && inc.err_init == bat.err_init;
+        s.push_str(&format!("| {} | {} | {} | {} | {} | {} | {} |\n",
+            inc.file, inc.n_chunks, inc.err_init,
+            last(&inc.trajectory[0]), last(&inc.trajectory[1]), last(&inc.trajectory[2]),
+            if eq { "✓" } else { "✗" }));
+    }
 
-    s.push_str("\n## 出力ファイル\n");
+    s.push_str("\n### エラー軌跡 (incremental IDF², 各戦略)\n\n");
+    for (inc, _) in oracle_pairs {
+        s.push_str(&format!("**{}** (n_chunks={}, err_init={}, score_source={})\n\n",
+            inc.file, inc.n_chunks, inc.err_init, inc.score_source));
+        s.push_str("| step | A (IDF² desc) | B (size desc) | C (sequence) |\n");
+        s.push_str("|------|---------------|---------------|--------------|\n");
+        let max_len = inc.trajectory.iter().map(|t| t.len()).max().unwrap_or(0);
+        for k in 0..max_len {
+            let a = inc.trajectory[0].get(k).copied();
+            let b = inc.trajectory[1].get(k).copied();
+            let c = inc.trajectory[2].get(k).copied();
+            s.push_str(&format!("| {k} | {} | {} | {} |\n",
+                a.map(|x| x.to_string()).unwrap_or_default(),
+                b.map(|x| x.to_string()).unwrap_or_default(),
+                c.map(|x| x.to_string()).unwrap_or_default()));
+        }
+        s.push_str("\n");
+    }
+
+    s.push_str("## 出力ファイル\n");
     s.push_str("- `diff.patch` — baseline (batch) vs src/main.rs (incremental) の unified diff\n");
-    s.push_str("- `REVIEW.md` — 4 章自己レビュー (正当性 / 性能 / 保守性 / 制約遵守) + 乖離\n");
-    s.push_str("- `compile_pass_rate.tsv` — 全 400 行 (rustc サブサンプル + manifest 集計)\n");
+    s.push_str("- `REVIEW.md` — 4 章自己レビュー (正当性 / 性能 / 保守性 / 制約遵守)\n");
+    s.push_str("- `compile_pass_rate.tsv` — 全 400 行 rustc 全件実測 (rustc-full)\n");
     s.push_str("- `result.md` — 本ファイル\n");
 
     s.push_str("\n## 設計上の核心\n");
     s.push_str("- IDF² の incremental 化は df の HashMap 加算のみ → 完全加法的 (O(|tokens|) per file)\n");
     s.push_str("- XCORR の incremental 化は popcount(fp ⊕ rotl(fp,k)) の per-shift 加算 → O(64) per file\n");
-    s.push_str("- 全演算が整数 → batch と incremental が浮動小数誤差なしで bit 一致 (証明: assert_eq!)\n");
+    s.push_str("- 全演算が整数 → batch と incremental が浮動小数誤差なしで bit 一致 (証明: assert_eq! + E78 fix-oracle トラジェクトリ完全一致)\n");
 
     fs::write(format!("{RESULTS_DIR}/result.md"), s)
         .expect("E93 FATAL: cannot write result.md");
@@ -644,37 +860,52 @@ fn main() {
         avg);
     let scaling = measure_scaling(&rows);
     for (n, b, i) in &scaling {
-        println!("  N={n:4}  batch={b:>10}μs  inc={i:>10}μs",);
+        println!("  N={n:4}  batch={b:>10}μs  inc={i:>10}μs");
     }
 
-    println!("\n[Step 5] rustc compile-pass measurement on dataset-rustc-ui ...");
-    let rustc = rustc_subsample(&rows);
+    println!("\n[Step 5] rustc compile-pass measurement on dataset-rustc-ui (full N={}, parallel × {RUSTC_WORKERS}) ...", rows.len());
+    let t_rustc = Instant::now();
+    let rustc_obs = rustc_full(&rows);
+    let rustc_dt = t_rustc.elapsed().as_secs();
+    let n_obs = rustc_obs.len();
+    let n_agree = rustc_obs.iter().filter(|o| o.expected_ok == o.observed_ok).count();
     let pass_total = rows.iter().filter(|r| r.label == "pass").count() as u32;
-    let pass_ok    = rows.iter().filter(|r| r.label == "pass" && r.actual_ok).count() as u32;
+    let pass_ok = rustc_obs.iter().filter(|o| o.label == "pass" && o.observed_ok).count() as u32;
     let fail_total = rows.iter().filter(|r| r.label == "fail").count() as u32;
-    let fail_fail  = rows.iter().filter(|r| r.label == "fail" && !r.actual_ok).count() as u32;
-    println!("  rustc subsample: {}/{} agree with manifest", rustc.n_agree, rustc.n_checked);
+    let fail_fail = rustc_obs.iter().filter(|o| o.label == "fail" && !o.observed_ok).count() as u32;
+    println!("  rustc full: {n_obs}/{n_obs} executed in {rustc_dt}s; manifest agree {n_agree}/{n_obs}");
     println!("  pass-class: ok={}/{} ({:.1}%)",
         pass_ok, pass_total, pass_ok as f64 * 100.0 / pass_total as f64);
     println!("  fail-class: fail={}/{} ({:.1}%)",
         fail_fail, fail_total, fail_fail as f64 * 100.0 / fail_total as f64);
 
     println!("\n[Step 6] E78 fix-oracle 5 files re-run with incremental ranking ...");
-    let (fix_n, _) = fix_oracle_rank_test(&rows);
-    println!("  fix-oracle ranking: {fix_n} chunks, batch == incremental");
+    let t_oracle = Instant::now();
+    let oracle_pairs = run_fix_oracle(&incr.idf2, &batch.idf2);
+    let oracle_dt = t_oracle.elapsed().as_secs();
+    println!("  fix-oracle re-run finished in {oracle_dt}s");
+    for (inc_t, bat_t) in &oracle_pairs {
+        println!("  - {} n_chunks={} err_init={} A_last(inc)={} A_last(bat)={}",
+            inc_t.file, inc_t.n_chunks, inc_t.err_init,
+            inc_t.trajectory[0].last().copied().unwrap_or(0),
+            bat_t.trajectory[0].last().copied().unwrap_or(0));
+    }
+    assert_oracle_equivalence(&oracle_pairs);
+    println!("  fix-oracle ranking: trajectories bit-equal (incremental ≡ batch) for all {} files × 3 strategies", oracle_pairs.len());
 
     println!("\n[Step 7] Writing artefacts ...");
     write_diff_patch();
-    write_review_md(n_tok, n_k, &scaling, &rustc,
-        (pass_ok, pass_total), (fail_fail, fail_total));
-    write_compile_pass_tsv(&rows, &rustc);
-    write_result_md(n_tok, n_k, batch.vocab, &scaling, &rustc,
-        (pass_ok, pass_total), (fail_fail, fail_total), fix_n);
+    write_review_md(n_tok, n_k, &scaling,
+        (pass_ok, pass_total), (fail_fail, fail_total),
+        &rustc_obs, &oracle_pairs);
+    write_compile_pass_tsv(&rustc_obs);
+    write_result_md(n_tok, n_k, batch.vocab, &scaling,
+        &rustc_obs, (pass_ok, pass_total), (fail_fail, fail_total), &oracle_pairs);
     println!("  → results/diff.patch");
     println!("  → results/REVIEW.md");
     println!("  → results/compile_pass_rate.tsv");
     println!("  → results/result.md");
 
-    println!("\n[FINAL] E93 完了 — incremental ≡ batch (bit 完全一致), per-file O(|T_i|+64)");
+    println!("\n[FINAL] E93 完了 — incremental ≡ batch (bit 完全一致) + rustc 全 {n_obs} 件 + fix-oracle 5 ファイル軌跡完全一致");
     let _ = std::io::stdout().flush();
 }
