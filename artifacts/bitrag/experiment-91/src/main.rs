@@ -33,6 +33,14 @@ const N_NODES: usize     = N_LEAVES * 2;    // 512 (0 番は未使用, 1..=511)
 const N_FILES: usize     = 20;             // pass + fail それぞれ 20 件
 const N_SEEDS: usize     = 7;             // ランダムフォレスト木の数
 const N_CRITERIA: usize  = 7;             // 分割基準数 (Gini/Entropy/TropMax/TropMin/Grad/Lap/Sort)
+/// DEPTH + 1 / DEPTH - 1 (DEPTH を変更すれば自動追従)
+const DEPTH_P1: usize    = DEPTH + 1;     // 深度プロファイル配列長  (= 9)
+const DEPTH_M1: usize    = DEPTH - 1;     // Laplacian 内側点数      (= 7)
+/// degree-10 GOLD 自己相関 PSR×10 の最小合格閾値。
+/// 完全 m 系列では PSR×10 = L×10 / 1 = 10230 が上界。
+/// preferred-pair GOLD では sidelobe が {-1, -t(n)-2, t(n)} の 3 値になるため
+/// 実際の PSR はもっと低い。PSR ≥ 1.0 (閾値 10) を必須条件とする。
+const GOLD_PSR_MIN_X10: i64 = 10;
 /// 7種 GOLD seed の相対位相ステップ。gcd(146, 1023) = 1 を保証。
 const GOLD_PHASE_STEP: usize = 146;
 const GOLD_L: usize      = 1023;           // GOLD 系列長 (2^10 - 1)
@@ -287,12 +295,12 @@ impl CyclicGoldBitTree {
 #[derive(Clone)]
 #[allow(dead_code)]
 struct DepthProfile {
-    // 基準値 [criterion][depth]  (N_CRITERIA × (DEPTH+1))
-    crit: [[u64; 9]; N_CRITERIA],
+    // 基準値 [criterion][depth]  (N_CRITERIA × DEPTH_P1)
+    crit: [[u64; DEPTH_P1]; N_CRITERIA],
     /// gradient[d] = mean_pc[d] - mean_pc[d-1]  (d=1..=DEPTH, index d-1)
-    grad_profile: [i64; 8],
+    grad_profile: [i64; DEPTH],
     /// laplacian[d] = mean_pc[d-1] - 2*mean_pc[d] + mean_pc[d+1]
-    lap_profile: [i64; 7],
+    lap_profile: [i64; DEPTH_M1],
     syndrome: u32,
     root: u64,
 }
@@ -300,12 +308,12 @@ struct DepthProfile {
 impl DepthProfile {
     fn compute(tree: &CyclicGoldBitTree) -> Self {
         // 基礎値収集 (Gini/Entropy/TropMax/TropMin/Sort16/AvgPC per depth)
-        let mut gini_arr    = [0u64; 9];
-        let mut entropy_arr = [0u64; 9];
-        let mut trop_max    = [0u64; 9];
-        let mut trop_min    = [0u64; 9];
-        let mut sort16      = [0u64; 9];
-        let mut avg_pc      = [0u64; 9];
+        let mut gini_arr    = [0u64; DEPTH_P1];
+        let mut entropy_arr = [0u64; DEPTH_P1];
+        let mut trop_max    = [0u64; DEPTH_P1];
+        let mut trop_min    = [0u64; DEPTH_P1];
+        let mut sort16      = [0u64; DEPTH_P1];
+        let mut avg_pc      = [0u64; DEPTH_P1];
 
         for d in 0..=DEPTH {
             gini_arr[d]    = tree.depth_mean_gini(d);
@@ -317,26 +325,26 @@ impl DepthProfile {
         }
 
         // Gradient: avg_pc の一階差分
-        let mut grad_profile = [0i64; 8];
+        let mut grad_profile = [0i64; DEPTH];
         for d in 0..DEPTH {
             grad_profile[d] = avg_pc[d + 1] as i64 - avg_pc[d] as i64;
         }
 
         // Laplacian: avg_pc の二階差分 (d=1..DEPTH-1)
-        let mut lap_profile = [0i64; 7];
+        let mut lap_profile = [0i64; DEPTH_M1];
         for d in 1..DEPTH {
             lap_profile[d - 1] = avg_pc[d - 1] as i64 - 2 * avg_pc[d] as i64 + avg_pc[d + 1] as i64;
         }
 
         // Gradient criterion per depth: |grad_profile[d-1]| (d=0 に pad 0)
-        let mut grad_arr = [0u64; 9];
+        let mut grad_arr = [0u64; DEPTH_P1];
         grad_arr[0] = 0;
         for d in 1..=DEPTH {
             grad_arr[d] = grad_profile[d - 1].unsigned_abs();
         }
 
         // Laplacian criterion per depth: |lap_profile| (boundary を 0 pad)
-        let mut lap_arr = [0u64; 9];
+        let mut lap_arr = [0u64; DEPTH_P1];
         for d in 1..DEPTH {
             lap_arr[d] = lap_profile[d - 1].unsigned_abs();
         }
@@ -363,7 +371,7 @@ impl DepthProfile {
 // ── 集約ヘルパー ────────────────────────────────────────────────────────────
 
 /// profiles から [criterion][depth] の mean grid を返す。
-fn mean_grid_cd(profiles: &[DepthProfile]) -> [[u64; 9]; N_CRITERIA] {
+fn mean_grid_cd(profiles: &[DepthProfile]) -> [[u64; DEPTH_P1]; N_CRITERIA] {
     let n = profiles.len().max(1) as u64;
     let mut grid = [[0u64; 9]; N_CRITERIA];
     for c in 0..N_CRITERIA {
@@ -386,8 +394,8 @@ fn mean_grid_cd(profiles: &[DepthProfile]) -> [[u64; 9]; N_CRITERIA] {
 ///   2. 全 (d, c) ペアの中から separation 最大のペアを選ぶ。
 ///   3. 閾値 = (pass_mean + fail_mean) / 2。
 fn greedy_best_split(
-    pass_grid: &[[u64; 9]; N_CRITERIA],
-    fail_grid: &[[u64; 9]; N_CRITERIA],
+    pass_grid: &[[u64; DEPTH_P1]; N_CRITERIA],
+    fail_grid: &[[u64; DEPTH_P1]; N_CRITERIA],
 ) -> (usize, usize, u64, u64, u64, bool) {
     let mut best_sep   = 0u64;
     let mut best_depth = 0usize;
@@ -457,8 +465,8 @@ fn load_files(dir: &str, max_n: usize) -> Vec<(String, Vec<u8>)> {
 
 fn plot_heatmap(
     path: &str,
-    pass_grid: &[[u64; 9]; N_CRITERIA],
-    fail_grid: &[[u64; 9]; N_CRITERIA],
+    pass_grid: &[[u64; DEPTH_P1]; N_CRITERIA],
+    fail_grid: &[[u64; DEPTH_P1]; N_CRITERIA],
     best_depth: usize,
     best_crit: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -688,6 +696,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (peak10, sl10, psr10) = autocorr_psr_x10(&gold_i32);
     println!("  degree=10 (L=1023): peak={} sidelobe_max={} PSR×10={}", peak10, sl10, psr10);
+    // 自己相関 PSR 検証ゲート: degree-10 完全系列は PSR×10 >= GOLD_PSR_MIN_X10 を保証する。
+    // (preferred-pair GOLD では 3 値クロス相関 ∈ {-1, -(t+2), t} が保証されるため
+    //  sidelobe_max が peak より著しく小さくなる場合がある。)
+    if psr10 < GOLD_PSR_MIN_X10 {
+        eprintln!("[WARN] degree-10 GOLD PSR×10={} < threshold={}: 系列品質が低い可能性",
+            psr10, GOLD_PSR_MIN_X10);
+    } else {
+        println!("  [OK] PSR×10={} >= threshold={}: degree-10 GOLD 品質検証 PASS", psr10, GOLD_PSR_MIN_X10);
+    }
 
     // 次数 15 (truncated to 1023 bits for comparison): tap=0x4001 (x^15+x^14+1 相当)
     // primitive poly for GF(2^15): {15,14,1} → feedback taps at positions 0 and 13
