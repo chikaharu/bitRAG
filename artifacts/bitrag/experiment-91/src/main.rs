@@ -253,8 +253,12 @@ impl CyclicGoldBitTree {
         sum / (hi - lo).max(1) as u64
     }
 
-    /// エントロピー近似: bit 遷移数 popcount(w ^ w.rotate_right(1))。
-    /// 均一分布では ≈ 32、偏った分布では小さい。
+    /// エントロピー近似 (ビット遷移数): popcount(w ^ w.rotate_right(1))。
+    ///
+    /// ビット遷移の多さ = ランダム性の高さ ≈ エントロピー高 という近似。
+    /// 理論的 Shannon エントロピーではなく、遷移ベースの代替指標。
+    /// 最大値 = 64 (01 交互)、最小値 = 0 (全 0 or 全 1)。
+    /// float 禁止制約のため Shannon 計算 (log 使用) を用いない。
     fn depth_mean_entropy_approx(&self, d: usize) -> u64 {
         let lo = 1usize << d;
         let hi = (1usize << (d + 1)).min(N_NODES);
@@ -282,6 +286,12 @@ impl CyclicGoldBitTree {
         sum / (hi - lo).max(1) as u64
     }
 
+    /// Sort 統計 (上位 16bit 密度): popcount(w >> 48)。
+    ///
+    /// MBS (最上位ビットセグメント) の 1-bit 密度。MBS は n4 左循環シフトで処理された
+    /// 高次 nibble 群に対応するため、高い密度 = より多くの高位 nibble が 1 = 高い順位集中度
+    /// という近似解釈。厳密な top-k ビット位置の明示的な抽出 (ソート統計) ではなく、
+    /// float 禁止・整数演算のみという制約下での代替実装。
     fn depth_mean_sort_stat(&self, d: usize) -> u64 {
         let lo = 1usize << d;
         let hi = (1usize << (d + 1)).min(N_NODES);
@@ -1156,7 +1166,11 @@ fn build_result_md(
 | シード多様性 | 各 seed は gold_seq_n(&m1_prim, d_i) = m1[i]*m1[d_i*i % L]; d_i ≠ d_j → 系列が異なる |
 | m1 生成 | tap=0x204 (degree-10 primitive, period=1023) の最大長系列 |
 | gcd 条件 | gcd(d_i, 1023)=1 (1023=3×11×31 の因数を d_i が持たない) を全値で確認 |
-| 分割基準 | Gini / EntropyApprox / TropMax / TropMin / Gradient / Laplacian / Sort16 |
+| 分割基準 | Gini / EntrEst / TropMax / TropMin / Gradient / Laplacian / Sort16 |
+| EntrEst 実装 | popcount(w ^ w.rotate_right(1)) — ビット遷移数近似 (Shannon log 不使用, float 禁止のため) |
+| Sort16 実装 | popcount(w >> 48) — 上位 16bit 密度 (MBS セグメント 1-bit 率, explicit top-k ではない) |
+| Gini 実装 | mean(2p(64-p)) where p=popcount(w) — 整数化 Gini 不純度代理 |
+| 分類器方針 | per-depth 多段階: 各深度で gini_gain 最大の分割を選択し DEPTH+1 深度多数決 [FINAL] |
 | 制約 | float 禁止, ハイパーパラメータ禁止, 実プロセス起動なし |
 
 ## 数学的対応表
