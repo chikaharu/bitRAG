@@ -438,6 +438,46 @@ fn classify(
     }
 }
 
+/// per-depth グリーディ決定木による多段階分類。
+///
+/// 各深度 d について独立に最良基準 c*(d) と閾値を計算し、
+/// DEPTH+1 個の深度投票の多数決で予測する (float 禁止・決定論的)。
+///
+/// アルゴリズム:
+///   for d in 0..=DEPTH:
+///     best_c[d] = argmax_c sep(c, d)     ← per-depth greedy
+///     vote[d]   = classify(profile, d, best_c[d], thresh[d], pil[d])
+///   return majority_vote(vote[0..DEPTH+1])
+fn classify_multidepth(
+    profile: &DepthProfile,
+    pass_grid: &[[u64; DEPTH_P1]; N_CRITERIA],
+    fail_grid: &[[u64; DEPTH_P1]; N_CRITERIA],
+) -> u8 {
+    let mut ones = 0usize;
+    for d in 0..=DEPTH {
+        // per-depth best criterion
+        let mut best_c = 0usize;
+        let mut best_sep = 0u64;
+        for c in 0..N_CRITERIA {
+            let pm  = pass_grid[c][d];
+            let fm  = fail_grid[c][d];
+            let sep = if pm > fm { pm - fm } else { fm - pm };
+            if sep > best_sep { best_sep = sep; best_c = c; }
+        }
+        let pm    = pass_grid[best_c][d];
+        let fm    = fail_grid[best_c][d];
+        let thresh = (pm + fm) / 2;
+        let pil   = pm >= fm;
+        let vote  = {
+            let v = profile.crit[best_c][d];
+            if pil { if v >= thresh { 0u8 } else { 1u8 } }
+            else   { if v <= thresh { 0u8 } else { 1u8 } }
+        };
+        ones += vote as usize;
+    }
+    if ones * 2 >= DEPTH_P1 { 1 } else { 0 }
+}
+
 // ── 精度 ─────────────────────────────────────────────────────────────────────
 
 fn accuracy(preds: &[u8], labels: &[u8]) -> u32 {
@@ -789,22 +829,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .chain((0..n_fail).map(|_| 1u8)).collect();
 
     let mut seed_accs    = [0u32; N_SEEDS];
-    let mut vote_matrix: Vec<[u8; N_SEEDS]> = vec![[0u8; N_SEEDS]; n_total];
+    let mut seed_md_accs = [0u32; N_SEEDS]; // per-depth multidepth 分類器の精度
+    let mut vote_matrix: Vec<[u8; N_SEEDS]>    = vec![[0u8; N_SEEDS]; n_total];
+    let mut vote_matrix_md: Vec<[u8; N_SEEDS]> = vec![[0u8; N_SEEDS]; n_total];
 
     for seed in 0..N_SEEDS {
         let pg = mean_grid_cd(&all_pass[seed]);
         let fg = mean_grid_cd(&all_fail[seed]);
         let (sd, sc, _, _, st, pils) = greedy_best_split(&pg, &fg);
 
+        // global stump 予測
         let preds: Vec<u8> = all_pass[seed].iter().chain(all_fail[seed].iter())
             .map(|p| classify(p, sd, sc, st, pils))
             .collect();
-        seed_accs[seed] = accuracy(&preds, &labels);
-        for (fi, &pr) in preds.iter().enumerate() {
-            vote_matrix[fi][seed] = pr;
+        // per-depth multidepth 予測
+        let preds_md: Vec<u8> = all_pass[seed].iter().chain(all_fail[seed].iter())
+            .map(|p| classify_multidepth(p, &pg, &fg))
+            .collect();
+
+        seed_accs[seed]    = accuracy(&preds, &labels);
+        seed_md_accs[seed] = accuracy(&preds_md, &labels);
+        for (fi, (&pr, &prmd)) in preds.iter().zip(preds_md.iter()).enumerate() {
+            vote_matrix[fi][seed]    = pr;
+            vote_matrix_md[fi][seed] = prmd;
         }
-        println!("  seed {} (phase={}): depth=d{} crit={} acc={}%",
-            seed, seed * GOLD_PHASE_STEP, sd, CRIT_LABELS[sc], seed_accs[seed]);
+        println!("  seed {} (phase={}): stump=[d{} {}] acc={}%  per-depth-md acc={}%",
+            seed, seed * GOLD_PHASE_STEP,
+            sd, CRIT_LABELS[sc],
+            seed_accs[seed], seed_md_accs[seed]);
     }
 
     let mv_preds: Vec<u8> = vote_matrix.iter().map(|votes| {
@@ -812,7 +864,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if ones * 2 >= N_SEEDS { 1 } else { 0 }
     }).collect();
     let majority_acc = accuracy(&mv_preds, &labels);
-    println!("  多数決 acc={}%", majority_acc);
+
+    let mv_preds_md: Vec<u8> = vote_matrix_md.iter().map(|votes| {
+        let ones = votes.iter().filter(|&&v| v == 1).count();
+        if ones * 2 >= N_SEEDS { 1 } else { 0 }
+    }).collect();
+    let majority_md_acc = accuracy(&mv_preds_md, &labels);
+
+    println!("  多数決 (stump) acc={}%  多数決 (per-depth) acc={}%",
+        majority_acc, majority_md_acc);
 
     // ── Step 6: syndrome 統計 ────────────────────────────────────────────────
     println!("[Step 6] syndrome 統計...");
@@ -850,7 +910,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("[Step 8] result.md 出力...");
     let md = build_result_md(
         best_depth, best_crit, bpm, bfm, thresh, pil,
-        &seed_accs, majority_acc,
+        &seed_accs, majority_acc, majority_md_acc,
         pass_syn_mean, fail_syn_mean,
         &pass_syndromes, &fail_syndromes,
         pass_root_xor, fail_root_xor, prototype_hamming,
@@ -875,7 +935,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn build_result_md(
     best_depth: usize, best_crit: usize,
     bpm: u64, bfm: u64, thresh: u64, pil: bool,
-    seed_accs: &[u32; N_SEEDS], majority_acc: u32,
+    seed_accs: &[u32; N_SEEDS], majority_acc: u32, majority_md_acc: u32,
     pass_syn_mean: u32, fail_syn_mean: u32,
     pass_syns: &[u32], fail_syns: &[u32],
     pass_root: u64, fail_root: u64, proto_hamming: u32,
@@ -955,7 +1015,8 @@ m_seq_n は degree 2..=63 をサポートし、63 bit LFSR (u64 状態) まで�
 | seed | 精度 (%) |
 |------|---------|
 {seed_rows}
-| **多数決 (MV)** | **{majority_acc}** |
+| **多数決 global stump** | **{majority_acc}** |
+| **多数決 per-depth MD** | **{majority_md_acc}** |
 
 ## 根サンプル (GF(2) シンドローム) 統計
 
