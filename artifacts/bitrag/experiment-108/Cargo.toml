@@ -1,0 +1,11 @@
+[package]
+name = "experiment-108"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "e108_io_correspondence"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
