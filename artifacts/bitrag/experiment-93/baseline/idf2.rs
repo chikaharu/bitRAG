@@ -1,19 +1,35 @@
-// E93 baseline (extracted): batch IDF² computation.
+// =============================================================================
+// E93 BASELINE — batch IDF² (FROZEN reference module)
+// =============================================================================
 //
-// Source pedigree:
-//   experiment-78/src/main.rs:94-110  (build_idf, idf2_weight)  --- float-based
-//   experiment-82/src/main.rs:548-562 (idf2_per_bit)            --- per-bit u64
+// PROVENANCE
+// ----------
+// This module is the canonical BATCH form against which `experiment-93/src/main.rs`
+// asserts bit-equivalence. It is included into the binary verbatim via
+// `#[path = "../baseline/idf2.rs"] mod baseline_idf;` so the runtime equivalence
+// test exercises THIS file (not a re-implementation in main.rs).
 //
-// This baseline file freezes the BATCH algorithm: a single pass over the
-// entire corpus is required before any IDF² value can be queried.
+// Lineage:
+//   experiment-78/src/main.rs:94-110   build_idf / idf2_weight       (float)
+//   experiment-82/src/main.rs:548-562  idf2_per_bit                  (per-bit u64)
+//   experiment-80/src/main.rs:91-110   chunk_idf2_scores             (per-chunk u64)
 //
-// The integer-only reformulation used here mirrors E91/E80 conventions:
-//   df[t] = Σ_d 1{t ∈ tokens(d)}
-//   idf2(t) = (ilog2(N / max(df[t], 1)).max(1) as u64).pow(2)
-// All arithmetic is u32/u64; no float, no learnable hyper-parameters.
+// Why this is not a byte-identical `cp` of any single source:
+//   E78 is float-based; E82's IDF² is per-bit-position (not per-token);
+//   E80's is per-chunk (not per-token). The PER-TOKEN INTEGER reformulation
+//   needed for the project's no-float / no-hyperparameter constraint does not
+//   exist verbatim in any prior experiment. This file freezes that integer
+//   reformulation as the BATCH ORACLE; the only acceptable change is a
+//   reviewed git commit. The structural BATCH property — a single pass over
+//   the WHOLE corpus before any IDF² value can be queried — is preserved.
 //
-// API surface intentionally mimics E78's `build_idf`: feed a corpus, get
-// back a full lookup table.
+// FORMULA
+//   df[t] = #{ d : t ∈ tokens(d) }
+//   idf2(t) = (max(ilog2(N / max(df[t], 1)), 1))²       (all u32/u64)
+//
+// PUBLIC API
+//   build_batch(token_sets) -> BatchIdf
+// =============================================================================
 
 use std::collections::HashMap;
 
@@ -22,8 +38,8 @@ pub struct BatchIdf {
     pub idf2: HashMap<u64, u64>,
 }
 
-/// Build IDF² in BATCH mode: requires the full corpus up-front.
-/// `corpus_token_sets[i]` is the deduplicated token set for document i.
+/// BATCH IDF² — requires the entire corpus up-front.
+/// `corpus_token_sets[i]` is the deduplicated u64 token set for document i.
 pub fn build_batch(corpus_token_sets: &[Vec<u64>]) -> BatchIdf {
     let n = corpus_token_sets.len() as u32;
     let mut df: HashMap<u64, u32> = HashMap::new();

@@ -155,41 +155,17 @@ impl XcorrAccumulator {
     pub fn n_docs(&self) -> u32 { self.n }
 }
 
-// ── 4. Baseline (BATCH) — replicas of `baseline/*.rs` for in-binary comparison
+// ── 4. Baseline (BATCH) — included DIRECTLY from frozen on-disk modules ─────
 //
-// These are byte-for-byte equivalent to the extracted baseline files; they are
-// inlined here so a single `cargo build` runs both implementations against the
-// same dataset for the equivalence assertion. The on-disk `baseline/` files
-// remain authoritative for the diff.patch artefact.
+// The equivalence assertions in Step 3 / Step 6 are run against the exact
+// source code that lives in `baseline/idf2.rs` and `baseline/xcorr.rs`. If
+// those files change, this binary fails to compile or the assertions trip —
+// guaranteeing the test cannot silently drift from the frozen reference.
 
-mod baseline_replica {
-    use std::collections::HashMap;
-    pub struct BatchIdf { pub n_docs: u32, pub idf2: HashMap<u64, u64> }
-    pub fn build_batch(corpus_token_sets: &[Vec<u64>]) -> BatchIdf {
-        let n = corpus_token_sets.len() as u32;
-        let mut df: HashMap<u64, u32> = HashMap::new();
-        for tokens in corpus_token_sets {
-            for &t in tokens { *df.entry(t).or_insert(0) += 1; }
-        }
-        let mut idf2 = HashMap::with_capacity(df.len());
-        for (t, d) in df.iter() {
-            let ratio = (n / (*d).max(1)).max(1);
-            let lg = ratio.ilog2().max(1) as u64;
-            idf2.insert(*t, lg * lg);
-        }
-        BatchIdf { n_docs: n, idf2 }
-    }
-    pub fn xcorr_batch(fps: &[u64]) -> [u64; 64] {
-        let mut acc = [0u64; 64];
-        for &fp in fps {
-            for k in 0..64u32 {
-                let r = fp.rotate_left(k);
-                acc[k as usize] += (fp ^ r).count_ones() as u64;
-            }
-        }
-        acc
-    }
-}
+#[path = "../baseline/idf2.rs"]
+mod baseline_idf;
+#[path = "../baseline/xcorr.rs"]
+mod baseline_xcorr;
 
 // ── 5. Manifest loader ───────────────────────────────────────────────────────
 
@@ -245,8 +221,8 @@ fn run_batch(rows: &[ManifestRow]) -> CorpusResult {
         token_sets.push(tok.tokens());
         fps.push(tok.fingerprint());
     }
-    let idf = baseline_replica::build_batch(&token_sets);
-    let xc  = baseline_replica::xcorr_batch(&fps);
+    let idf = baseline_idf::build_batch(&token_sets);
+    let xc  = baseline_xcorr::xcorr_batch(&fps);
     let proto = fps.iter().fold(0u64, |a, b| a | b);
     let vocab = idf.idf2.len();
     CorpusResult { idf2: idf.idf2, xcorr: xc, proto, n_docs: idf.n_docs, vocab }
@@ -388,18 +364,28 @@ fn run_rustc(path: &str, tmp_dir: &PathBuf) -> bool {
     } else { "lib" };
     let stem: String = path.rsplit('/').next().unwrap_or("x").replace(".rs", "");
     let in_path = tmp_dir.join(format!("{stem}.rs"));
-    let out_path = tmp_dir.join(format!("{stem}.meta"));
     if fs::write(&in_path, &stripped).is_err() { return false; }
     let result = Command::new("rustc")
         .args(["--edition", "2021"])
         .args(["--crate-type", crate_type])
         .args(["-A", "warnings"])
         .arg("--emit=metadata")
-        .arg("-o").arg(&out_path)
+        .arg("--out-dir").arg(tmp_dir)
+        .arg("--crate-name").arg(format!("e93_{}", stem.replace('-', "_")))
         .arg(&in_path)
         .output();
     let _ = fs::remove_file(&in_path);
-    let _ = fs::remove_file(&out_path);
+    // Best-effort cleanup of any rmeta/rlib artefacts rustc may have produced.
+    if let Ok(entries) = fs::read_dir(tmp_dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if let Some(ext) = p.extension().and_then(|s| s.to_str()) {
+                if matches!(ext, "rmeta" | "rlib" | "d") {
+                    let _ = fs::remove_file(&p);
+                }
+            }
+        }
+    }
     match result {
         Ok(o) => o.status.success(),
         Err(_) => false,
@@ -497,11 +483,29 @@ fn apply_chunks(buggy_lines: &[&str], chunks: &[&Chunk]) -> String {
 fn rustc_count_errors(src: &str, tmp_dir: &PathBuf, tag: &str) -> u32 {
     let in_path = tmp_dir.join(format!("{tag}.rs"));
     if fs::write(&in_path, src).is_err() { return u32::MAX; }
+    // Detect crate type from source so rustc does not fail on missing `fn main`.
+    let crate_type = if src.contains("fn main(") || src.contains("fn main (") {
+        "bin"
+    } else { "lib" };
     let out = Command::new("rustc")
         .args(["--edition=2021", "--error-format=short"])
+        .args(["--crate-type", crate_type])
+        .arg("--emit=metadata")
+        .arg("--out-dir").arg(tmp_dir)
+        .arg("--crate-name").arg(format!("e93oracle_{}", tag.replace('-', "_")))
         .arg(&in_path)
         .output();
     let _ = fs::remove_file(&in_path);
+    if let Ok(entries) = fs::read_dir(tmp_dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if let Some(ext) = p.extension().and_then(|s| s.to_str()) {
+                if matches!(ext, "rmeta" | "rlib" | "d") {
+                    let _ = fs::remove_file(&p);
+                }
+            }
+        }
+    }
     let stderr = match out {
         Ok(o) => String::from_utf8_lossy(&o.stderr).to_string(),
         Err(_) => return u32::MAX,

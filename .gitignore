@@ -57,3 +57,12 @@ artifacts/bitrag/e48/target/
 # rustc compilation outputs inadvertently placed in workspace root
 /e[0-9][0-9]_*
 /libe[0-9][0-9]_*.rlib
+/lib*.rlib
+/lib*.rmeta
+/type-ascription*
+/type-check-defaults*
+/type-unsatisfiable*
+/typeid-consistency*
+/verbose
+/verbose_*
+/libverbose*
