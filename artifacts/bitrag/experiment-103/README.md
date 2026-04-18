@@ -1,4 +1,4 @@
-# Experiment 103 — I/O→bitRAG 検索のみで Rust コード合成
+# Experiment 103 — I/O bitRAG 検索のみで Rust コード合成
 
 ## 概要
 
@@ -64,6 +64,7 @@ bash artifacts/bitrag/experiment-103/smoke_test.sh
 - `src/main.rs` — トークナイザ + IDF² builder + 分割器 + 検索 + 合成器 + rustc oracle
 - `smoke_test.sh` — ビルド/実行/出力検証
 - `仮説.md` `novelHypothesis.md` — 事前仮説と次仮説
+- [exception-analysis.md](./exception-analysis.md) — 入力 × 出力 × 例外マトリクス（事前例外分析、E103 実装の前提仕様）
 
 ## Out of scope
 
@@ -71,3 +72,5 @@ bash artifacts/bitrag/experiment-103/smoke_test.sh
 - LLM/Cerebras 合成
 - 400 件全体での合格率ベンチ
 - スケジューラ (`bitrag-sched`) 統合
+- 計画: `.local/tasks/experiment-103-rust-io-bitrag.md`
+
