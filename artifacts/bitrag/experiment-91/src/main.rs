@@ -827,58 +827,87 @@ fn plot_root_sample(
 
 // ── Plotters: ランダムフォレスト精度 ─────────────────────────────────────────
 
+/// RF 精度棒グラフ: sep-stump (青) と per-depth Gini (緑) を seed 毎にペアで表示。
+/// MV_stump (赤) / MV_Gini (橙) を末尾に追加。
 fn plot_rf_accuracy(
     path: &str,
-    seed_accs: &[u32; N_SEEDS],
-    majority_acc: u32,
+    seed_accs:    &[u32; N_SEEDS],
+    seed_md_accs: &[u32; N_SEEDS],
+    majority_acc:    u32,
+    majority_md_acc: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let root = BitMapBackend::new(path, (640, 340)).into_drawing_area();
+    let root = BitMapBackend::new(path, (760, 360)).into_drawing_area();
     root.fill(&WHITE)?;
 
     root.draw_text(
-        "E91-CGBT: ランダムフォレスト精度 (7-seed + 多数決)",
-        &TextStyle::from((FAM_SANS, 13u32).into_font()).color(&BLACK),
-        (10, 8),
+        "E91-CGBT: RF 精度  青=sep-stump  緑=per-depth Gini [FINAL]  赤/橙=多数決",
+        &TextStyle::from((FAM_SANS, 11u32).into_font()).color(&BLACK),
+        (8, 8),
     )?;
 
-    let chart_h = 220usize;
-    let bar_w   = 54usize;
-    let gap     = 6usize;
-    let x_off   = 28usize;
-    let y_base  = 290usize;
+    let chart_h  = 230usize;
+    let bar_w    = 22usize; // 各 seed に stump/gini の 2 本
+    let pair_gap = 4usize;  // ペア内間隔
+    let grp_gap  = 10usize; // seed グループ間
+    let mv_gap   = 18usize; // MV 前スペース
+    let x_off    = 28usize;
+    let y_base   = 305usize;
 
-    for (i, &acc) in seed_accs.iter().enumerate() {
-        let h  = (acc as usize * chart_h) / 100;
-        let x  = x_off + i * (bar_w + gap);
+    let green = RGBColor(0, 160, 60);
+    let orange = RGBColor(220, 130, 0);
+
+    for i in 0..N_SEEDS {
+        let xs = x_off + i * (bar_w * 2 + pair_gap + grp_gap);
+        let xg = xs + bar_w + pair_gap;
+
+        let hs = (seed_accs[i] as usize * chart_h) / 100;
+        let hg = (seed_md_accs[i] as usize * chart_h) / 100;
+
         root.draw(&Rectangle::new(
-            [(x as i32, (y_base - h) as i32), ((x + bar_w) as i32, y_base as i32)],
+            [(xs as i32, (y_base - hs) as i32), ((xs + bar_w) as i32, y_base as i32)],
             BLUE.filled(),
         ))?;
+        root.draw(&Rectangle::new(
+            [(xg as i32, (y_base - hg) as i32), ((xg + bar_w) as i32, y_base as i32)],
+            green.filled(),
+        ))?;
         root.draw_text(
-            &format!("{}%", acc),
-            &TextStyle::from((FAM_SANS, 9u32).into_font()).color(&BLACK),
-            (x as i32 + 6, (y_base - h - 14) as i32),
+            &format!("{}%", seed_accs[i]),
+            &TextStyle::from((FAM_SANS, 8u32).into_font()).color(&BLACK),
+            (xs as i32 + 1, (y_base - hs - 12) as i32),
+        )?;
+        root.draw_text(
+            &format!("{}%", seed_md_accs[i]),
+            &TextStyle::from((FAM_SANS, 8u32).into_font()).color(&BLACK),
+            (xg as i32 + 1, (y_base - hg - 12) as i32),
         )?;
         root.draw_text(
             &format!("G{}", i),
             &TextStyle::from((FAM_SANS, 8u32).into_font()).color(&BLACK),
-            (x as i32 + 16, y_base as i32 + 5),
+            ((xs + bar_w / 2) as i32 - 4, y_base as i32 + 5),
         )?;
     }
 
-    let xm  = x_off + N_SEEDS * (bar_w + gap);
-    let hm  = (majority_acc as usize * chart_h) / 100;
+    let xmv_base = x_off + N_SEEDS * (bar_w * 2 + pair_gap + grp_gap) + mv_gap;
+    let xmv_g   = xmv_base + bar_w + pair_gap;
+    let hms  = (majority_acc    as usize * chart_h) / 100;
+    let hmg  = (majority_md_acc as usize * chart_h) / 100;
     root.draw(&Rectangle::new(
-        [(xm as i32, (y_base - hm) as i32), ((xm + bar_w) as i32, y_base as i32)],
+        [(xmv_base as i32, (y_base - hms) as i32), ((xmv_base + bar_w) as i32, y_base as i32)],
         RED.filled(),
     ))?;
+    root.draw(&Rectangle::new(
+        [(xmv_g as i32, (y_base - hmg) as i32), ((xmv_g + bar_w) as i32, y_base as i32)],
+        orange.filled(),
+    ))?;
+    root.draw_text(&format!("{}%", majority_acc),    &TextStyle::from((FAM_SANS, 8u32).into_font()).color(&BLACK), (xmv_base as i32 + 1, (y_base - hms - 12) as i32))?;
+    root.draw_text(&format!("{}%", majority_md_acc), &TextStyle::from((FAM_SANS, 8u32).into_font()).color(&BLACK), (xmv_g    as i32 + 1, (y_base - hmg - 12) as i32))?;
+    root.draw_text("MV", &TextStyle::from((FAM_SANS, 8u32).into_font()).color(&BLACK), (xmv_base as i32 + 4, y_base as i32 + 5))?;
     root.draw_text(
-        &format!("{}%", majority_acc),
+        "G0-G6: decimation=[2,4,5,7,8,13,14]  MV=多数決  橙=Gini [FINAL]",
         &TextStyle::from((FAM_SANS, 9u32).into_font()).color(&BLACK),
-        (xm as i32 + 6, (y_base - hm - 14) as i32),
+        (8, y_base as i32 + 22),
     )?;
-    root.draw_text("MV", &TextStyle::from((FAM_SANS, 8u32).into_font()).color(&BLACK), (xm as i32 + 16, y_base as i32 + 5))?;
-    root.draw_text("G0-G6: 各 GOLD seed (decimation=2/4/5/7/8/13/14)  MV=多数決", &TextStyle::from((FAM_SANS, 9u32).into_font()).color(&BLACK), (30, y_base as i32 + 22))?;
 
     root.present()?;
     Ok(())
@@ -1098,7 +1127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  → {}", root_path);
 
     let rf_path = format!("{}/rf_accuracy.png", OUT_DIR);
-    plot_rf_accuracy(&rf_path, &seed_accs, majority_acc)?;
+    plot_rf_accuracy(&rf_path, &seed_accs, &seed_md_accs, majority_acc, majority_md_acc)?;
     println!("  → {}", rf_path);
 
     // ── Step 8: result.md ────────────────────────────────────────────────────
