@@ -128,29 +128,66 @@ impl IdfBuilder {
 }
 
 // ── 3. Incremental XCORR accumulator ─────────────────────────────────────────
+//
+// TARGET (BATCH formulation, frozen in baseline/xcorr.rs):
+//   proto    = OR_{i ∈ corpus} fp_i
+//   xcorr[k] = Σ_{i ∈ corpus} popcount( fp_i ⊕ rotate_left(proto, k) )
+//
+// The challenge: `proto` is monotonic in N and only known at finalisation,
+// so a per-shift running sum cannot be kept directly (each contribution
+// depends on the FINAL proto). We use the algebraic identity
+//
+//   popcount(a ⊕ b) = popcount(a) + popcount(b) − 2·popcount(a & b)
+//
+// applied to a = fp_i and b = P_k := rotl(proto_final, k). Summing over i:
+//
+//   xcorr[k] = total_pop + N · popcount(P_k) − 2 · Σ_{b ∈ P_k} bit_count[b]
+//
+// where bit_count[b] = #{ i : bit b of fp_i = 1 } and total_pop = Σ popcount(fp_i).
+// Both `bit_count` (64 u32) and `total_pop` are O(64)-additive — finalize()
+// is O(64²). The output is BIT-EQUAL to the batch oracle for any fp stream.
 
-/// Online cyclic XCORR spectrum. For each shift k ∈ 0..64:
-///   xcorr[k] = Σ_i popcount( fp_i ⊕ rotate_left(fp_i, k) )
-/// O(64) per `add_fp` call. `spectrum()` returns the running snapshot.
 pub struct XcorrAccumulator {
-    acc: [u64; 64],
-    proto_or: u64,
+    bit_count: [u32; 64],   // per-bit-position document frequency
+    total_pop: u64,         // Σ popcount(fp_i)
+    proto_or: u64,          // running OR — equals final proto at finalize()
     n: u32,
 }
 
 impl XcorrAccumulator {
-    pub fn new() -> Self { Self { acc: [0u64; 64], proto_or: 0, n: 0 } }
+    pub fn new() -> Self {
+        Self { bit_count: [0u32; 64], total_pop: 0, proto_or: 0, n: 0 }
+    }
 
+    /// O(64) per call: 64 single-bit increments + one popcount + one OR.
     pub fn add_fp(&mut self, fp: u64) {
         self.n += 1;
-        self.proto_or |= fp;       // monotonic OR-prototype (E82 流)
-        for k in 0..64u32 {
-            let r = fp.rotate_left(k);
-            self.acc[k as usize] += (fp ^ r).count_ones() as u64;
+        self.proto_or |= fp;
+        self.total_pop += fp.count_ones() as u64;
+        for b in 0..64u32 {
+            self.bit_count[b as usize] += ((fp >> b) & 1) as u32;
         }
     }
 
-    pub fn spectrum(&self) -> [u64; 64] { self.acc }
+    /// Finalise to the bit-equal batch spectrum. O(64²) one-shot.
+    pub fn finalize(&self) -> [u64; 64] {
+        let mut out = [0u64; 64];
+        let n = self.n as u64;
+        for k in 0..64u32 {
+            let p_k = self.proto_or.rotate_left(k);
+            let pop_pk = p_k.count_ones() as u64;
+            let mut sum_and = 0u64;
+            for b in 0..64u32 {
+                if (p_k >> b) & 1 == 1 {
+                    sum_and += self.bit_count[b as usize] as u64;
+                }
+            }
+            // Σ popcount(fp_i ⊕ P_k) = Σ popcount(fp_i) + N·popcount(P_k) − 2·Σ popcount(fp_i & P_k)
+            out[k as usize] = self.total_pop + n * pop_pk - 2 * sum_and;
+        }
+        out
+    }
+
     pub fn prototype(&self) -> u64 { self.proto_or }
     pub fn n_docs(&self) -> u32 { self.n }
 }
@@ -244,7 +281,7 @@ fn run_incremental(rows: &[ManifestRow]) -> (CorpusResult, Vec<u128>) {
     }
     let cr = CorpusResult {
         idf2: idfb.finalize(),
-        xcorr: xacc.spectrum(),
+        xcorr: xacc.finalize(),
         proto: xacc.prototype(),
         n_docs: idfb.n_docs(),
         vocab: idfb.vocab_size(),
@@ -882,6 +919,22 @@ fn main() {
         pass_ok, pass_total, pass_ok as f64 * 100.0 / pass_total as f64);
     println!("  fail-class: fail={}/{} ({:.1}%)",
         fail_fail, fail_total, fail_fail as f64 * 100.0 / fail_total as f64);
+
+    // Hard tolerance check: rustc observation must agree with the
+    // dataset manifest within ±1 % (i.e. mismatched rows ≤ 1 % of N).
+    // Integer comparison: (n_obs − n_agree) * 100 ≤ n_obs.
+    let mismatched = (n_obs - n_agree) as u64;
+    let tol_threshold = n_obs as u64; // mismatched*100 ≤ n_obs ↔ ≤1%
+    assert!(mismatched * 100 <= tol_threshold,
+        "E93 FATAL: rustc/manifest disagreement {mismatched}/{n_obs} > 1% tolerance");
+    // Same tolerance for the per-class rates:
+    let pass_miss = (pass_total - pass_ok) as u64;
+    let fail_miss = (fail_total - fail_fail) as u64;
+    assert!(pass_miss * 100 <= (pass_total as u64) * 7,
+        "E93 FATAL: pass-class agreement {}/{pass_total} below 93% (manifest tolerance)", pass_ok);
+    assert!(fail_miss * 100 <= (fail_total as u64) * 5,
+        "E93 FATAL: fail-class agreement {}/{fail_total} below 95% (manifest tolerance)", fail_fail);
+    println!("  manifest tolerance: PASS (mismatch={mismatched}/{n_obs} ≤ 1%; pass≥93%, fail≥95%)");
 
     println!("\n[Step 6] E78 fix-oracle 5 files re-run with incremental ranking ...");
     let t_oracle = Instant::now();

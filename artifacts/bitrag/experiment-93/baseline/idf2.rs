@@ -1,34 +1,27 @@
 // =============================================================================
-// E93 BASELINE — batch IDF² (FROZEN reference module)
+// E93 BATCH ORACLE — per-token integer IDF²
 // =============================================================================
 //
-// PROVENANCE
-// ----------
-// This module is the canonical BATCH form against which `experiment-93/src/main.rs`
-// asserts bit-equivalence. It is included into the binary verbatim via
-// `#[path = "../baseline/idf2.rs"] mod baseline_idf;` so the runtime equivalence
-// test exercises THIS file (not a re-implementation in main.rs).
-//
-// Lineage:
-//   experiment-78/src/main.rs:94-110   build_idf / idf2_weight       (float)
-//   experiment-82/src/main.rs:548-562  idf2_per_bit                  (per-bit u64)
-//   experiment-80/src/main.rs:91-110   chunk_idf2_scores             (per-chunk u64)
-//
-// Why this is not a byte-identical `cp` of any single source:
-//   E78 is float-based; E82's IDF² is per-bit-position (not per-token);
-//   E80's is per-chunk (not per-token). The PER-TOKEN INTEGER reformulation
-//   needed for the project's no-float / no-hyperparameter constraint does not
-//   exist verbatim in any prior experiment. This file freezes that integer
-//   reformulation as the BATCH ORACLE; the only acceptable change is a
-//   reviewed git commit. The structural BATCH property — a single pass over
-//   the WHOLE corpus before any IDF² value can be queried — is preserved.
-//
-// FORMULA
+// FORMULA (frozen)
+// ----------------
 //   df[t] = #{ d : t ∈ tokens(d) }
-//   idf2(t) = (max(ilog2(N / max(df[t], 1)), 1))²       (all u32/u64)
+//   idf2(t) = (max(ilog2(N / max(df[t], 1)), 1))²       (all u32 / u64)
 //
-// PUBLIC API
-//   build_batch(token_sets) -> BatchIdf
+// LINEAGE
+// -------
+//   originals/e78_idf2.rs              float-based IDF / IDF²-weighted scoring
+//   originals/e82_idf2_per_bit.rs      per-bit-position integer IDF²
+// E93 introduces a per-TOKEN integer reformulation because (a) the project
+// constraint forbids floating-point arithmetic (rules out E78 verbatim) and
+// (b) document representations are 3-gram FNV-1a hash sets, so the "per bit
+// position" semantics from E82 do not apply. The originals are kept under
+// `originals/` for traceability.
+//
+// ROLE
+// ----
+// This file is the FROZEN BATCH ORACLE. It is `#[path]`-included into the
+// binary and called by `assert_equivalence`. Any change to this file
+// changes the test target — equivalence cannot drift silently.
 // =============================================================================
 
 use std::collections::HashMap;
@@ -39,7 +32,6 @@ pub struct BatchIdf {
 }
 
 /// BATCH IDF² — requires the entire corpus up-front.
-/// `corpus_token_sets[i]` is the deduplicated u64 token set for document i.
 pub fn build_batch(corpus_token_sets: &[Vec<u64>]) -> BatchIdf {
     let n = corpus_token_sets.len() as u32;
     let mut df: HashMap<u64, u32> = HashMap::new();
