@@ -354,12 +354,10 @@ impl Tier1Model {
 // 分類: test root と各プロトタイプの popcount(test_root XOR proto) が小さい方に。
 
 struct Tier2Model {
-    /// 7 seeds 全部の bit-majority プロトタイプ (分類に使用)
-    pass_protos: [u64; N_SEEDS],
-    fail_protos: [u64; N_SEEDS],
-    /// seed 0 の XOR 集約 (E91 互換、stdout/result.md 表示専用)
-    pass_proto_xor: u64,
-    fail_proto_xor: u64,
+    /// pass class root XOR 集約プロトタイプ (E91 派生・分類&表示)
+    pass_proto: u64,
+    /// fail class root XOR 集約プロトタイプ
+    fail_proto: u64,
 }
 
 fn bit_majority_proto(profs: &[&DepthProfile]) -> u64 {
@@ -379,32 +377,19 @@ fn bit_majority_proto(profs: &[&DepthProfile]) -> u64 {
 }
 
 impl Tier2Model {
-    fn fit(
-        train_pass_per_seed: &[Vec<&DepthProfile>],
-        train_fail_per_seed: &[Vec<&DepthProfile>],
-    ) -> Self {
-        let mut pass_protos = [0u64; N_SEEDS];
-        let mut fail_protos = [0u64; N_SEEDS];
-        for s in 0..N_SEEDS {
-            pass_protos[s] = bit_majority_proto(&train_pass_per_seed[s]);
-            fail_protos[s] = bit_majority_proto(&train_fail_per_seed[s]);
-        }
+    /// 仕様 (Step 4): train pass の root を XOR 集約 → pass プロトタイプ。fail 同様。
+    /// seed 0 のみ使用 (E91 互換、stdout の "prototype (64-bit)" マーカー対象)。
+    fn fit(train_pass: &[&DepthProfile], train_fail: &[&DepthProfile]) -> Self {
         Tier2Model {
-            pass_protos,
-            fail_protos,
-            pass_proto_xor: train_pass_per_seed[0].iter().fold(0u64, |a, p| a ^ p.root),
-            fail_proto_xor: train_fail_per_seed[0].iter().fold(0u64, |a, p| a ^ p.root),
+            pass_proto: train_pass.iter().fold(0u64, |a, p| a ^ p.root),
+            fail_proto: train_fail.iter().fold(0u64, |a, p| a ^ p.root),
         }
     }
-    /// 7 seeds でそれぞれ NN 分類し、多数決を取る。
-    fn predict(&self, test_per_seed: &[&DepthProfile]) -> u8 {
-        let mut ones = 0usize;
-        for s in 0..N_SEEDS {
-            let dp = (test_per_seed[s].root ^ self.pass_protos[s]).count_ones();
-            let df = (test_per_seed[s].root ^ self.fail_protos[s]).count_ones();
-            if dp > df { ones += 1; }
-        }
-        if ones * 2 >= N_SEEDS { 1 } else { 0 }
+    /// test root と各プロトタイプの popcount(XOR) Hamming 距離が小さい方に分類。
+    fn predict(&self, profile: &DepthProfile) -> u8 {
+        let dp = (profile.root ^ self.pass_proto).count_ones();
+        let df = (profile.root ^ self.fail_proto).count_ones();
+        if dp <= df { 0 } else { 1 }
     }
 }
 
@@ -941,13 +926,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // T1: seed 0 のみ使用
         let t1 = Tier1Model::fit(&train_pass_per_seed[0], &train_fail_per_seed[0]);
-        // T2: 7 seeds bit-majority プロトタイプを per-seed NN し多数決
-        let t2 = Tier2Model::fit(&train_pass_per_seed, &train_fail_per_seed);
+        // T2: seed 0 の root XOR 集約プロトタイプ Hamming NN (E91 派生)
+        let t2 = Tier2Model::fit(&train_pass_per_seed[0], &train_fail_per_seed[0]);
         if fold == 0 {
-            // 表示は E91 互換の XOR 集約プロトタイプ ("prototype (64-bit)" マーカー用)。
-            // 分類は bit-majority プロトタイプを使用する (Tier2Model::predict 内)。
-            pass_proto_seed0_f0 = t2.pass_proto_xor;
-            fail_proto_seed0_f0 = t2.fail_proto_xor;
+            pass_proto_seed0_f0 = t2.pass_proto;
+            fail_proto_seed0_f0 = t2.fail_proto;
         }
         // T3: 7 seeds 全部
         let t3 = Tier3Model::fit(&train_pass_per_seed, &train_fail_per_seed);
@@ -959,17 +942,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut labels   = Vec::with_capacity(test_idx.len() * 2);
 
         for ti in 0..test_idx.len() {
-            // pass test sample
             preds_t1.push(t1.predict(test_pass_per_seed[0][ti]));
+            preds_t2.push(t2.predict(test_pass_per_seed[0][ti]));
             let per_seed_p: Vec<&DepthProfile> = (0..N_SEEDS).map(|s| test_pass_per_seed[s][ti]).collect();
-            preds_t2.push(t2.predict(&per_seed_p));
             preds_t3.push(t3.predict(&per_seed_p));
             labels.push(0u8);
         }
         for ti in 0..test_idx.len() {
             preds_t1.push(t1.predict(test_fail_per_seed[0][ti]));
+            preds_t2.push(t2.predict(test_fail_per_seed[0][ti]));
             let per_seed_f: Vec<&DepthProfile> = (0..N_SEEDS).map(|s| test_fail_per_seed[s][ti]).collect();
-            preds_t2.push(t2.predict(&per_seed_f));
             preds_t3.push(t3.predict(&per_seed_f));
             labels.push(1u8);
         }
