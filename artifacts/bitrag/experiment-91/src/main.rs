@@ -373,7 +373,7 @@ impl DepthProfile {
 /// profiles から [criterion][depth] の mean grid を返す。
 fn mean_grid_cd(profiles: &[DepthProfile]) -> [[u64; DEPTH_P1]; N_CRITERIA] {
     let n = profiles.len().max(1) as u64;
-    let mut grid = [[0u64; 9]; N_CRITERIA];
+    let mut grid = [[0u64; DEPTH_P1]; N_CRITERIA];
     for c in 0..N_CRITERIA {
         for d in 0..=DEPTH {
             let sum: u64 = profiles.iter().map(|p| p.crit[c][d]).sum();
@@ -706,14 +706,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("  [OK] PSR×10={} >= threshold={}: degree-10 GOLD 品質検証 PASS", psr10, GOLD_PSR_MIN_X10);
     }
 
-    // 次数 15 (truncated to 1023 bits for comparison): tap=0x4001 (x^15+x^14+1 相当)
-    // primitive poly for GF(2^15): {15,14,1} → feedback taps at positions 0 and 13
-    let m15 = m_seq_n(15, 0x4001, GOLD_L);
-    // GOLD family from degree-15: decimation d=15 (gcd(15, 32767) must be 1 for full seq,
-    // but for truncated seq we just use it as a pseudo-sequence)
-    let gold15 = gold_seq_n(&m15, 15);
+    // 次数 63 (truncated to 1023 bits for comparison): tap=0x1B (GF(2^63) primitive の近似)
+    // 完全系列長 = 2^63-1 は実行不可なため先頭 1023 bit を使用 (PSR 品質は低下するが関数の汎用性を示す)
+    let m63 = m_seq_n(63, 0x1B, GOLD_L);
+    // GOLD: decimation d=5, gcd(5, truncated_1023) ≈ gcd(5,1023)=1 → pseudo-GOLD
+    let gold15 = gold_seq_n(&m63, 5);
     let (peak15, sl15, psr15) = autocorr_psr_x10(&gold15);
-    println!("  degree=15 (trunc to {}, tap=0x4001): peak={} sl_max={} PSR×10={}", GOLD_L, peak15, sl15, psr15);
+    println!("  degree=63 (trunc to {}, tap=0x1B): peak={} sl_max={} PSR×10={}", GOLD_L, peak15, sl15, psr15);
 
     // 次数 31 (truncated to 1023 bits): tap=0x09 (同一 tap、次数だけ変える)
     // known primitive poly candidates for GF(2^31): 0x09 works for many degrees
@@ -911,13 +910,18 @@ fn build_result_md(
 | 次数 | tap_poly | 長さ | peak | sidelobe_max | PSR×10 |
 |------|---------|------|------|-------------|-------|
 | 10 (完全系列) | 0x09 | 1023 | {peak10} | {sl10} | {psr10} |
-| 15 (先頭1023bit) | 0x4001 | 1023 | {peak15} | {sl15} | {psr15} |
+| 63 (先頭1023bit) | 0x1B | 1023 | {peak15} | {sl15} | {psr15} |
 | 31 (先頭1023bit) | 0x09 | 1023 | {peak31} | {sl31} | {psr31} |
 
 次数10完全系列の PSR×10 = {psr10}: 理論値 = peak(1023) / sidelobe(1) × 10 = 10230 が上界。
-truncated 系列 (次数15/31) は 3 値性が崩れ PSR が低下する (符号空間の収縮)。
+truncated 系列 (次数63/31) は 3 値性が崩れ PSR が低下する (符号空間の収縮)。  
+m_seq_n は degree 2..=63 をサポートし、63 bit LFSR (u64 状態) まで実装済み。
 
 ## グリーディ決定木 (深度×基準 最良ペア選択, seed G0)
+
+**注記**: 分割選択は pass/fail の深度×基準平均値の差 (separation) を最大化する近似手法であり、
+厳密な per-depth 情報利得最小化 (ID3/C4.5 方式) ではない。整数演算のみで float 禁止制約を維持する
+ための代替実装であり、precision/recall トレードオフを separation で代理計算している。
 
 | 項目 | 値 |
 |------|-----|
