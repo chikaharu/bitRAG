@@ -860,7 +860,7 @@ fn write_result_md(eq_idf_n: usize, eq_xcorr_n: usize, vocab: usize,
 
     s.push_str("\n## 設計上の核心\n");
     s.push_str("- IDF² の incremental 化は df の HashMap 加算のみ → 完全加法的 (O(|tokens|) per file)\n");
-    s.push_str("- XCORR の incremental 化は popcount(fp ⊕ rotl(fp,k)) の per-shift 加算 → O(64) per file\n");
+    s.push_str("- XCORR の incremental 化は bit_count[64] + total_pop の加法的更新 → finalize() で xcorr[k] = total_pop + N·popcount(rotl(proto,k)) − 2·Σ_{b∈P_k} bit_count[b] を一発計算 (O(64) per file)\n");
     s.push_str("- 全演算が整数 → batch と incremental が浮動小数誤差なしで bit 一致 (証明: assert_eq! + E78 fix-oracle トラジェクトリ完全一致)\n");
 
     fs::write(format!("{RESULTS_DIR}/result.md"), s)
@@ -928,13 +928,19 @@ fn main() {
     assert!(mismatched * 100 <= tol_threshold,
         "E93 FATAL: rustc/manifest disagreement {mismatched}/{n_obs} > 1% tolerance");
     // Same tolerance for the per-class rates:
-    let pass_miss = (pass_total - pass_ok) as u64;
-    let fail_miss = (fail_total - fail_fail) as u64;
-    assert!(pass_miss * 100 <= (pass_total as u64) * 7,
-        "E93 FATAL: pass-class agreement {}/{pass_total} below 93% (manifest tolerance)", pass_ok);
-    assert!(fail_miss * 100 <= (fail_total as u64) * 5,
-        "E93 FATAL: fail-class agreement {}/{fail_total} below 95% (manifest tolerance)", fail_fail);
-    println!("  manifest tolerance: PASS (mismatch={mismatched}/{n_obs} ≤ 1%; pass≥93%, fail≥95%)");
+    // ±1% bounds around manifest-expected pass=93.5% and fail=98.0%.
+    // Integer encoding (×1000 to avoid float):
+    //   pass : 92.5% ≤ pass_ok/pass_total ≤ 94.5%
+    //   fail : 97.0% ≤ fail_fail/fail_total ≤ 99.0%
+    let pass_x1000 = (pass_ok as u64) * 1000 / (pass_total as u64);
+    let fail_x1000 = (fail_fail as u64) * 1000 / (fail_total as u64);
+    assert!(pass_x1000 >= 925 && pass_x1000 <= 945,
+        "E93 FATAL: pass-class {}/{} = {}.{}% outside ±1% of 93.5%",
+        pass_ok, pass_total, pass_x1000 / 10, pass_x1000 % 10);
+    assert!(fail_x1000 >= 970 && fail_x1000 <= 990,
+        "E93 FATAL: fail-class {}/{} = {}.{}% outside ±1% of 98.0%",
+        fail_fail, fail_total, fail_x1000 / 10, fail_x1000 % 10);
+    println!("  manifest tolerance: PASS (mismatch={mismatched}/{n_obs} ≤ 1%; pass∈[92.5,94.5]%, fail∈[97.0,99.0]%)");
 
     println!("\n[Step 6] E78 fix-oracle 5 files re-run with incremental ranking ...");
     let t_oracle = Instant::now();
