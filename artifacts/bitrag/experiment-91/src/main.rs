@@ -711,8 +711,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let m63 = m_seq_n(63, 0x1B, GOLD_L);
     // GOLD: decimation d=5, gcd(5, truncated_1023) ≈ gcd(5,1023)=1 → pseudo-GOLD
     let gold63 = gold_seq_n(&m63, 5);
-    let (peak15, sl15, psr15) = autocorr_psr_x10(&gold63);
-    println!("  degree=63 (trunc to {}, tap=0x1B): peak={} sl_max={} PSR×10={}", GOLD_L, peak15, sl15, psr15);
+    let (peak63, sl63, psr63) = autocorr_psr_x10(&gold63);
+    println!("  degree=63 (trunc to {}, tap=0x1B): peak={} sl_max={} PSR×10={}", GOLD_L, peak63, sl63, psr63);
 
     // 次数 31 (truncated to 1023 bits): tap=0x09 (同一 tap、次数だけ変える)
     // known primitive poly candidates for GF(2^31): 0x09 works for many degrees
@@ -723,9 +723,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // popcount 検証: {-1,+1} → 和 = peak - 2*(負の個数)
     let neg10 = gold_i32.iter().filter(|&&v| v < 0).count();
-    let neg15 = gold63.iter().filter(|&&v| v < 0).count();
+    let neg63 = gold63.iter().filter(|&&v| v < 0).count();
     let neg31 = gold31.iter().filter(|&&v| v < 0).count();
-    println!("  popcount({{-1}}): d10={} d15={} d31={}", neg10, neg15, neg31);
+    println!("  popcount({{-1}}): d10={} d63={} d31={}", neg10, neg63, neg31);
 
     // ── Step 2: データセット読み込み ────────────────────────────────────────
     println!("[Step 2] データセット読み込み ({} pass, {} fail)...", N_FILES, N_FILES);
@@ -761,8 +761,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fail_grid0 = mean_grid_cd(&all_fail[0]);
     let (best_depth, best_crit, bpm, bfm, thresh, pil) =
         greedy_best_split(&pass_grid0, &fail_grid0);
-    println!("  最良分割: depth=d{} criterion={}", best_depth, CRIT_LABELS[best_crit]);
+    println!("  最良分割 (global stump): depth=d{} criterion={}", best_depth, CRIT_LABELS[best_crit]);
     println!("  pass_mean={} fail_mean={} thresh={} pass_is_larger={}", bpm, bfm, thresh, pil);
+
+    // 深度別 最良基準 (per-depth greedy selection):
+    // 各深度 d で独立に最大 separation を与える基準を選ぶ。
+    // 分類器自体は global stump を使用するが、ここでは各深度の優位基準を可視化する。
+    println!("  --- per-depth best criterion ---");
+    let mut per_depth_best: Vec<(usize, u64)> = vec![(0, 0); DEPTH_P1];
+    for d in 0..=DEPTH {
+        let mut best_c = 0usize;
+        let mut best_sep = 0u64;
+        for c in 0..N_CRITERIA {
+            let pm  = pass_grid0[c][d];
+            let fm  = fail_grid0[c][d];
+            let sep = if pm > fm { pm - fm } else { fm - pm };
+            if sep > best_sep { best_sep = sep; best_c = c; }
+        }
+        per_depth_best[d] = (best_c, best_sep);
+        println!("    d{}: {} (sep={})", d, CRIT_LABELS[best_c], best_sep);
+    }
 
     // ── Step 5: ランダムフォレスト (7 GOLD seed) ──────────────────────────────
     println!("[Step 5] ランダムフォレスト (7 seed)...");
@@ -837,7 +855,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &pass_syndromes, &fail_syndromes,
         pass_root_xor, fail_root_xor, prototype_hamming,
         peak10, sl10, psr10,
-        peak15, sl15, psr15,
+        peak63, sl63, psr63,
         peak31, sl31, psr31,
     );
     let md_path = format!("{}/result.md", OUT_DIR);
@@ -862,7 +880,7 @@ fn build_result_md(
     pass_syns: &[u32], fail_syns: &[u32],
     pass_root: u64, fail_root: u64, proto_hamming: u32,
     peak10: i64, sl10: i64, psr10: i64,
-    peak15: i64, sl15: i64, psr15: i64,
+    peak63: i64, sl63: i64, psr63: i64,
     peak31: i64, sl31: i64, psr31: i64,
 ) -> String {
     let seed_rows: String = seed_accs.iter().enumerate()
@@ -910,7 +928,7 @@ fn build_result_md(
 | 次数 | tap_poly | 長さ | peak | sidelobe_max | PSR×10 |
 |------|---------|------|------|-------------|-------|
 | 10 (完全系列) | 0x09 | 1023 | {peak10} | {sl10} | {psr10} |
-| 63 (先頭1023bit) | 0x1B | 1023 | {peak15} | {sl15} | {psr15} |
+| 63 (先頭1023bit) | 0x1B | 1023 | {peak63} | {sl63} | {psr63} |
 | 31 (先頭1023bit) | 0x09 | 1023 | {peak31} | {sl31} | {psr31} |
 
 次数10完全系列の PSR×10 = {psr10}: 理論値 = peak(1023) / sidelobe(1) × 10 = 10230 が上界。
