@@ -1,0 +1,11 @@
+[package]
+name = "experiment-112"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "e112_token_diff"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
