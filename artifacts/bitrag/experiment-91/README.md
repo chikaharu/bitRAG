@@ -5,15 +5,20 @@ GOLD 系列 + XOR バタフライ集約 + 整数化分類器による pass/fail 
 
 ## ビルドと実行
 
+**重要**: 実行はワークスペースルートから行う。データセットパスが相対パスで `artifacts/bitrag/dataset-rustc-ui/` を指すため、
+`experiment-91` ディレクトリに `cd` した状態で実行するとパスが解決されない。
+
 ```bash
-cd artifacts/bitrag/experiment-91
-cargo run --release
+# ワークスペースルートで実行
+cargo build --manifest-path artifacts/bitrag/experiment-91/Cargo.toml --release
+artifacts/bitrag/experiment-91/target/release/e91_cgbt
 ```
 
-または事前ビルド済みバイナリを直接実行する場合：
+または `pnpm` 経由でビルド後に実行する場合：
 
 ```bash
-artifacts/bitrag/experiment-91/target/release/e91_cgbt
+cargo build --manifest-path artifacts/bitrag/experiment-91/Cargo.toml --release && \
+  artifacts/bitrag/experiment-91/target/release/e91_cgbt
 ```
 
 データセット `artifacts/bitrag/dataset-rustc-ui/` の `pass/` 20件・`fail/` 20件を読み込む。
