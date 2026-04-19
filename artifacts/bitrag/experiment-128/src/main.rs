@@ -142,6 +142,43 @@ fn tokens_window(toks: &[Tok], n: u32) -> Vec<u16> {
     out
 }
 
+// ============ E128 v4: 環状 (cyclic) token window ============
+//
+// ユーザ要求: 環状トークンウィンドウサイズ 2..32, skip=1
+//   末尾 → 先頭に wrap、全 token が同じ回数 window に含まれる
+//   出力長は常に N (toks.len()), N < win でも循環で win 個取れる
+fn tokens_cyclic_window(toks: &[Tok], win: usize) -> Vec<u16> {
+    if toks.is_empty() { return Vec::new(); }
+    let n = toks.len();
+    let mut out = Vec::with_capacity(n);
+    for start in 0..n {
+        let mut buf = Vec::with_capacity(win * 4);
+        for k in 0..win {
+            let idx = (start + k) % n; // wrap-around
+            buf.extend_from_slice(&tok4(&toks[idx]));
+        }
+        out.push(nhm_u16(&buf));
+    }
+    out
+}
+
+// 環状 u16 配列 window (親配列を再 hash する用)
+fn u16_cyclic_window(arr: &[u16], win: usize) -> Vec<u16> {
+    if arr.is_empty() { return Vec::new(); }
+    let n = arr.len();
+    let mut out = Vec::with_capacity(n);
+    for start in 0..n {
+        let mut buf = Vec::with_capacity(win * 2);
+        for k in 0..win {
+            let idx = (start + k) % n;
+            let b = arr[idx].to_le_bytes();
+            buf.push(b[0]); buf.push(b[1]);
+        }
+        out.push(nhm_u16(&buf));
+    }
+    out
+}
+
 // ============ DAG 集約 (本実験の中核) ============
 //
 // scale 1 hash 列 → 各 scale を生成 (3 方式)
@@ -506,6 +543,91 @@ fn main() {
                 let mut hs: Vec<u16> = Vec::new();
                 for x in t { if x.kind == 3 { hs.extend(string_inner_dyadic(&x.inner, &[1, 2, 3])); } }
                 vec![bloom_of(&s1), bloom_of(&dfp), bloom_of(&hs)]
+            })),
+        // ============ E128 v4: ユーザ提案統合 ============
+        // リーフ完全グラフ + 環状 window {2,4,8,16,32} + skip=1 + 親配列→ハッシュ(小配列)
+        ("◇LFP-cyc: リーフ層を環状 window {2,4,8,16,32} の完全グラフ (10 pairs)",
+            Box::new(|t: &[Tok]| {
+                let wins = [2usize, 4, 8, 16, 32];
+                let layers: Vec<Vec<u16>> = wins.iter().map(|&w| tokens_cyclic_window(t, w)).collect();
+                let mut all: Vec<u16> = Vec::new();
+                for l in &layers { all.extend_from_slice(l); }
+                for i in 0..layers.len() {
+                    for j in (i + 1)..layers.len() {
+                        if layers[i].is_empty() || layers[j].is_empty() { continue; }
+                        all.extend(pair_combine(&layers[i], &layers[j]));
+                    }
+                }
+                vec![bloom_of(&all)]
+            })),
+        ("◇LFP-cyc-2ch: リーフ完全グラフ + scale 1 (2ch)",
+            Box::new(|t: &[Tok]| {
+                let wins = [2usize, 4, 8, 16, 32];
+                let layers: Vec<Vec<u16>> = wins.iter().map(|&w| tokens_cyclic_window(t, w)).collect();
+                let mut all: Vec<u16> = Vec::new();
+                for l in &layers { all.extend_from_slice(l); }
+                for i in 0..layers.len() {
+                    for j in (i + 1)..layers.len() {
+                        if layers[i].is_empty() || layers[j].is_empty() { continue; }
+                        all.extend(pair_combine(&layers[i], &layers[j]));
+                    }
+                }
+                vec![bloom_of(&tokens_window(t, 1)), bloom_of(&all)]
+            })),
+        // 親階層: 親配列 (= リーフ層 hash 列) → ハッシュ (小配列 win=4) で再 hash
+        // → 親 hash 列を生成 → 親同士もリーフ完全グラフ
+        ("◇LFP-2層: リーフ完全グラフ + 親 (環状 win=4 で hash) 完全グラフ",
+            Box::new(|t: &[Tok]| {
+                let wins = [2usize, 4, 8, 16, 32];
+                let leaf_layers: Vec<Vec<u16>> = wins.iter().map(|&w| tokens_cyclic_window(t, w)).collect();
+                // 親層: 各リーフ層を環状 win=4 で再 hash 化
+                let parent_layers: Vec<Vec<u16>> = leaf_layers.iter()
+                    .map(|l| u16_cyclic_window(l, 4)).collect();
+                let mut all: Vec<u16> = Vec::new();
+                // リーフ単独
+                for l in &leaf_layers { all.extend_from_slice(l); }
+                // リーフ完全グラフ
+                for i in 0..leaf_layers.len() {
+                    for j in (i + 1)..leaf_layers.len() {
+                        if leaf_layers[i].is_empty() || leaf_layers[j].is_empty() { continue; }
+                        all.extend(pair_combine(&leaf_layers[i], &leaf_layers[j]));
+                    }
+                }
+                // 親単独
+                for p in &parent_layers { all.extend_from_slice(p); }
+                // 親完全グラフ
+                for i in 0..parent_layers.len() {
+                    for j in (i + 1)..parent_layers.len() {
+                        if parent_layers[i].is_empty() || parent_layers[j].is_empty() { continue; }
+                        all.extend(pair_combine(&parent_layers[i], &parent_layers[j]));
+                    }
+                }
+                vec![bloom_of(&all)]
+            })),
+        ("★★★C5: 3ch (scale 1 + リーフ完全グラフ + 親完全グラフ)",
+            Box::new(|t: &[Tok]| {
+                let s1 = tokens_window(t, 1);
+                let wins = [2usize, 4, 8, 16, 32];
+                let leaf_layers: Vec<Vec<u16>> = wins.iter().map(|&w| tokens_cyclic_window(t, w)).collect();
+                let parent_layers: Vec<Vec<u16>> = leaf_layers.iter()
+                    .map(|l| u16_cyclic_window(l, 4)).collect();
+                let mut leaf_all: Vec<u16> = Vec::new();
+                for l in &leaf_layers { leaf_all.extend_from_slice(l); }
+                for i in 0..leaf_layers.len() {
+                    for j in (i + 1)..leaf_layers.len() {
+                        if leaf_layers[i].is_empty() || leaf_layers[j].is_empty() { continue; }
+                        leaf_all.extend(pair_combine(&leaf_layers[i], &leaf_layers[j]));
+                    }
+                }
+                let mut parent_all: Vec<u16> = Vec::new();
+                for p in &parent_layers { parent_all.extend_from_slice(p); }
+                for i in 0..parent_layers.len() {
+                    for j in (i + 1)..parent_layers.len() {
+                        if parent_layers[i].is_empty() || parent_layers[j].is_empty() { continue; }
+                        parent_all.extend(pair_combine(&parent_layers[i], &parent_layers[j]));
+                    }
+                }
+                vec![bloom_of(&s1), bloom_of(&leaf_all), bloom_of(&parent_all)]
             })),
     ];
 
