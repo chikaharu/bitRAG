@@ -1,0 +1,12 @@
+[package]
+name = "experiment-145"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "e145"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
