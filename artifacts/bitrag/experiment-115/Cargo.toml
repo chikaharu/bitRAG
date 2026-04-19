@@ -35,6 +35,10 @@ path = "src/bin/matrix.rs"
 name = "e115_xcorr_ext"
 path = "src/bin/xcorr_ext.rs"
 
+[[bin]]
+name = "e115_ngram_sweep"
+path = "src/bin/ngram_sweep.rs"
+
 [profile.release]
 opt-level = 3
 lto = "thin"
