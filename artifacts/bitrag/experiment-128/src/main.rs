@@ -1,0 +1,488 @@
+// ---- E128: string × dyadic + DAG 親子拡張 ----
+//
+// 2 つの新提案を統合:
+//   (1) string token を内部 byte 列で dyadic 展開 (E126 string 0.214 の深掘り)
+//   (2) Merkle 木 → DAG 拡張 (親に祖父からの skip-edge 追加 / 多重 stride union)
+//
+// E125 二分木 Merkle:
+//   scale n+1[i] = NHM(scale_n[i] || scale_n[i+1])    ← 子 2 つ → 親 1 つ
+//
+// DAG 拡張 (本実験):
+//   方式 D1: 祖父 skip-edge   scale n+1[i] = NHM(scale_n[i] || scale_n[i+1] || scale_{n-1}[2i])
+//   方式 D2: 多重 stride       scale n を stride 1, 2, 4 で union (1 token が複数 window 経由)
+//   方式 D3: cross-scale XOR   scale 1 hash を全 scale fp に直接 XOR で寄与
+//
+// E125 木 vs E128 DAG vs string × dyadic を比較
+
+use std::io::Write as IoWr;
+use std::time::Instant;
+
+fn nhm(data: &[u8]) -> (u8, u8) {
+    let len = data.len() as u8;
+    let mut mat = [
+        [len, len.wrapping_mul(3), len.wrapping_mul(7), len.wrapping_mul(11)],
+        [len.wrapping_mul(5), len.wrapping_mul(13), len.wrapping_mul(17), len.wrapping_mul(19)],
+    ];
+    for (i, &b) in data.iter().enumerate() {
+        let col = i % 4;
+        let r0 = (col as u32) + 1;
+        let r1 = ((col + 2) as u32 % 4) + 1;
+        mat[0][col] = mat[0][col].wrapping_add(b).rotate_left(r0) ^ b;
+        mat[1][col] ^= b;
+        mat[1][col] = mat[1][col].wrapping_add(mat[0][col]).rotate_left(r1);
+    }
+    for _ in 0..2 {
+        for col in 0..4usize {
+            let nc = (col + 1) % 4;
+            let nc2 = (col + 2) % 4;
+            mat[0][col] = mat[0][col].wrapping_add(mat[0][nc]).rotate_left((col as u32) + 1) ^ mat[1][nc2];
+            mat[1][col] = mat[1][col].wrapping_add(mat[0][col]).rotate_left(((col + 2) as u32 % 4) + 1) ^ mat[0][nc];
+        }
+    }
+    let lo = mat[0][0] ^ mat[0][1] ^ mat[0][2] ^ mat[0][3];
+    let hi = mat[1][0] ^ mat[1][1] ^ mat[1][2] ^ mat[1][3];
+    (hi, lo)
+}
+fn nhm_u16(d: &[u8]) -> u16 { let (h, l) = nhm(d); ((h as u16) << 8) | (l as u16) }
+
+// ============ tokenizer (string 内部 bytes も保持) ============
+#[derive(Clone, Debug)]
+struct Tok {
+    kind: u8,           // 0=ident 1=number 2=punct 3=string
+    hash: u16,          // E126 互換: 全体の NHM16
+    inner: Vec<u8>,     // string の内部 bytes (引用符除く), 他は空
+}
+
+fn tokenize(src: &[u8]) -> Vec<Tok> {
+    let mut out = Vec::with_capacity(src.len() / 3);
+    let mut i = 0;
+    while i < src.len() {
+        let b = src[i];
+        if b.is_ascii_whitespace() { i += 1; continue; }
+        if b == b'/' && i + 1 < src.len() && src[i + 1] == b'/' {
+            while i < src.len() && src[i] != b'\n' { i += 1; } continue;
+        }
+        if b == b'/' && i + 1 < src.len() && src[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < src.len() && !(src[i] == b'*' && src[i + 1] == b'/') { i += 1; }
+            i = (i + 2).min(src.len()); continue;
+        }
+        if b == b'"' || b == b'\'' {
+            let q = b; let s = i; i += 1;
+            let inner_lo = i;
+            while i < src.len() {
+                if src[i] == b'\\' && i + 1 < src.len() { i += 2; continue; }
+                if src[i] == q { break; }
+                i += 1;
+            }
+            let inner_hi = i;
+            if i < src.len() { i += 1; } // skip closing quote
+            let whole = &src[s..i];
+            let inner = src[inner_lo..inner_hi].to_vec();
+            out.push(Tok { kind: 3, hash: nhm_u16(whole), inner }); continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let s = i;
+            while i < src.len() && (src[i].is_ascii_alphanumeric() || src[i] == b'_') { i += 1; }
+            out.push(Tok { kind: 0, hash: nhm_u16(&src[s..i]), inner: Vec::new() }); continue;
+        }
+        if b.is_ascii_digit() {
+            let s = i;
+            while i < src.len() && (src[i].is_ascii_alphanumeric() || src[i] == b'.' || src[i] == b'_') { i += 1; }
+            out.push(Tok { kind: 1, hash: nhm_u16(&src[s..i]), inner: Vec::new() }); continue;
+        }
+        out.push(Tok { kind: 2, hash: b as u16, inner: Vec::new() }); i += 1;
+    }
+    out
+}
+
+fn tok4(t: &Tok) -> [u8; 4] {
+    [t.kind, 0, ((t.hash >> 8) & 0xFF) as u8, (t.hash & 0xFF) as u8]
+}
+
+// ============ string 内部 dyadic ============
+//
+// 各 string の内部 byte 列に対して scale n=1..K で window=2^n, skip=2^(n-1)
+// で hash 列を生成。短い string (len < window) は内部全体で 1 hash。
+
+fn string_inner_dyadic(inner: &[u8], scales: &[u32]) -> Vec<u16> {
+    let mut out = Vec::new();
+    if inner.is_empty() { return out; }
+    if inner.len() < 4 {
+        // 短すぎる: 全体を 1 hash に
+        out.push(nhm_u16(inner));
+        return out;
+    }
+    for &n in scales {
+        let win = 1usize << n;
+        let step = (1usize << (n - 1)).max(1);
+        if inner.len() < win {
+            // 内部全体 1 hash として scale 寄与
+            out.push(nhm_u16(inner));
+            continue;
+        }
+        let mut i = 0;
+        while i + win <= inner.len() {
+            out.push(nhm_u16(&inner[i..i + win]));
+            i += step;
+        }
+    }
+    out
+}
+
+// ============ token 列 dyadic (E125 互換) ============
+fn tokens_window(toks: &[Tok], n: u32) -> Vec<u16> {
+    let win = 1usize << n;
+    let step = (1usize << (n - 1)).max(1);
+    if toks.len() < win { return Vec::new(); }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + win <= toks.len() {
+        let mut buf = Vec::with_capacity(win * 4);
+        for k in 0..win { buf.extend_from_slice(&tok4(&toks[i + k])); }
+        out.push(nhm_u16(&buf));
+        i += step;
+    }
+    out
+}
+
+// ============ DAG 集約 (本実験の中核) ============
+//
+// scale 1 hash 列 → 各 scale を生成 (3 方式)
+
+// 方式 T (Tree, baseline E125): 二分木 Merkle
+fn merkle_tree(s1: &[u16], target: u32) -> Vec<u16> {
+    if target == 1 { return s1.to_vec(); }
+    let mut cur = s1.to_vec();
+    for _ in 2..=target {
+        if cur.len() < 2 { return Vec::new(); }
+        let mut next = Vec::with_capacity(cur.len() - 1);
+        for i in 0..cur.len() - 1 {
+            let a = cur[i].to_le_bytes(); let b = cur[i + 1].to_le_bytes();
+            next.push(nhm_u16(&[a[0], a[1], b[0], b[1]]));
+        }
+        cur = next;
+    }
+    cur
+}
+
+// 方式 D1: 祖父 skip-edge (scale n+1[i] = NHM(child[i] || child[i+1] || grand[2i]))
+// 各 scale で 1 つ前の scale (= 祖父 = 2 段下) もマージ
+fn merkle_dag_skip(s1: &[u16], target: u32) -> Vec<u16> {
+    if target == 1 { return s1.to_vec(); }
+    let mut layers: Vec<Vec<u16>> = vec![s1.to_vec()];
+    for sc in 2..=target {
+        let prev = &layers[layers.len() - 1];
+        if prev.len() < 2 { layers.push(Vec::new()); continue; }
+        let grand = if layers.len() >= 2 { &layers[layers.len() - 2] } else { prev };
+        let mut next = Vec::with_capacity(prev.len() - 1);
+        for i in 0..prev.len() - 1 {
+            let a = prev[i].to_le_bytes(); let b = prev[i + 1].to_le_bytes();
+            // 祖父 hash 1 つ (位置 2i, 範囲外なら最終要素)
+            let g_idx = if grand.len() == 0 { 0 } else { (2 * i).min(grand.len() - 1) };
+            let g = if grand.is_empty() { [0u8; 2] } else { grand[g_idx].to_le_bytes() };
+            next.push(nhm_u16(&[a[0], a[1], b[0], b[1], g[0], g[1]]));
+        }
+        layers.push(next);
+        let _ = sc;
+    }
+    layers.into_iter().last().unwrap_or_default()
+}
+
+// 方式 D2: 多重 stride union (scale n を stride 1, 2, 4 で全部生成して union)
+// Merkle 木とは別に、scale 1 を作るときに stride を変えて多経路 hash 列を作る
+fn tokens_window_multi_stride(toks: &[Tok], n: u32) -> Vec<u16> {
+    let win = 1usize << n;
+    if toks.len() < win { return Vec::new(); }
+    let mut out = Vec::new();
+    // 3 つの stride: full overlap (1), half (win/2), quarter (win/4)
+    let strides: Vec<usize> = vec![1, (win / 2).max(1), (win / 4).max(1)];
+    use std::collections::HashSet;
+    let mut seen: HashSet<usize> = HashSet::new();
+    for &step in &strides {
+        if !seen.insert(step) { continue; }
+        let mut i = 0;
+        while i + win <= toks.len() {
+            let mut buf = Vec::with_capacity(win * 4);
+            for k in 0..win { buf.extend_from_slice(&tok4(&toks[i + k])); }
+            out.push(nhm_u16(&buf));
+            i += step;
+        }
+    }
+    out
+}
+
+// ============ bloom & score ============
+fn bloom_of(hashes: &[u16]) -> [u64; 4] {
+    let mut bits = [0u64; 4];
+    for &h in hashes {
+        let hi = (h >> 8) as usize;
+        let lo = (h & 0xFF) as usize;
+        bits[hi / 64] |= 1u64 << (hi % 64);
+        bits[lo / 64] |= 1u64 << (lo % 64);
+        for n in [(h >> 12) & 0xF, (h >> 8) & 0xF, (h >> 4) & 0xF, h & 0xF] {
+            let bit = ((n as u64).wrapping_mul(0x9e37) & 255) as usize;
+            bits[bit / 64] |= 1u64 << (bit % 64);
+        }
+    }
+    bits
+}
+
+fn score256(a: &[u64; 4], b: &[u64; 4]) -> u32 {
+    let mut s = 0u32; for k in 0..4 { s += (!(a[k] ^ b[k])).count_ones(); } s
+}
+
+fn list_rs(dir: &str, limit: usize) -> Vec<std::path::PathBuf> {
+    let mut v: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|s| s.to_str()) == Some("rs") { v.push(p); }
+        }
+    }
+    v.sort(); v.truncate(limit); v
+}
+
+fn eval_method<F>(halves: &Vec<(usize, &[Tok], &[Tok])>, fp: F) -> (f64, f64, usize)
+where F: Fn(&[Tok]) -> Vec<[u64;4]> {
+    let pre: Vec<(Vec<[u64;4]>, Vec<[u64;4]>)> = halves.iter()
+        .map(|(_, a, b)| (fp(a), fp(b))).collect();
+    let mut h1 = 0; let mut h5 = 0; let mut tot = 0;
+    for (qi, (qfp, _)) in pre.iter().enumerate() {
+        if halves[qi].1.len() < 2 { continue; }
+        let mut scs: Vec<(u32, usize)> = pre.iter().enumerate()
+            .filter(|(ci, _)| halves[*ci].2.len() >= 2)
+            .map(|(ci, (_, cfp))| {
+                let mut s = 0u32;
+                for k in 0..qfp.len() { s += score256(&qfp[k], &cfp[k]); }
+                (s, ci)
+            }).collect();
+        scs.sort_by(|a, b| b.0.cmp(&a.0));
+        tot += 1;
+        if !scs.is_empty() && scs[0].1 == qi { h1 += 1; }
+        if scs.iter().take(5).any(|x| x.1 == qi) { h5 += 1; }
+    }
+    let f = |x: usize| if tot == 0 { 0.0 } else { x as f64 / tot as f64 };
+    (f(h1), f(h5), tot)
+}
+
+fn main() {
+    println!("=== E128-STRING-DAG-OUT-START ===");
+    println!("# E128: string × dyadic + DAG 親子拡張 (Merkle 木 → DAG)");
+    println!();
+    println!("2 つの提案を統合:");
+    println!("  (1) string token の内部 byte 列 dyadic で 1 string → 多特徴");
+    println!("  (2) Merkle 木 → DAG (親に祖父 skip-edge / 多重 stride union)");
+    println!();
+
+    let dir = "artifacts/bitrag/dataset-rustc-ui/pass";
+    let files = list_rs(dir, 200);
+    let mut tokens_per: Vec<Vec<Tok>> = Vec::new();
+    for p in &files {
+        let b = std::fs::read(p).unwrap_or_default();
+        tokens_per.push(tokenize(&b));
+    }
+    println!("コーパス: {} files, 平均 token/file: {:.1}",
+        files.len(), tokens_per.iter().map(|t| t.len()).sum::<usize>() as f64 / files.len() as f64);
+    println!();
+
+    // ---------- Part S: string 統計 ----------
+    println!("## Part S: string token の長さ分布と内部構造");
+    println!();
+    let mut all_strings: Vec<Vec<u8>> = Vec::new();
+    for t in &tokens_per {
+        for x in t { if x.kind == 3 { all_strings.push(x.inner.clone()); } }
+    }
+    let mut buckets = [0usize; 7]; // 0, 1-3, 4-7, 8-15, 16-31, 32-63, 64+
+    for s in &all_strings {
+        let l = s.len();
+        let b = if l == 0 { 0 } else if l <= 3 { 1 } else if l <= 7 { 2 }
+                else if l <= 15 { 3 } else if l <= 31 { 4 } else if l <= 63 { 5 } else { 6 };
+        buckets[b] += 1;
+    }
+    let labels = ["0", "1-3", "4-7", "8-15", "16-31", "32-63", "64+"];
+    println!("| 長さ | 数 | 割合 |");
+    println!("|------|---:|----:|");
+    for (i, &c) in buckets.iter().enumerate() {
+        let r = c as f64 / all_strings.len().max(1) as f64;
+        println!("| {} | {} | {:.3} |", labels[i], c, r);
+    }
+    println!();
+    println!("総 string 数: {}, 平均/file: {:.2}", all_strings.len(), all_strings.len() as f64 / files.len() as f64);
+    use std::collections::HashSet;
+    let unique: HashSet<&Vec<u8>> = all_strings.iter().collect();
+    println!("ユニーク string: {} ({:.3})", unique.len(), unique.len() as f64 / all_strings.len().max(1) as f64);
+    println!();
+    // 「scale n 適用可能 string 率」
+    println!("| scale n | window | inner.len ≥ window の string | 割合 |");
+    println!("|---------|--------|--------------------------------|------|");
+    for n in 1u32..=6 {
+        let win = 1usize << n;
+        let app = all_strings.iter().filter(|s| s.len() >= win).count();
+        let r = app as f64 / all_strings.len().max(1) as f64;
+        println!("| {} | {} | {} | {:.3} |", n, win, app, r);
+    }
+    println!();
+
+    // ---------- Part A: 自己マッチ (前半→後半 top-1) で全方式比較 ----------
+    println!("## Part A: 自己マッチ (前半 → 後半 top-1)");
+    println!();
+    let halves: Vec<(usize, &[Tok], &[Tok])> = tokens_per.iter().enumerate()
+        .map(|(i, t)| { let m = t.len() / 2; (i, &t[..m], &t[m..]) }).collect();
+
+    // 方式定義
+    let methods: Vec<(&str, Box<dyn Fn(&[Tok]) -> Vec<[u64;4]>>)> = vec![
+        // baseline (E125-E127 から)
+        ("B0: token scale 1 単独 (E125 best)",
+            Box::new(|t: &[Tok]| vec![bloom_of(&tokens_window(t, 1))])),
+        ("B1: token Merkle 木 scale {1..4}",
+            Box::new(|t: &[Tok]| {
+                let s1 = tokens_window(t, 1);
+                let mut all: Vec<u16> = s1.clone();
+                for n in 2..=4 { all.extend(merkle_tree(&s1, n)); }
+                vec![bloom_of(&all)]
+            })),
+        // string 内部 dyadic 系
+        ("S0: string 内部 全体 1 hash (E126 互換)",
+            Box::new(|t: &[Tok]| {
+                let mut hs: Vec<u16> = Vec::new();
+                for x in t { if x.kind == 3 { hs.push(nhm_u16(&x.inner)); } }
+                vec![bloom_of(&hs)]
+            })),
+        ("S1: string 内部 dyadic scale {1}",
+            Box::new(|t: &[Tok]| {
+                let mut hs: Vec<u16> = Vec::new();
+                for x in t { if x.kind == 3 { hs.extend(string_inner_dyadic(&x.inner, &[1])); } }
+                vec![bloom_of(&hs)]
+            })),
+        ("S2: string 内部 dyadic scale {1,2,3}",
+            Box::new(|t: &[Tok]| {
+                let mut hs: Vec<u16> = Vec::new();
+                for x in t { if x.kind == 3 { hs.extend(string_inner_dyadic(&x.inner, &[1, 2, 3])); } }
+                vec![bloom_of(&hs)]
+            })),
+        ("S3: string 内部 dyadic scale {1,2,3,4}",
+            Box::new(|t: &[Tok]| {
+                let mut hs: Vec<u16> = Vec::new();
+                for x in t { if x.kind == 3 { hs.extend(string_inner_dyadic(&x.inner, &[1, 2, 3, 4])); } }
+                vec![bloom_of(&hs)]
+            })),
+        // DAG 拡張 (token level)
+        ("D1: token Merkle DAG (祖父 skip-edge) scale {1..4}",
+            Box::new(|t: &[Tok]| {
+                let s1 = tokens_window(t, 1);
+                let mut all: Vec<u16> = s1.clone();
+                for n in 2..=4 { all.extend(merkle_dag_skip(&s1, n)); }
+                vec![bloom_of(&all)]
+            })),
+        ("D2: token 多重 stride scale 1 (stride 1,2,4)",
+            Box::new(|t: &[Tok]| vec![bloom_of(&tokens_window_multi_stride(t, 1))])),
+        ("D2b: token 多重 stride scale {1,2,3}",
+            Box::new(|t: &[Tok]| {
+                let mut all = Vec::new();
+                for n in 1..=3 { all.extend(tokens_window_multi_stride(t, n)); }
+                vec![bloom_of(&all)]
+            })),
+        ("D3: scale 1 cross-XOR + Merkle scale {2,3,4}",
+            Box::new(|t: &[Tok]| {
+                let s1 = tokens_window(t, 1);
+                let mut acc = bloom_of(&s1);
+                for n in 2..=4 {
+                    let m = merkle_tree(&s1, n);
+                    let b = bloom_of(&m);
+                    for k in 0..4 { acc[k] ^= b[k]; }
+                }
+                vec![acc]
+            })),
+        // 統合
+        ("★C1: token scale 1 + string 内部 dyadic {1,2,3} (2ch 独立)",
+            Box::new(|t: &[Tok]| {
+                let mut hs: Vec<u16> = Vec::new();
+                for x in t { if x.kind == 3 { hs.extend(string_inner_dyadic(&x.inner, &[1, 2, 3])); } }
+                vec![bloom_of(&tokens_window(t, 1)), bloom_of(&hs)]
+            })),
+        ("★C2: token DAG (D1) + string 内部 dyadic {1,2,3} (2ch 独立)",
+            Box::new(|t: &[Tok]| {
+                let s1 = tokens_window(t, 1);
+                let mut all: Vec<u16> = s1.clone();
+                for n in 2..=4 { all.extend(merkle_dag_skip(&s1, n)); }
+                let mut hs: Vec<u16> = Vec::new();
+                for x in t { if x.kind == 3 { hs.extend(string_inner_dyadic(&x.inner, &[1, 2, 3])); } }
+                vec![bloom_of(&all), bloom_of(&hs)]
+            })),
+        ("★C3: 3ch (token scale 1, token DAG, string 内部 dyadic)",
+            Box::new(|t: &[Tok]| {
+                let s1 = tokens_window(t, 1);
+                let mut dag: Vec<u16> = s1.clone();
+                for n in 2..=4 { dag.extend(merkle_dag_skip(&s1, n)); }
+                let mut hs: Vec<u16> = Vec::new();
+                for x in t { if x.kind == 3 { hs.extend(string_inner_dyadic(&x.inner, &[1, 2, 3])); } }
+                vec![bloom_of(&s1), bloom_of(&dag), bloom_of(&hs)]
+            })),
+    ];
+
+    println!("| 方式 | top-1 | top-5 | n | hash 計算量 |");
+    println!("|------|------:|------:|--:|-----:|");
+    for (label, f) in &methods {
+        let t0 = Instant::now();
+        let (h1, h5, n) = eval_method(&halves, |t| f(t));
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        // 平均 hash 数測定
+        let avg_h: f64 = tokens_per.iter().map(|t| {
+            let v = f(t);
+            v.iter().map(|fp| fp.iter().map(|x| x.count_ones() as f64).sum::<f64>()).sum::<f64>()
+        }).sum::<f64>() / tokens_per.len() as f64;
+        println!("| {} | {:.3} | {:.3} | {} | {:.0} ms (avg {:.0} bit) |",
+            label, h1, h5, n, ms, avg_h);
+    }
+    println!();
+
+    // ---------- Part B: DAG vs Tree 直接対決 (token level scale {1..K}) ----------
+    println!("## Part B: DAG vs Tree 直接対決 (scale 集約数を増やしたとき)");
+    println!();
+    println!("scale {{1..K}} で K=1..5 と変えて Merkle 木 vs DAG (祖父 skip-edge) を対決");
+    println!();
+    println!("| K (scale 上限) | Tree top-1 | DAG top-1 | Δ |");
+    println!("|---------|-----:|-----:|----:|");
+    for max_k in 1u32..=5 {
+        let (tree_h, _, _) = eval_method(&halves, |t| {
+            let s1 = tokens_window(t, 1);
+            let mut all: Vec<u16> = s1.clone();
+            for n in 2..=max_k { all.extend(merkle_tree(&s1, n)); }
+            vec![bloom_of(&all)]
+        });
+        let (dag_h, _, _) = eval_method(&halves, |t| {
+            let s1 = tokens_window(t, 1);
+            let mut all: Vec<u16> = s1.clone();
+            for n in 2..=max_k { all.extend(merkle_dag_skip(&s1, n)); }
+            vec![bloom_of(&all)]
+        });
+        let mark = if dag_h - tree_h > 0.01 { " ★" } else { "" };
+        println!("| {} | {:.3} | {:.3}{} | {:+.3} |", max_k, tree_h, dag_h, mark, dag_h - tree_h);
+    }
+    println!();
+
+    // ---------- Part C: string 内部 dyadic 単独で scale 効果 ----------
+    println!("## Part C: string 内部 dyadic の scale 効果 (1 string → 何 hash 抽出?)");
+    println!();
+    let mut total_hashes_per_scale = vec![(0usize, 0usize); 6]; // (sum, count)
+    for s in &all_strings {
+        if s.is_empty() { continue; }
+        for (idx, &n) in [1u32, 2, 3, 4, 5, 6].iter().enumerate() {
+            let h = string_inner_dyadic(s, &[n]);
+            total_hashes_per_scale[idx].0 += h.len();
+            total_hashes_per_scale[idx].1 += 1;
+        }
+    }
+    println!("| scale | window | 平均 hash/string | 総 hash | 比 vs S0 (=1) |");
+    println!("|-------|--------|------------------:|--------:|--------------:|");
+    for (idx, (sum, cnt)) in total_hashes_per_scale.iter().enumerate() {
+        let n = idx + 1;
+        let avg = *sum as f64 / (*cnt).max(1) as f64;
+        println!("| {} | {} | {:.2} | {} | {:.1}× |", n, 1 << n, avg, sum, avg);
+    }
+    println!();
+
+    println!("=== E128-STRING-DAG-OUT-END ===");
+    let _ = std::io::stdout().flush();
+}
