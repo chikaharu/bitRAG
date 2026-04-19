@@ -23,6 +23,10 @@ path = "src/bin/xcorr_block.rs"
 name = "e115_circulant"
 path = "src/bin/circulant.rs"
 
+[[bin]]
+name = "e115_circ_models"
+path = "src/bin/circ_models.rs"
+
 [profile.release]
 opt-level = 3
 lto = "thin"
