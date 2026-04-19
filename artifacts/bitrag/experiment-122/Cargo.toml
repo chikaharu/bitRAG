@@ -1,0 +1,12 @@
+[package]
+name = "experiment-122"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "e122_recursive_nibble"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
