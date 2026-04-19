@@ -247,6 +247,46 @@ fn main() {
     }
     println!("\nIDF²>0 の bit 数: {} / {}", idf_nz, NBITS);
 
+    // ─── カウンタ分布 (per-class)
+    println!("\n## カウンタ分布 (counter[b] = クラス c で bit b が立った件数)");
+    println!("| lang | n | max | mean | median | =0 bit | 1-9 | 10-49 | 50-99 | 100+ | top-5 値 |");
+    println!("|------|---|-----|------|--------|--------|-----|-------|-------|------|----------|");
+    for c in 0..n_class {
+        let m = &models[c];
+        let cnt = &m.counter;
+        let n_s = m.total_samples;
+        let max = *cnt.iter().max().unwrap_or(&0);
+        let mean = cnt.iter().sum::<u32>() as f64 / NBITS as f64;
+        let mut sorted: Vec<u32> = cnt.clone();
+        sorted.sort_unstable();
+        let median = sorted[NBITS/2];
+        let zero    = cnt.iter().filter(|&&v| v == 0).count();
+        let b_1_9   = cnt.iter().filter(|&&v| (1..10).contains(&v)).count();
+        let b_10_49 = cnt.iter().filter(|&&v| (10..50).contains(&v)).count();
+        let b_50_99 = cnt.iter().filter(|&&v| (50..100).contains(&v)).count();
+        let b_100   = cnt.iter().filter(|&&v| v >= 100).count();
+        let top5: Vec<String> = sorted.iter().rev().take(5).map(|v| v.to_string()).collect();
+        println!("| {} | {} | {} | {:.1} | {} | {} | {} | {} | {} | {} | [{}] |",
+            cnames[c], n_s, max, mean, median, zero, b_1_9, b_10_49, b_50_99, b_100, top5.join(","));
+    }
+
+    // ─── 飽和率: counter[b] / total_samples (per-bit 占有率)
+    println!("\n## 占有率 = counter[b] / total_samples の分布");
+    println!("| lang | =0% | 1-25% | 25-50% | 50-75% | 75-99% | =100% (全件出現) |");
+    println!("|------|-----|-------|--------|--------|--------|------------------|");
+    for c in 0..n_class {
+        let m = &models[c];
+        let n_s = m.total_samples.max(1) as f64;
+        let p: Vec<f64> = m.counter.iter().map(|&v| v as f64 / n_s).collect();
+        let z   = p.iter().filter(|&&v| v == 0.0).count();
+        let p1  = p.iter().filter(|&&v| v > 0.0   && v < 0.25).count();
+        let p2  = p.iter().filter(|&&v| v >= 0.25 && v < 0.50).count();
+        let p3  = p.iter().filter(|&&v| v >= 0.50 && v < 0.75).count();
+        let p4  = p.iter().filter(|&&v| v >= 0.75 && v < 1.00).count();
+        let p5  = p.iter().filter(|&&v| v >= 1.0).count();
+        println!("| {} | {} | {} | {} | {} | {} | {} |", cnames[c], z, p1, p2, p3, p4, p5);
+    }
+
     let t1 = Instant::now();
     let mut tr_ok = 0usize;
     for &i in &tr { if predict(&x[i], &aggs, &idf2, &totals) == y[i] { tr_ok += 1; } }
