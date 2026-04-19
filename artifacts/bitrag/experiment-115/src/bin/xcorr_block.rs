@@ -26,9 +26,8 @@ use std::io::Write;
 const NW: usize = 16;
 const NBITS: usize = NW * 64;
 const N_GRAM: usize = 4;
-// BLOCK_CAP: 8u = 2^8-1 = 255 のはずだが、データが小さく clone が起きないため
-// "n=6" 解釈で 2^6-1 = 63 を採用 (u8 の範囲に収まる、clone を実証可能)
-const BLOCK_CAP: u8 = 63;
+// hyperparameter なし: いずれかのセルが u8 飽和 (255) した瞬間に clone
+// = 「これ以上情報を載せられない」を u8 自身に判定させる、自然な data-driven trigger
 const DATASET: &str = "artifacts/bitrag/experiment-115/dataset";
 const OUT_DIR: &str = "artifacts/bitrag/experiment-115/results";
 const LANGS: &[(&str,&str)] = &[
@@ -107,16 +106,31 @@ fn idf2_table(samples: &[[u64; NW]], idx: &[usize]) -> Vec<u32> {
     idf2
 }
 
-// ─── ブロック行列モデル
+// ─── ブロック行列モデル (clone trigger = u8 自然飽和)
 struct ClassModel {
     blocks: Vec<[u8; NBITS]>,    // u8 ブロック列
-    block_count: Vec<u8>,         // 各ブロック内のサンプル数
+    block_count: Vec<u32>,        // 各ブロック内のサンプル数 (情報用、clone判定には使わない)
     total_samples: u32,
 }
 impl ClassModel {
-    fn new() -> Self { Self { blocks: vec![[0u8; NBITS]], block_count: vec![0u8], total_samples: 0 } }
-    /// サンプル追加: 現ブロックに per-bit +1 (saturating)、count が CAP に達したら clone
+    fn new() -> Self { Self { blocks: vec![[0u8; NBITS]], block_count: vec![0u32], total_samples: 0 } }
+    /// サンプル追加:
+    ///   1. 現ブロックの何セルかが既に 255 飽和なら、追記しても情報損失 → 先に clone
+    ///   2. その後、現 (新規/既存) ブロックに per-bit +1
+    /// clone 条件は「u8 が次の +1 を吸収できなくなった」= 完全 data-driven
     fn add(&mut self, bs: &[u64; NW]) {
+        // 1) 現ブロックで「これから +1 する bit」のいずれかが既に 255 ならば clone
+        let last = self.blocks.len() - 1;
+        let mut needs_clone = false;
+        for b in 0..NBITS {
+            if (bs[b/64] >> (b%64)) & 1 == 1 && self.blocks[last][b] == u8::MAX {
+                needs_clone = true; break;
+            }
+        }
+        if needs_clone {
+            self.blocks.push([0u8; NBITS]);
+            self.block_count.push(0);
+        }
         let last = self.blocks.len() - 1;
         let blk = &mut self.blocks[last];
         for b in 0..NBITS {
@@ -124,13 +138,8 @@ impl ClassModel {
                 blk[b] = blk[b].saturating_add(1);
             }
         }
-        self.block_count[last] = self.block_count[last].saturating_add(1);
+        self.block_count[last] += 1;
         self.total_samples += 1;
-        if self.block_count[last] >= BLOCK_CAP {
-            // clone: 新規空ブロックを push
-            self.blocks.push([0u8; NBITS]);
-            self.block_count.push(0);
-        }
     }
     /// 集約: 全ブロック合算 → u32[NBITS]
     fn aggregate(&self) -> Vec<u32> {
@@ -224,7 +233,7 @@ fn main() {
 
     let (x, y) = load();
     let n = x.len();
-    println!("総 {} 件, NBITS={}, BLOCK_CAP={}, 言語数={}", n, NBITS, BLOCK_CAP, n_class);
+    println!("総 {} 件, NBITS={}, clone trigger=u8 自然飽和 (hyperparameter なし), 言語数={}", n, NBITS, n_class);
 
     // ─── (a) 静的 80/20
     let (tr, te) = split(n, 4, 5, 0xBEEF);
@@ -236,13 +245,14 @@ fn main() {
     let train_ms = t0.elapsed().as_millis();
 
     let idf_nz = idf2.iter().filter(|&&v| v > 0).count();
-    println!("\n## ブロック割当 (clone 状況)");
-    println!("| lang | samples | blocks | 最終ブロック使用 |");
-    println!("|------|---------|--------|------------------|");
+    println!("\n## ブロック割当 (clone 状況, trigger=u8飽和)");
+    println!("| lang | samples | blocks | block毎件数 | 最終max値 |");
+    println!("|------|---------|--------|-------------|-----------|");
     for c in 0..n_class {
         let m = &models[c];
-        let last = *m.block_count.last().unwrap();
-        println!("| {} | {} | {} | {}/255 |", cnames[c], m.total_samples, m.blocks.len(), last);
+        let counts: Vec<String> = m.block_count.iter().map(|v| v.to_string()).collect();
+        let last_max = m.blocks.last().unwrap().iter().max().copied().unwrap_or(0);
+        println!("| {} | {} | {} | [{}] | {} |", cnames[c], m.total_samples, m.blocks.len(), counts.join(","), last_max);
     }
     println!("\nIDF²>0 の bit 数: {} / {}", idf_nz, NBITS);
 
@@ -354,17 +364,20 @@ fn main() {
     let mut md = String::new();
     md.push_str("# E115-XCORR-BLOCK — XCORR + IDF² × u8 ブロック行列 × clone\n\n");
     md.push_str("**モデル**:\n");
-    md.push_str("- u8 ブロック (1024 byte/block)、255 サンプルで clone (新規空ブロック push)\n");
+    md.push_str("- u8 ブロック (1024 byte/block)\n");
+    md.push_str("- **clone trigger**: 「+1 しようとする bit のセルが既に 255 飽和」 → clone (新規空ブロック push)\n");
+    md.push_str("- = u8 自身が「もう吸収できない」と教えるまでブロックを使い切る、完全 data-driven\n");
+    md.push_str("- hyperparameter なし (BLOCK_CAP 廃止)\n");
     md.push_str("- 学習: 各 sample の bit b → block[b] += 1 (saturating u8)\n");
-    md.push_str("- 予測: argmax_c Σ_b IDF²[b] · x[b] · (Σ_block agg_c[b]) / total_c\n");
-    md.push_str("- 純整数 (saturating add, popcount, XOR, ilog2)\n\n");
+    md.push_str("- 予測: argmax_c Σ_b IDF²[b] · x[b] · (Σ_block agg_c[b]) / total_c\n\n");
     md.push_str(&format!("## 静的 80/20\n\n- 学習: {} ms\n- 予測: {} μs (787 samples)\n- テスト精度: **{:.4}** ({}/{})\n- 学習精度: {:.4} ({}/{})\n\n",
         train_ms, pred_us, te_ok as f32/te.len() as f32, te_ok, te.len(), tr_ok as f32/tr.len() as f32, tr_ok, tr.len()));
-    md.push_str("## ブロック構成 (静的 80/20 学習後)\n\n| lang | samples | blocks | 最終ブロック使用 |\n|------|---------|--------|------------------|\n");
+    md.push_str("## ブロック構成 (静的 80/20 学習後)\n\n| lang | samples | blocks | block毎件数 | 最終max値 |\n|------|---------|--------|-------------|-----------|\n");
     for c in 0..n_class {
         let m = &models[c];
-        let last = *m.block_count.last().unwrap_or(&0);
-        md.push_str(&format!("| {} | {} | {} | {}/255 |\n", cnames[c], m.total_samples, m.blocks.len(), last));
+        let counts: Vec<String> = m.block_count.iter().map(|v| v.to_string()).collect();
+        let last_max = m.blocks.last().unwrap().iter().max().copied().unwrap_or(0);
+        md.push_str(&format!("| {} | {} | {} | [{}] | {} |\n", cnames[c], m.total_samples, m.blocks.len(), counts.join(","), last_max));
     }
     md.push_str("\n## 混同行列 (静的)\n\n| true \\ pred |");
     for c in &cnames { md.push_str(&format!(" {} |", c)); }
