@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 
 const NGRAM: usize = 4;
+const NGRAM_SWEEP: &[usize] = &[2, 4, 8, 16];
 const FNV_OFFSET: u64 = 0xcbf29ce484222325;
 const FNV_PRIME: u64 = 0x100000001b3;
 
@@ -247,14 +248,22 @@ fn trim(s: &[u8]) -> &[u8] {
 // ---- fingerprint construction ----
 fn finalize_fingerprints(leaves: &mut [Leaf]) {
     for l in leaves.iter_mut() {
-        l.fp = compute_fp(l);
+        l.fp = compute_fp(l, NGRAM);
     }
 }
 
-fn compute_fp(l: &Leaf) -> [u64; 16] {
+fn recompute_band0(leaves: &mut [Leaf], ngram: usize) {
+    for l in leaves.iter_mut() {
+        let mut words = [0u64; 4];
+        bloom_into_n(&l.content, &mut words, ngram);
+        for k in 0..4 { l.fp[k] = words[k]; }
+    }
+}
+
+fn compute_fp(l: &Leaf, ngram: usize) -> [u64; 16] {
     let mut fp = [0u64; 16];
-    // band 0: bits [0..256)  → words 0..4   content bloom NGRAM=4
-    bloom_into(&l.content, &mut fp[0..4]);
+    // band 0: bits [0..256)  → words 0..4   content bloom NGRAM
+    bloom_into_n(&l.content, &mut fp[0..4], ngram);
     // band 1: bits [256..512) → words 4..8   child fingerprint XOR
     //   Children are blanked in content for case A2; here we mark by counting 0x00 runs
     //   and rotating-xoring each child position into band1.
@@ -343,10 +352,10 @@ fn compute_fp(l: &Leaf) -> [u64; 16] {
     fp
 }
 
-fn bloom_into(content: &[u8], words: &mut [u64]) {
-    // 256 bit bloom, NGRAM=4 windows, 2 hash functions
-    if content.len() < NGRAM { return; }
-    for w in content.windows(NGRAM) {
+fn bloom_into_n(content: &[u8], words: &mut [u64], ngram: usize) {
+    // 256 bit bloom, n-gram windows, 2 hash functions
+    if content.len() < ngram { return; }
+    for w in content.windows(ngram) {
         let mut h1: u64 = FNV_OFFSET;
         for &b in w { h1 ^= b as u64; h1 = h1.wrapping_mul(FNV_PRIME); }
         let h2 = h1.rotate_left(17).wrapping_mul(0x9e3779b97f4a7c15);
@@ -549,6 +558,88 @@ fn main() {
     }
     println!();
 
-    // save md
+    // ---- Part 2: kind-fixed search ablation ----
+    println!("## Part 2: kind 固定検索 (同 kind に絞った top-1)");
+    println!();
+    println!("評価軸: 完全 path 一致率 / 平均 depth 差 (kind は固定なので 1.0 自明)");
+    println!();
+    println!("| 帯 (kind 固定) | path-hits | path-rate | avg depth diff |");
+    println!("|----------------|-----------|-----------|----------------|");
+    let band_names = ["all 4 帯", "0:content", "1:child", "2:path", "3:ops/struct"];
+    for sel in 0..5 {
+        let mut path_hits = 0usize;
+        let mut depth_sum: i64 = 0;
+        let mut tot = 0usize;
+        for &qi in &indices {
+            let q = &leaves[qi];
+            let mut best: Option<(u32, usize)> = None;
+            for (ci, c) in leaves.iter().enumerate() {
+                if c.file_id == q.file_id { continue; }
+                if c.kind != q.kind { continue; } // kind 固定
+                let s = if sel == 0 {
+                    total_score(&q.fp, &c.fp)
+                } else {
+                    let bs = score_bands(&q.fp, &c.fp);
+                    bs[sel - 1]
+                };
+                if best.map_or(true, |(prev, _)| s > prev) {
+                    best = Some((s, ci));
+                }
+            }
+            if let Some((_, ci)) = best {
+                let c = &leaves[ci];
+                tot += 1;
+                if q.parent_path == c.parent_path { path_hits += 1; }
+                depth_sum += (q.depth as i64 - c.depth as i64).abs();
+            }
+        }
+        let pr = if tot == 0 { 0.0 } else { path_hits as f64 / tot as f64 };
+        let dd = if tot == 0 { 0.0 } else { depth_sum as f64 / tot as f64 };
+        println!("| {} | {} | {:.3} | {:.3} |", band_names[sel], path_hits, pr, dd);
+    }
+    println!();
+
+    // ---- Part 3: NGRAM sweep × leaf (kind-fixed, full 4-band) ----
+    println!("## Part 3: NGRAM スイープ × leaf (kind 固定、全 4 帯使用)");
+    println!();
+    println!("band 0 (content bloom) の NGRAM を変えて再計算、他帯はそのまま");
+    println!();
+    println!("| NGRAM | path-hits | path-rate | avg depth diff |");
+    println!("|-------|-----------|-----------|----------------|");
+    for &ng in NGRAM_SWEEP {
+        recompute_band0(&mut leaves, ng);
+        let mut path_hits = 0usize;
+        let mut depth_sum: i64 = 0;
+        let mut tot = 0usize;
+        for &qi in &indices {
+            let q_fp = leaves[qi].fp;
+            let q_kind = leaves[qi].kind;
+            let q_path = leaves[qi].parent_path.clone();
+            let q_depth = leaves[qi].depth;
+            let q_file = leaves[qi].file_id;
+            let mut best: Option<(u32, usize)> = None;
+            for (ci, c) in leaves.iter().enumerate() {
+                if c.file_id == q_file { continue; }
+                if c.kind != q_kind { continue; }
+                let s = total_score(&q_fp, &c.fp);
+                if best.map_or(true, |(prev, _)| s > prev) {
+                    best = Some((s, ci));
+                }
+            }
+            if let Some((_, ci)) = best {
+                let c = &leaves[ci];
+                tot += 1;
+                if q_path == c.parent_path { path_hits += 1; }
+                depth_sum += (q_depth as i64 - c.depth as i64).abs();
+            }
+        }
+        let pr = if tot == 0 { 0.0 } else { path_hits as f64 / tot as f64 };
+        let dd = if tot == 0 { 0.0 } else { depth_sum as f64 / tot as f64 };
+        println!("| {} | {} | {:.3} | {:.3} |", ng, path_hits, pr, dd);
+    }
+    // restore default NGRAM
+    recompute_band0(&mut leaves, NGRAM);
+    println!();
+
     println!("=== E117-LEAF-OUT-END ===");
 }
