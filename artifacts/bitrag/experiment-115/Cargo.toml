@@ -7,6 +7,10 @@ edition = "2021"
 name = "e115_dtree"
 path = "src/main.rs"
 
+[[bin]]
+name = "e115_prequential"
+path = "src/bin/prequential.rs"
+
 [profile.release]
 opt-level = 3
 lto = "thin"
