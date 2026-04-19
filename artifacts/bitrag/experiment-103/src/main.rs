@@ -12,7 +12,7 @@
 //!   4. Concatenate retrieved snippets in order use → type → fn (deduplicated
 //!      by exact text), append `fn main() {}` if no `main` was retrieved, and
 //!      write the result to `results/synth_<query>.rs`.
-//!   5. Invoke `rustc --edition 2021 --emit=metadata` against the synthesised
+//!   5. Invoke `rustc｡ﾟ(ﾟ´ω`ﾟ)ﾟ｡ﾋﾟｰ --edition 2021 --emit=metadata` against the synthesised
 //!      source and record pass/fail in `results/result.md` /
 //!      `results/synth_log.tsv`.
 
