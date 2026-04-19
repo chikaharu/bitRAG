@@ -47,6 +47,10 @@ path = "src/bin/binary.rs"
 name = "e115_repair_binary"
 path = "src/bin/repair_binary.rs"
 
+[[bin]]
+name = "e115_repair_matrix"
+path = "src/bin/repair_matrix.rs"
+
 [profile.release]
 opt-level = 3
 lto = "thin"
