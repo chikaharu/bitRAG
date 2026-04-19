@@ -1,0 +1,11 @@
+kind,name,pass,err_lines,first_error
+buggy,type-ascription,FAIL,9,"error[E0554]: `#![feature]` may not be used on the stable release channel|"
+buggy,typeid-consistency,FAIL,15,"error[E0463]: can't find crate for `typeid_consistency_aux1`|"
+buggy,type-check-defaults,FAIL,76,"error[E0277]: a value of type `i32` cannot be built from an iterator over elements of type `i32`|"
+buggy,type-unsatisfiable,PASS,0,""
+buggy,verbose,FAIL,14,"error[E0308]: mismatched types|"
+gold,type-ascription,PASS,0,""
+gold,typeid-consistency,FAIL,15,"error[E0463]: can't find crate for `typeid_consistency_aux1`|"
+gold,type-check-defaults,PASS,0,""
+gold,type-unsatisfiable,PASS,0,""
+gold,verbose,PASS,0,""
