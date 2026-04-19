@@ -49,7 +49,7 @@ Thumbs.db
 .local/
 
 # Experiment artifacts (compiled/binary outputs — source .mjs/.md files are tracked)
-artifacts/bitrag/experiment-*/results/
+artifacts/bitrag/experiment-*/results/*
 !artifacts/bitrag/experiment-*/results/*.md
 artifacts/bitrag/experiment-*/target/
 # E48 binary output (source lives in e48/ not experiment-48/)
