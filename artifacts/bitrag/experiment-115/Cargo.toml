@@ -27,6 +27,10 @@ path = "src/bin/circulant.rs"
 name = "e115_circ_models"
 path = "src/bin/circ_models.rs"
 
+[[bin]]
+name = "e115_matrix"
+path = "src/bin/matrix.rs"
+
 [profile.release]
 opt-level = 3
 lto = "thin"
