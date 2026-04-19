@@ -106,14 +106,14 @@ fn tok4(t: &Tok) -> [u8; 4] {
 // で hash 列を生成。短い string (len < window) は内部全体で 1 hash。
 
 fn string_inner_dyadic(inner: &[u8], scales: &[u32]) -> Vec<u16> {
-    // 仕様修正 (architect 指摘): 早期 return を撤廃、各 scale 独立に
-    //   inner.len() >= win なら window 展開
+    // E128 v3 (ユーザ要求): skip=1 固定 (完全 overlap)
+    //   旧 skip=2^(n-1) → 新 skip=1
+    //   inner.len() >= win なら window 展開 (1 byte ずつスライド)
     //   inner.len() <  win なら inner 全体を 1 hash として寄与
     let mut out = Vec::new();
     if inner.is_empty() { return out; }
     for &n in scales {
         let win = 1usize << n;
-        let step = (1usize << (n - 1)).max(1);
         if inner.len() < win {
             out.push(nhm_u16(inner));
             continue;
@@ -121,16 +121,15 @@ fn string_inner_dyadic(inner: &[u8], scales: &[u32]) -> Vec<u16> {
         let mut i = 0;
         while i + win <= inner.len() {
             out.push(nhm_u16(&inner[i..i + win]));
-            i += step;
+            i += 1; // ★ skip=1 固定
         }
     }
     out
 }
 
-// ============ token 列 dyadic (E125 互換) ============
+// ============ token 列 dyadic (E128 v3: skip=1 固定) ============
 fn tokens_window(toks: &[Tok], n: u32) -> Vec<u16> {
     let win = 1usize << n;
-    let step = (1usize << (n - 1)).max(1);
     if toks.len() < win { return Vec::new(); }
     let mut out = Vec::new();
     let mut i = 0;
@@ -138,7 +137,7 @@ fn tokens_window(toks: &[Tok], n: u32) -> Vec<u16> {
         let mut buf = Vec::with_capacity(win * 4);
         for k in 0..win { buf.extend_from_slice(&tok4(&toks[i + k])); }
         out.push(nhm_u16(&buf));
-        i += step;
+        i += 1; // ★ skip=1 固定 (旧 skip=2^(n-1))
     }
     out
 }
