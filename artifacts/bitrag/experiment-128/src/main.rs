@@ -106,18 +106,15 @@ fn tok4(t: &Tok) -> [u8; 4] {
 // で hash 列を生成。短い string (len < window) は内部全体で 1 hash。
 
 fn string_inner_dyadic(inner: &[u8], scales: &[u32]) -> Vec<u16> {
+    // 仕様修正 (architect 指摘): 早期 return を撤廃、各 scale 独立に
+    //   inner.len() >= win なら window 展開
+    //   inner.len() <  win なら inner 全体を 1 hash として寄与
     let mut out = Vec::new();
     if inner.is_empty() { return out; }
-    if inner.len() < 4 {
-        // 短すぎる: 全体を 1 hash に
-        out.push(nhm_u16(inner));
-        return out;
-    }
     for &n in scales {
         let win = 1usize << n;
         let step = (1usize << (n - 1)).max(1);
         if inner.len() < win {
-            // 内部全体 1 hash として scale 寄与
             out.push(nhm_u16(inner));
             continue;
         }
@@ -166,27 +163,90 @@ fn merkle_tree(s1: &[u16], target: u32) -> Vec<u16> {
     cur
 }
 
-// 方式 D1: 祖父 skip-edge (scale n+1[i] = NHM(child[i] || child[i+1] || grand[2i]))
-// 各 scale で 1 つ前の scale (= 祖父 = 2 段下) もマージ
+// 方式 D1: 祖父 skip-edge (修正版 / architect 指摘反映)
+//
+// 修正点:
+//   - sc=2 では祖父が存在しないので Tree と同じ 2 項マージのみ
+//   - sc>=3 でのみ祖父 edge を追加
+//   - g_idx は範囲外なら祖父 edge を入れない (clamping 重複を避ける)
+//
+//   sc>=3: scale n+1[i] = NHM(child[i] || child[i+1] || grand[2*i+1])
+//          祖父 (= scale n-1) の中央寄り位置 2*i+1 を使用、範囲外なら skip
 fn merkle_dag_skip(s1: &[u16], target: u32) -> Vec<u16> {
     if target == 1 { return s1.to_vec(); }
     let mut layers: Vec<Vec<u16>> = vec![s1.to_vec()];
     for sc in 2..=target {
         let prev = &layers[layers.len() - 1];
         if prev.len() < 2 { layers.push(Vec::new()); continue; }
-        let grand = if layers.len() >= 2 { &layers[layers.len() - 2] } else { prev };
         let mut next = Vec::with_capacity(prev.len() - 1);
-        for i in 0..prev.len() - 1 {
-            let a = prev[i].to_le_bytes(); let b = prev[i + 1].to_le_bytes();
-            // 祖父 hash 1 つ (位置 2i, 範囲外なら最終要素)
-            let g_idx = if grand.len() == 0 { 0 } else { (2 * i).min(grand.len() - 1) };
-            let g = if grand.is_empty() { [0u8; 2] } else { grand[g_idx].to_le_bytes() };
-            next.push(nhm_u16(&[a[0], a[1], b[0], b[1], g[0], g[1]]));
+        if sc == 2 || layers.len() < 2 {
+            // 祖父が無い: Tree と同じ 2 項マージ
+            for i in 0..prev.len() - 1 {
+                let a = prev[i].to_le_bytes(); let b = prev[i + 1].to_le_bytes();
+                next.push(nhm_u16(&[a[0], a[1], b[0], b[1]]));
+            }
+        } else {
+            let grand = &layers[layers.len() - 2];
+            for i in 0..prev.len() - 1 {
+                let a = prev[i].to_le_bytes(); let b = prev[i + 1].to_le_bytes();
+                let g_idx = 2 * i + 1;
+                if g_idx < grand.len() {
+                    let g = grand[g_idx].to_le_bytes();
+                    next.push(nhm_u16(&[a[0], a[1], b[0], b[1], g[0], g[1]]));
+                } else {
+                    // 範囲外は祖父 edge 無しの Tree マージ (clamping せず)
+                    next.push(nhm_u16(&[a[0], a[1], b[0], b[1]]));
+                }
+            }
         }
         layers.push(next);
-        let _ = sc;
     }
     layers.into_iter().last().unwrap_or_default()
+}
+
+// ============ 方式 DFP: 全ペア DAG (完全グラフ) ============
+//
+// ユーザ要求: 1→2→3→4 (鎖) でなく {1:2, 1:3, 1:4, 2:3, 2:4, 3:4} (全ペア)
+//
+// scale 1..K の Merkle hash 列を {S_1, S_2, ..., S_K} として、
+// 全 i<j ペアについて pair_combine(S_i, S_j) を生成し union。
+// 線形鎖 (k → k+1) のみだった E125 系を完全グラフに拡張。
+//
+// pair_combine(S_i, S_j):
+//   位置揃えのため、両方の長さの最小値 L = min(|S_i|, |S_j|) を取り、
+//   k=0..L-1 について NHM(S_i[k] || S_j[k]) を生成。
+//   さらに k=0..L-1 について NHM(S_i[k] || S_j[L-1-k]) も生成 (反転 zip)
+//   → 1 ペアあたり 2L 個の cross-scale hash
+
+fn pair_combine(si: &[u16], sj: &[u16]) -> Vec<u16> {
+    let l = si.len().min(sj.len());
+    let mut out = Vec::with_capacity(l * 2);
+    for k in 0..l {
+        let a = si[k].to_le_bytes();
+        let b = sj[k].to_le_bytes();
+        out.push(nhm_u16(&[a[0], a[1], b[0], b[1]]));
+        let br = sj[l - 1 - k].to_le_bytes();
+        out.push(nhm_u16(&[a[0], a[1], br[0], br[1]]));
+    }
+    out
+}
+
+// 全ペア DAG: scale 1..K の Merkle 列を全部生成、全 C(K,2) ペアで union
+fn merkle_full_pair_dag(s1: &[u16], k_max: u32) -> Vec<u16> {
+    // 各 scale の hash 列を生成
+    let mut layers: Vec<Vec<u16>> = Vec::with_capacity(k_max as usize);
+    for sc in 1..=k_max { layers.push(merkle_tree(s1, sc)); }
+    let mut out: Vec<u16> = Vec::new();
+    // 線形鎖 self も入れる (各 scale 単独の hash 列)
+    for layer in &layers { out.extend_from_slice(layer); }
+    // 全 i<j ペア
+    for i in 0..layers.len() {
+        for j in (i + 1)..layers.len() {
+            if layers[i].is_empty() || layers[j].is_empty() { continue; }
+            out.extend(pair_combine(&layers[i], &layers[j]));
+        }
+    }
+    out
 }
 
 // 方式 D2: 多重 stride union (scale n を stride 1, 2, 4 で全部生成して union)
@@ -418,6 +478,35 @@ fn main() {
                 let mut hs: Vec<u16> = Vec::new();
                 for x in t { if x.kind == 3 { hs.extend(string_inner_dyadic(&x.inner, &[1, 2, 3])); } }
                 vec![bloom_of(&s1), bloom_of(&dag), bloom_of(&hs)]
+            })),
+        // 全ペア DAG (完全グラフ) - ユーザ要求
+        ("◆DFP-3: token 全ペア DAG scale {1,2,3} (3 pairs)",
+            Box::new(|t: &[Tok]| {
+                let s1 = tokens_window(t, 1);
+                vec![bloom_of(&merkle_full_pair_dag(&s1, 3))]
+            })),
+        ("◆DFP-4: token 全ペア DAG scale {1..4} (6 pairs)",
+            Box::new(|t: &[Tok]| {
+                let s1 = tokens_window(t, 1);
+                vec![bloom_of(&merkle_full_pair_dag(&s1, 4))]
+            })),
+        ("◆DFP-5: token 全ペア DAG scale {1..5} (10 pairs)",
+            Box::new(|t: &[Tok]| {
+                let s1 = tokens_window(t, 1);
+                vec![bloom_of(&merkle_full_pair_dag(&s1, 5))]
+            })),
+        ("◆DFP-2ch: 全ペア DAG scale {1..4} + scale 1 単独 (2ch)",
+            Box::new(|t: &[Tok]| {
+                let s1 = tokens_window(t, 1);
+                vec![bloom_of(&s1), bloom_of(&merkle_full_pair_dag(&s1, 4))]
+            })),
+        ("★★C4: 3ch (token scale 1, 全ペア DAG {1..4}, string 内部 dyadic)",
+            Box::new(|t: &[Tok]| {
+                let s1 = tokens_window(t, 1);
+                let dfp = merkle_full_pair_dag(&s1, 4);
+                let mut hs: Vec<u16> = Vec::new();
+                for x in t { if x.kind == 3 { hs.extend(string_inner_dyadic(&x.inner, &[1, 2, 3])); } }
+                vec![bloom_of(&s1), bloom_of(&dfp), bloom_of(&hs)]
             })),
     ];
 
