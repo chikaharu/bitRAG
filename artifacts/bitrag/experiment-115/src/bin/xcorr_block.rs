@@ -106,48 +106,39 @@ fn idf2_table(samples: &[[u64; NW]], idx: &[usize]) -> Vec<u32> {
     idf2
 }
 
-// ─── ブロック行列モデル (clone trigger = u8 自然飽和)
+// ─── ブロック行列モデル (★ 上限付カウンター 一時停止: u32 単一カウンタに変更)
+//   - u8 飽和 + clone を bypass
+//   - 単一の Vec<u32> に直接 +1、上限なし
+//   - blocks インタフェースは互換性のため残し、常に「1 ブロック」相当として振る舞う
 struct ClassModel {
-    blocks: Vec<[u8; NBITS]>,    // u8 ブロック列
-    block_count: Vec<u32>,        // 各ブロック内のサンプル数 (情報用、clone判定には使わない)
+    counter: Vec<u32>,            // [NBITS] 直接カウント、無制限
     total_samples: u32,
+    // 互換 API 用 (出力テーブル / clone events で参照される)
+    blocks: Vec<[u8; NBITS]>,     // ダミー: 常に length=1 (空ブロック1個)
+    block_count: Vec<u32>,        // ダミー: [total_samples]
 }
 impl ClassModel {
-    fn new() -> Self { Self { blocks: vec![[0u8; NBITS]], block_count: vec![0u32], total_samples: 0 } }
-    /// サンプル追加:
-    ///   1. 現ブロックの何セルかが既に 255 飽和なら、追記しても情報損失 → 先に clone
-    ///   2. その後、現 (新規/既存) ブロックに per-bit +1
-    /// clone 条件は「u8 が次の +1 を吸収できなくなった」= 完全 data-driven
+    fn new() -> Self {
+        Self {
+            counter: vec![0u32; NBITS],
+            total_samples: 0,
+            blocks: vec![[0u8; NBITS]],
+            block_count: vec![0u32],
+        }
+    }
+    /// サンプル追加: 上限なしで直接 +1 (u8 飽和 / clone トリガーをスキップ)
     fn add(&mut self, bs: &[u64; NW]) {
-        // 1) 現ブロックで「これから +1 する bit」のいずれかが既に 255 ならば clone
-        let last = self.blocks.len() - 1;
-        let mut needs_clone = false;
-        for b in 0..NBITS {
-            if (bs[b/64] >> (b%64)) & 1 == 1 && self.blocks[last][b] == u8::MAX {
-                needs_clone = true; break;
-            }
-        }
-        if needs_clone {
-            self.blocks.push([0u8; NBITS]);
-            self.block_count.push(0);
-        }
-        let last = self.blocks.len() - 1;
-        let blk = &mut self.blocks[last];
         for b in 0..NBITS {
             if (bs[b/64] >> (b%64)) & 1 == 1 {
-                blk[b] = blk[b].saturating_add(1);
+                self.counter[b] += 1;
             }
         }
-        self.block_count[last] += 1;
         self.total_samples += 1;
+        self.block_count[0] = self.total_samples;
     }
-    /// 集約: 全ブロック合算 → u32[NBITS]
+    /// 集約: 直接 counter を返す (無制限 u32)
     fn aggregate(&self) -> Vec<u32> {
-        let mut agg = vec![0u32; NBITS];
-        for blk in &self.blocks {
-            for b in 0..NBITS { agg[b] += blk[b] as u32; }
-        }
-        agg
+        self.counter.clone()
     }
 }
 
@@ -229,7 +220,7 @@ fn main() {
     let n_class = LANGS.len();
 
     println!("=== E115-XCORR-BLOCK-OUT-START ===");
-    println!("# E115-XCORR-BLOCK: XCORR+IDF² × u8 ブロック行列 × clone\n");
+    println!("# E115-XCORR-BLOCK: ★上限付カウンター 一時停止モード (u32 直接カウント)\n");
 
     let (x, y) = load();
     let n = x.len();
@@ -251,7 +242,7 @@ fn main() {
     for c in 0..n_class {
         let m = &models[c];
         let counts: Vec<String> = m.block_count.iter().map(|v| v.to_string()).collect();
-        let last_max = m.blocks.last().unwrap().iter().max().copied().unwrap_or(0);
+        let last_max = m.counter.iter().max().copied().unwrap_or(0);
         println!("| {} | {} | {} | [{}] | {} |", cnames[c], m.total_samples, m.blocks.len(), counts.join(","), last_max);
     }
     println!("\nIDF²>0 の bit 数: {} / {}", idf_nz, NBITS);
@@ -376,7 +367,7 @@ fn main() {
     for c in 0..n_class {
         let m = &models[c];
         let counts: Vec<String> = m.block_count.iter().map(|v| v.to_string()).collect();
-        let last_max = m.blocks.last().unwrap().iter().max().copied().unwrap_or(0);
+        let last_max = m.counter.iter().max().copied().unwrap_or(0);
         md.push_str(&format!("| {} | {} | {} | [{}] | {} |\n", cnames[c], m.total_samples, m.blocks.len(), counts.join(","), last_max));
     }
     md.push_str("\n## 混同行列 (静的)\n\n| true \\ pred |");
