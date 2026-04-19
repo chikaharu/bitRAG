@@ -11,6 +11,10 @@ path = "src/main.rs"
 name = "e115_prequential"
 path = "src/bin/prequential.rs"
 
+[[bin]]
+name = "e115_xnor"
+path = "src/bin/xnor.rs"
+
 [profile.release]
 opt-level = 3
 lto = "thin"
