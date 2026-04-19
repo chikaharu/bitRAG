@@ -1,0 +1,16 @@
+[package]
+name = "experiment-133"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "e133_repair_compile"
+path = "src/main.rs"
+
+[dependencies]
+syn = { version = "2", features = ["full", "parsing"] }
+proc-macro2 = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
