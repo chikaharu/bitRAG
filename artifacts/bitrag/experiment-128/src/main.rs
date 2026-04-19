@@ -1,22 +1,22 @@
-// ---- E128: string × dyadic + DAG 親子拡張 ----
+// ---- E128: string × dyadic + DAG 親子拡張 (統合版) ----
 //
-// 2 つの新提案を統合:
+// 2 つの提案を 1 実験に統合:
 //   (1) string token を内部 byte 列で dyadic 展開 (E126 string 0.214 の深掘り)
-//   (2) Merkle 木 → DAG 拡張 (親に祖父からの skip-edge 追加 / 多重 stride union)
+//        - 1 string → 複数 hash で bloom を密に
+//        - scale {1}, {1,2,3}, {1..4} 各種 + 独立 channel / XOR 1ch を比較
+//   (2) Merkle 木 → DAG 拡張 (親に祖父 skip-edge / 多重 stride union / cross-scale XOR)
+//        - E125 二分木: scale n+1[i] = NHM(scale_n[i] || scale_n[i+1])
+//        - DAG (D1):    scale n+1[i] = NHM(child[i] || child[i+1] || grand[2i])
+//        - 多重 stride: scale n を stride 1, 2, 4 で union
 //
-// E125 二分木 Merkle:
-//   scale n+1[i] = NHM(scale_n[i] || scale_n[i+1])    ← 子 2 つ → 親 1 つ
-//
-// DAG 拡張 (本実験):
-//   方式 D1: 祖父 skip-edge   scale n+1[i] = NHM(scale_n[i] || scale_n[i+1] || scale_{n-1}[2i])
-//   方式 D2: 多重 stride       scale n を stride 1, 2, 4 で union (1 token が複数 window 経由)
-//   方式 D3: cross-scale XOR   scale 1 hash を全 scale fp に直接 XOR で寄与
-//
-// E125 木 vs E128 DAG vs string × dyadic を比較
+// 評価: 200 file 自己マッチ (前半→後半 top-1/top-5)
+// 補助: string 長さ分布 / 文字種統計 / hash 統計 / DAG vs Tree 直接対決 / 確認用 ident 内部
 
 use std::io::Write as IoWr;
 use std::time::Instant;
+use std::collections::HashSet;
 
+// ============ NHM ============
 fn nhm(data: &[u8]) -> (u8, u8) {
     let len = data.len() as u8;
     let mut mat = [
@@ -101,10 +101,8 @@ fn tok4(t: &Tok) -> [u8; 4] {
 }
 
 // ============ string 内部 dyadic ============
-//
 // 各 string の内部 byte 列に対して scale n=1..K で window=2^n, skip=2^(n-1)
 // で hash 列を生成。短い string (len < window) は内部全体で 1 hash。
-
 fn string_inner_dyadic(inner: &[u8], scales: &[u32]) -> Vec<u16> {
     // E128 v3 (ユーザ要求): skip=1 固定 (完全 overlap)
     //   旧 skip=2^(n-1) → 新 skip=1
@@ -123,6 +121,15 @@ fn string_inner_dyadic(inner: &[u8], scales: &[u32]) -> Vec<u16> {
             out.push(nhm_u16(&inner[i..i + win]));
             i += 1; // ★ skip=1 固定
         }
+    }
+    out
+}
+
+// ファイル内全 string token から指定 scale (単独) の hash 列を集約
+fn file_string_hashes(toks: &[Tok], scale: u32) -> Vec<u16> {
+    let mut out = Vec::new();
+    for t in toks.iter().filter(|t| t.kind == 3) {
+        out.extend(string_inner_dyadic(&t.inner, &[scale]));
     }
     out
 }
@@ -385,9 +392,7 @@ fn tokens_window_multi_stride(toks: &[Tok], n: u32) -> Vec<u16> {
     let win = 1usize << n;
     if toks.len() < win { return Vec::new(); }
     let mut out = Vec::new();
-    // 3 つの stride: full overlap (1), half (win/2), quarter (win/4)
     let strides: Vec<usize> = vec![1, (win / 2).max(1), (win / 4).max(1)];
-    use std::collections::HashSet;
     let mut seen: HashSet<usize> = HashSet::new();
     for &step in &strides {
         if !seen.insert(step) { continue; }
@@ -422,6 +427,16 @@ fn score256(a: &[u64; 4], b: &[u64; 4]) -> u32 {
     let mut s = 0u32; for k in 0..4 { s += (!(a[k] ^ b[k])).count_ones(); } s
 }
 
+// kind 別 fp (E126 M6 baseline)
+fn fp_per_kind(toks: &[Tok]) -> [[u64; 4]; 4] {
+    let mut out = [[0u64; 4]; 4];
+    for k in 0..4u8 {
+        let sub: Vec<Tok> = toks.iter().filter(|t| t.kind == k).cloned().collect();
+        out[k as usize] = bloom_of(&tokens_window(&sub, 1));
+    }
+    out
+}
+
 fn list_rs(dir: &str, limit: usize) -> Vec<std::path::PathBuf> {
     let mut v: Vec<std::path::PathBuf> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(dir) {
@@ -434,8 +449,8 @@ fn list_rs(dir: &str, limit: usize) -> Vec<std::path::PathBuf> {
 }
 
 fn eval_method<F>(halves: &Vec<(usize, &[Tok], &[Tok])>, fp: F) -> (f64, f64, usize)
-where F: Fn(&[Tok]) -> Vec<[u64;4]> {
-    let pre: Vec<(Vec<[u64;4]>, Vec<[u64;4]>)> = halves.iter()
+where F: Fn(&[Tok]) -> Vec<[u64; 4]> {
+    let pre: Vec<(Vec<[u64; 4]>, Vec<[u64; 4]>)> = halves.iter()
         .map(|(_, a, b)| (fp(a), fp(b))).collect();
     let mut h1 = 0; let mut h5 = 0; let mut tot = 0;
     for (qi, (qfp, _)) in pre.iter().enumerate() {
@@ -456,9 +471,24 @@ where F: Fn(&[Tok]) -> Vec<[u64;4]> {
     (f(h1), f(h5), tot)
 }
 
+// hash 統計 (distinct 率 / 平均 hash/file)
+fn hash_stats<F>(tokens_per: &[Vec<Tok>], gen_hashes: F) -> (f64, f64)
+where F: Fn(&[Tok]) -> Vec<u16> {
+    let mut all: HashSet<u16> = HashSet::new();
+    let mut total = 0usize;
+    for t in tokens_per {
+        let h = gen_hashes(t);
+        total += h.len();
+        for x in h { all.insert(x); }
+    }
+    let avg = if tokens_per.is_empty() { 0.0 } else { total as f64 / tokens_per.len() as f64 };
+    let distinct_rate = if total == 0 { 0.0 } else { all.len() as f64 / total as f64 };
+    (distinct_rate, avg)
+}
+
 fn main() {
     println!("=== E128-STRING-DAG-OUT-START ===");
-    println!("# E128: string × dyadic + DAG 親子拡張 (Merkle 木 → DAG)");
+    println!("# E128: string × dyadic + DAG 親子拡張 (統合版)");
     println!();
     println!("2 つの提案を統合:");
     println!("  (1) string token の内部 byte 列 dyadic で 1 string → 多特徴");
@@ -472,17 +502,29 @@ fn main() {
         let b = std::fs::read(p).unwrap_or_default();
         tokens_per.push(tokenize(&b));
     }
-    println!("コーパス: {} files, 平均 token/file: {:.1}",
-        files.len(), tokens_per.iter().map(|t| t.len()).sum::<usize>() as f64 / files.len() as f64);
+    let total_tok: usize = tokens_per.iter().map(|t| t.len()).sum();
+    let total_str: usize = tokens_per.iter().map(|t| t.iter().filter(|x| x.kind == 3).count()).sum();
+    println!("コーパス: {} files, 平均 token/file: {:.1}, 平均 string/file: {:.2}",
+        files.len(),
+        total_tok as f64 / files.len() as f64,
+        total_str as f64 / files.len() as f64);
     println!();
 
-    // ---------- Part S: string 統計 ----------
+    // ---------- Part S: string 統計 (長さ分布 + percentile + scale 適用率) ----------
     println!("## Part S: string token の長さ分布と内部構造");
     println!();
     let mut all_strings: Vec<Vec<u8>> = Vec::new();
     for t in &tokens_per {
         for x in t { if x.kind == 3 { all_strings.push(x.inner.clone()); } }
     }
+    let mut lens: Vec<usize> = all_strings.iter().map(|s| s.len()).collect();
+    lens.sort();
+    let pct = |p: f64| -> usize { if lens.is_empty() { 0 } else { lens[((lens.len() - 1) as f64 * p) as usize] } };
+    let mean = if lens.is_empty() { 0.0 } else { lens.iter().sum::<usize>() as f64 / lens.len() as f64 };
+    println!("string 総数 {}: mean={:.1} byte, p50={}, p90={}, p99={}, max={}",
+        lens.len(), mean, pct(0.5), pct(0.9), pct(0.99), lens.last().copied().unwrap_or(0));
+    println!();
+
     let mut buckets = [0usize; 7]; // 0, 1-3, 4-7, 8-15, 16-31, 32-63, 64+
     for s in &all_strings {
         let l = s.len();
@@ -498,12 +540,9 @@ fn main() {
         println!("| {} | {} | {:.3} |", labels[i], c, r);
     }
     println!();
-    println!("総 string 数: {}, 平均/file: {:.2}", all_strings.len(), all_strings.len() as f64 / files.len() as f64);
-    use std::collections::HashSet;
     let unique: HashSet<&Vec<u8>> = all_strings.iter().collect();
     println!("ユニーク string: {} ({:.3})", unique.len(), unique.len() as f64 / all_strings.len().max(1) as f64);
     println!();
-    // 「scale n 適用可能 string 率」
     println!("| scale n | window | inner.len ≥ window の string | 割合 |");
     println!("|---------|--------|--------------------------------|------|");
     for n in 1u32..=6 {
@@ -514,14 +553,64 @@ fn main() {
     }
     println!();
 
+    // ---------- Part T: string 文字種統計 ----------
+    println!("## Part T: string 内部 byte の文字種統計 (定型文 vs 真ユニーク 切り分け)");
+    println!();
+    let mut ascii_print = 0usize;
+    let mut has_digit = 0usize;
+    let mut has_escape = 0usize;
+    let mut all_alpha_space_punct = 0usize;
+    for s in &all_strings {
+        if s.is_empty() { continue; }
+        let body = s.as_slice();
+        let all_ap = body.iter().all(|&b| (32..=126).contains(&b));
+        if all_ap { ascii_print += 1; }
+        if body.iter().any(|&b| b.is_ascii_digit()) { has_digit += 1; }
+        if body.iter().any(|&b| b == b'\\') { has_escape += 1; }
+        let textlike = body.iter().all(|&b| b.is_ascii_alphabetic() || b == b' ' || b == b'.' || b == b',' || b == b'\'' || b == b'!' || b == b'?');
+        if textlike && body.len() >= 4 { all_alpha_space_punct += 1; }
+    }
+    let ns = all_strings.len().max(1);
+    println!("| 属性 | 個数 | 比率 |");
+    println!("|------|-----:|-----:|");
+    println!("| ASCII printable のみ | {} | {:.3} |", ascii_print, ascii_print as f64 / ns as f64);
+    println!("| 数字含む | {} | {:.3} |", has_digit, has_digit as f64 / ns as f64);
+    println!("| escape sequence (\\) 含む | {} | {:.3} |", has_escape, has_escape as f64 / ns as f64);
+    println!("| 文章っぽい (alpha + space + 句読点, len≥4) | {} | {:.3} |", all_alpha_space_punct, all_alpha_space_punct as f64 / ns as f64);
+    println!();
+
+    // ---------- Part H: hash 統計 ----------
+    println!("## Part H: 各 string-internal scale の hash 統計");
+    println!();
+    println!("| 方式 | 平均 hash/file | distinct 率 |");
+    println!("|------|---------------:|------------:|");
+    for n in 1u32..=4 {
+        let (dr, avg) = hash_stats(&tokens_per, |t| file_string_hashes(t, n));
+        println!("| string scale {{{}}} | {:.2} | {:.3} |", n, avg, dr);
+    }
+    let (dr, avg) = hash_stats(&tokens_per, |t| {
+        let mut h = file_string_hashes(t, 1);
+        h.extend(file_string_hashes(t, 2));
+        h.extend(file_string_hashes(t, 3));
+        h
+    });
+    println!("| string scale {{1,2,3}} 集約 | {:.2} | {:.3} |", avg, dr);
+    let (dr, avg) = hash_stats(&tokens_per, |t| tokens_window(t, 1));
+    println!("| token-level scale 1 (E126 比較用) | {:.2} | {:.3} |", avg, dr);
+    let (dr, avg) = hash_stats(&tokens_per, |t| {
+        let sub: Vec<Tok> = t.iter().filter(|x| x.kind == 3).cloned().collect();
+        tokens_window(&sub, 1)
+    });
+    println!("| string-only token-level (E126 M6 string ch) | {:.2} | {:.3} |", avg, dr);
+    println!();
+
     // ---------- Part A: 自己マッチ (前半→後半 top-1) で全方式比較 ----------
-    println!("## Part A: 自己マッチ (前半 → 後半 top-1)");
+    println!("## Part A: 自己マッチ (前半 → 後半 top-1 / top-5)");
     println!();
     let halves: Vec<(usize, &[Tok], &[Tok])> = tokens_per.iter().enumerate()
         .map(|(i, t)| { let m = t.len() / 2; (i, &t[..m], &t[m..]) }).collect();
 
-    // 方式定義
-    let methods: Vec<(&str, Box<dyn Fn(&[Tok]) -> Vec<[u64;4]>>)> = vec![
+    let methods: Vec<(&str, Box<dyn Fn(&[Tok]) -> Vec<[u64; 4]>>)> = vec![
         // baseline (E125-E127 から)
         ("B0: token scale 1 単独 (E125 best)",
             Box::new(|t: &[Tok]| vec![bloom_of(&tokens_window(t, 1))])),
@@ -532,7 +621,12 @@ fn main() {
                 for n in 2..=4 { all.extend(merkle_tree(&s1, n)); }
                 vec![bloom_of(&all)]
             })),
-        // string 内部 dyadic 系
+        ("BD: E126 M6 (kind 別 4ch token-level) baseline",
+            Box::new(|t: &[Tok]| {
+                let p = fp_per_kind(t);
+                vec![p[0], p[1], p[2], p[3]]
+            })),
+        // string 内部 dyadic 系 (single-bloom 集約)
         ("S0: string 内部 全体 1 hash (E126 互換)",
             Box::new(|t: &[Tok]| {
                 let mut hs: Vec<u16> = Vec::new();
@@ -556,6 +650,33 @@ fn main() {
                 let mut hs: Vec<u16> = Vec::new();
                 for x in t { if x.kind == 3 { hs.extend(string_inner_dyadic(&x.inner, &[1, 2, 3, 4])); } }
                 vec![bloom_of(&hs)]
+            })),
+        // string 内部 dyadic: 独立 channel
+        ("S2-3ch: string 内部 scale {1,2,3} 独立 3ch",
+            Box::new(|t: &[Tok]| {
+                (1..=3u32).map(|s| bloom_of(&file_string_hashes(t, s))).collect()
+            })),
+        ("S3-4ch: string 内部 scale {1..4} 独立 4ch",
+            Box::new(|t: &[Tok]| {
+                (1..=4u32).map(|s| bloom_of(&file_string_hashes(t, s))).collect()
+            })),
+        ("S2-XOR: string 内部 scale {1,2,3} XOR 1ch",
+            Box::new(|t: &[Tok]| {
+                let mut acc = [0u64; 4];
+                for s in 1..=3u32 {
+                    let b = bloom_of(&file_string_hashes(t, s));
+                    for k in 0..4 { acc[k] ^= b[k]; }
+                }
+                vec![acc]
+            })),
+        ("S3-XOR: string 内部 scale {1..4} XOR 1ch",
+            Box::new(|t: &[Tok]| {
+                let mut acc = [0u64; 4];
+                for s in 1..=4u32 {
+                    let b = bloom_of(&file_string_hashes(t, s));
+                    for k in 0..4 { acc[k] ^= b[k]; }
+                }
+                vec![acc]
             })),
         // DAG 拡張 (token level)
         ("D1: token Merkle DAG (祖父 skip-edge) scale {1..4}",
@@ -584,7 +705,7 @@ fn main() {
                 }
                 vec![acc]
             })),
-        // 統合
+        // 統合 (string × DAG)
         ("★C1: token scale 1 + string 内部 dyadic {1,2,3} (2ch 独立)",
             Box::new(|t: &[Tok]| {
                 let mut hs: Vec<u16> = Vec::new();
@@ -745,6 +866,17 @@ fn main() {
                 }
                 vec![bloom_of(&s1), bloom_of(&leaf_all), bloom_of(&parent_all)]
             })),
+        ("★C6: M6 4ch + string 内部 s1 (5ch)",
+            Box::new(|t: &[Tok]| {
+                let p = fp_per_kind(t);
+                vec![p[0], p[1], p[2], p[3], bloom_of(&file_string_hashes(t, 1))]
+            })),
+        ("★C7: S2-3ch + token-level scale 1 (4ch)",
+            Box::new(|t: &[Tok]| {
+                let mut v: Vec<[u64; 4]> = (1..=3u32).map(|s| bloom_of(&file_string_hashes(t, s))).collect();
+                v.push(bloom_of(&tokens_window(t, 1)));
+                v
+            })),
     ];
 
     println!("| 方式 | top-1 | top-5 | n | hash 計算量 |");
@@ -753,7 +885,6 @@ fn main() {
         let t0 = Instant::now();
         let (h1, h5, n) = eval_method(&halves, |t| f(t));
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
-        // 平均 hash 数測定
         let avg_h: f64 = tokens_per.iter().map(|t| {
             let v = f(t);
             v.iter().map(|fp| fp.iter().map(|x| x.count_ones() as f64).sum::<f64>()).sum::<f64>()
@@ -763,7 +894,7 @@ fn main() {
     }
     println!();
 
-    // ---------- Part B: DAG vs Tree 直接対決 (token level scale {1..K}) ----------
+    // ---------- Part B: DAG vs Tree 直接対決 ----------
     println!("## Part B: DAG vs Tree 直接対決 (scale 集約数を増やしたとき)");
     println!();
     println!("scale {{1..K}} で K=1..5 と変えて Merkle 木 vs DAG (祖父 skip-edge) を対決");
@@ -791,7 +922,7 @@ fn main() {
     // ---------- Part C: string 内部 dyadic 単独で scale 効果 ----------
     println!("## Part C: string 内部 dyadic の scale 効果 (1 string → 何 hash 抽出?)");
     println!();
-    let mut total_hashes_per_scale = vec![(0usize, 0usize); 6]; // (sum, count)
+    let mut total_hashes_per_scale = vec![(0usize, 0usize); 6];
     for s in &all_strings {
         if s.is_empty() { continue; }
         for (idx, &n) in [1u32, 2, 3, 4, 5, 6].iter().enumerate() {
@@ -800,15 +931,46 @@ fn main() {
             total_hashes_per_scale[idx].1 += 1;
         }
     }
-    println!("| scale | window | 平均 hash/string | 総 hash | 比 vs S0 (=1) |");
-    println!("|-------|--------|------------------:|--------:|--------------:|");
+    println!("| scale | window | 平均 hash/string | 総 hash |");
+    println!("|-------|--------|------------------:|--------:|");
     for (idx, (sum, cnt)) in total_hashes_per_scale.iter().enumerate() {
         let n = idx + 1;
         let avg = *sum as f64 / (*cnt).max(1) as f64;
-        println!("| {} | {} | {:.2} | {} | {:.1}× |", n, 1 << n, avg, sum, avg);
+        println!("| {} | {} | {:.2} | {} |", n, 1 << n, avg, sum);
     }
     println!();
 
+    // ---------- Part X: 確認用 ident にも内部 byte dyadic (本筋外) ----------
+    println!("## Part X: 確認用: ident token にも内部 byte dyadic を試す (本筋外)");
+    println!();
+    fn file_ident_internal_hashes(toks: &[Tok], scale: u32) -> Vec<u16> {
+        let bytes: Vec<u8> = toks.iter().filter(|t| t.kind == 0)
+            .flat_map(|t| vec![((t.hash >> 8) & 0xFF) as u8, (t.hash & 0xFF) as u8])
+            .collect();
+        let win = 1usize << scale;
+        let step = (1usize << (scale - 1)).max(1);
+        if bytes.len() < win { return Vec::new(); }
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i + win <= bytes.len() {
+            out.push(nhm_u16(&bytes[i..i + win]));
+            i += step;
+        }
+        out
+    }
+    let (h1, h5, n) = eval_method(&halves, |t| {
+        vec![bloom_of(&file_ident_internal_hashes(t, 2))]
+    });
+    println!("| ident hash-byte dyadic scale 2 | top-1 {:.3} | top-5 {:.3} | n {} |", h1, h5, n);
+    println!();
+
+    println!("## 総括");
+    println!();
+    println!("- E125/E127 token scale 1 単独: top-1 ~0.225");
+    println!("- E126 M6 (kind 別 4ch baseline): top-1 ~0.34 (報告値)");
+    println!("- 本実験は string × dyadic と DAG 拡張を 1 frame で比較");
+    println!("- 上の Part A 表で C1/C2/C3 の統合 ensemble が天井 0.25 を超えるか確認");
+    println!();
     println!("=== E128-STRING-DAG-OUT-END ===");
     let _ = std::io::stdout().flush();
 }
