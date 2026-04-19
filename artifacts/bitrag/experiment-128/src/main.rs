@@ -142,6 +142,100 @@ fn tokens_window(toks: &[Tok], n: u32) -> Vec<u16> {
     out
 }
 
+// ============ E128 v5: gold 配列 padding ============
+//
+// ユーザ要求: padding に gold 配列
+// 黄金比 constant 0x9e3779b97f4a7c15 (Knuth Φ⁻¹ × 2^64) で Weyl 列を生成
+// 低不一致 (low-discrepancy) で「自分自身 cycle」より多様な padding になる
+//
+// gold_seq(i) は決定論的・整数のみ・float 無し
+const GOLD64: u64 = 0x9e37_79b9_7f4a_7c15;
+
+fn gold_tok(i: usize) -> Tok {
+    let v = ((i as u64).wrapping_add(1)).wrapping_mul(GOLD64);
+    let h = ((v ^ (v >> 32) ^ (v >> 16)) & 0xFFFF) as u16;
+    Tok { kind: 2, hash: h, inner: Vec::new() }
+}
+
+// gold padding 付きの token window: N < win のとき gold で win 個埋める
+// N >= win では通常の skip=1 線形 window
+fn tokens_window_goldpad(toks: &[Tok], n: u32) -> Vec<u16> {
+    let win = 1usize << n;
+    let nlen = toks.len();
+    if nlen == 0 { return Vec::new(); }
+    let mut out = Vec::new();
+    if nlen < win {
+        // file 全体 + gold で win 個確保 (1 hash のみ生成)
+        let mut buf = Vec::with_capacity(win * 4);
+        for k in 0..win {
+            if k < nlen { buf.extend_from_slice(&tok4(&toks[k])); }
+            else { buf.extend_from_slice(&tok4(&gold_tok(k - nlen))); }
+        }
+        out.push(nhm_u16(&buf));
+        return out;
+    }
+    // N >= win: 通常 + 末尾も gold padding でカバー (skip=1 全位置)
+    let mut i = 0;
+    while i + win <= nlen {
+        let mut buf = Vec::with_capacity(win * 4);
+        for k in 0..win { buf.extend_from_slice(&tok4(&toks[i + k])); }
+        out.push(nhm_u16(&buf));
+        i += 1;
+    }
+    // 末尾 padding: i = nlen-win+1 .. nlen-1 まで gold で延長
+    for s in (nlen - win + 1)..nlen {
+        let mut buf = Vec::with_capacity(win * 4);
+        for k in 0..win {
+            let pos = s + k;
+            if pos < nlen { buf.extend_from_slice(&tok4(&toks[pos])); }
+            else { buf.extend_from_slice(&tok4(&gold_tok(pos - nlen))); }
+        }
+        out.push(nhm_u16(&buf));
+    }
+    out
+}
+
+// gold padding 付きの string 内部 byte window
+fn string_inner_goldpad(inner: &[u8], scales: &[u32]) -> Vec<u16> {
+    if inner.is_empty() { return Vec::new(); }
+    let nlen = inner.len();
+    let mut out = Vec::new();
+    for &n in scales {
+        let win = 1usize << n;
+        if nlen < win {
+            let mut buf = Vec::with_capacity(win);
+            for k in 0..win {
+                if k < nlen { buf.push(inner[k]); }
+                else {
+                    let v = ((k - nlen) as u64).wrapping_add(1).wrapping_mul(GOLD64);
+                    buf.push((v >> 56) as u8);
+                }
+            }
+            out.push(nhm_u16(&buf));
+            continue;
+        }
+        let mut i = 0;
+        while i + win <= nlen {
+            out.push(nhm_u16(&inner[i..i + win]));
+            i += 1;
+        }
+        // 末尾 gold padding (skip=1 全位置)
+        for s in (nlen - win + 1)..nlen {
+            let mut buf = Vec::with_capacity(win);
+            for k in 0..win {
+                let pos = s + k;
+                if pos < nlen { buf.push(inner[pos]); }
+                else {
+                    let v = ((pos - nlen) as u64).wrapping_add(1).wrapping_mul(GOLD64);
+                    buf.push((v >> 56) as u8);
+                }
+            }
+            out.push(nhm_u16(&buf));
+        }
+    }
+    out
+}
+
 // ============ E128 v4: 環状 (cyclic) token window ============
 //
 // ユーザ要求: 環状トークンウィンドウサイズ 2..32, skip=1
@@ -603,6 +697,28 @@ fn main() {
                     }
                 }
                 vec![bloom_of(&all)]
+            })),
+        // ============ E128 v5: gold padding ============
+        ("✦GP-B0: token scale 1 + gold padding (末尾も hash)",
+            Box::new(|t: &[Tok]| vec![bloom_of(&tokens_window_goldpad(t, 1))])),
+        ("✦GP-DFP: 全ペア DAG (gold padding scale 1 から構築) + scale 1 (2ch)",
+            Box::new(|t: &[Tok]| {
+                let s1 = tokens_window_goldpad(t, 1);
+                vec![bloom_of(&s1), bloom_of(&merkle_full_pair_dag(&s1, 4))]
+            })),
+        ("✦GP-string: string 内部 gold padding scale {1,2,3}",
+            Box::new(|t: &[Tok]| {
+                let mut hs: Vec<u16> = Vec::new();
+                for x in t { if x.kind == 3 { hs.extend(string_inner_goldpad(&x.inner, &[1, 2, 3])); } }
+                vec![bloom_of(&hs)]
+            })),
+        ("✦✦GP-C: 3ch (gold scale 1 + gold DFP + gold string 内部)",
+            Box::new(|t: &[Tok]| {
+                let s1 = tokens_window_goldpad(t, 1);
+                let dfp = merkle_full_pair_dag(&s1, 4);
+                let mut hs: Vec<u16> = Vec::new();
+                for x in t { if x.kind == 3 { hs.extend(string_inner_goldpad(&x.inner, &[1, 2, 3])); } }
+                vec![bloom_of(&s1), bloom_of(&dfp), bloom_of(&hs)]
             })),
         ("★★★C5: 3ch (scale 1 + リーフ完全グラフ + 親完全グラフ)",
             Box::new(|t: &[Tok]| {
