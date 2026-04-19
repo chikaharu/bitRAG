@@ -31,6 +31,10 @@ path = "src/bin/circ_models.rs"
 name = "e115_matrix"
 path = "src/bin/matrix.rs"
 
+[[bin]]
+name = "e115_xcorr_ext"
+path = "src/bin/xcorr_ext.rs"
+
 [profile.release]
 opt-level = 3
 lto = "thin"
