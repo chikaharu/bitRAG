@@ -1,0 +1,12 @@
+{
+  "steps": [
+    {
+      "args": "check main.ts",
+      "output": "main.out"
+    },
+    {
+      "args": "check main.ts",
+      "output": "main.out"
+    }
+  ]
+}
