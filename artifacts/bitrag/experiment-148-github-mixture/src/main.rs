@@ -49,7 +49,7 @@ fn build_tree(class_mask: u32, has_class: &[u32], depth: usize) -> Node {
     let parent_score = (n as u64) * log2_ppm(n);
     let mut best_bit: i32 = -1;
     let mut best_ig: u64 = 0;
-    for k in 0..UNIVERSE as u16 {
+    for k in 0..UNIVERSE { let k = k as u16;
         let h = has_class[k as usize] & class_mask;
         let l = h.count_ones();
         let r = n - l;
