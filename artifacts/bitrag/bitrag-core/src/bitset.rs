@@ -73,6 +73,62 @@ impl DocBits {
         out
     }
 
+    // ── 合成代数 bit 演算 (THEORY_RUST_CODEGEN.md §3) ───────────
+
+    /// A ∧ B (要素ごと AND, 新規割当)
+    pub fn and(&self, other: &Self) -> DocBits {
+        assert_eq!(self.nw, other.nw, "DocBits::and: nw mismatch ({} vs {})", self.nw, other.nw);
+        let words = self.words.iter().zip(&other.words)
+            .map(|(a, b)| a & b).collect();
+        DocBits { words, nw: self.nw }
+    }
+
+    /// A ∨ B (要素ごと OR, 新規割当)
+    pub fn or(&self, other: &Self) -> DocBits {
+        assert_eq!(self.nw, other.nw, "DocBits::or: nw mismatch ({} vs {})", self.nw, other.nw);
+        let words = self.words.iter().zip(&other.words)
+            .map(|(a, b)| a | b).collect();
+        DocBits { words, nw: self.nw }
+    }
+
+    /// A ⊕ B (要素ごと XOR, 新規割当)
+    pub fn xor(&self, other: &Self) -> DocBits {
+        assert_eq!(self.nw, other.nw, "DocBits::xor: nw mismatch ({} vs {})", self.nw, other.nw);
+        let words = self.words.iter().zip(&other.words)
+            .map(|(a, b)| a ^ b).collect();
+        DocBits { words, nw: self.nw }
+    }
+
+    /// A ⊖ B := A AND NOT B (差集合, 新規割当)
+    pub fn andnot(&self, other: &Self) -> DocBits {
+        assert_eq!(self.nw, other.nw, "DocBits::andnot: nw mismatch ({} vs {})", self.nw, other.nw);
+        let words = self.words.iter().zip(&other.words)
+            .map(|(a, b)| a & !b).collect();
+        DocBits { words, nw: self.nw }
+    }
+
+    /// mask_idf(τ): idf_sq[i] >= τ となる位置のみ残す masked bitset を返す
+    ///
+    /// 高IDF gram のみを残して低IDF ノイズを除去する射影演算 (THEORY §3 q_B)。
+    pub fn mask_idf(&self, idf_sq: &[f32], tau: f32) -> DocBits {
+        let mut out = DocBits::new(self.nw);
+        for w in 0..self.nw {
+            let base = w * 64;
+            let mut bits = self.words[w];
+            let mut kept = 0u64;
+            while bits != 0 {
+                let pos = bits.trailing_zeros() as usize;
+                let idx = base + pos;
+                if idx < idf_sq.len() && idf_sq[idx] >= tau {
+                    kept |= 1u64 << pos;
+                }
+                bits &= bits - 1;
+            }
+            out.words[w] = kept;
+        }
+        out
+    }
+
     // ── 既存メソッド (変更なし) ──────────────────────────────────
 
     /// バイナリ Jaccard: popcount(A & B) / popcount(A | B)
@@ -312,5 +368,71 @@ impl DocBits {
         }
 
         score / union
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn db(nw: usize, bits: &[usize]) -> DocBits {
+        let mut d = DocBits::new(nw);
+        for &i in bits { d.set(i); }
+        d
+    }
+
+    #[test]
+    fn test_and_or_xor_andnot() {
+        let a = db(2, &[0, 5, 70]);       // {0, 5, 70}
+        let b = db(2, &[5, 70, 100]);     // {5, 70, 100}
+
+        let collect = |d: &DocBits| -> Vec<usize> {
+            let mut v = vec![];
+            for w in 0..d.nw {
+                let mut bits = d.words[w];
+                while bits != 0 {
+                    let p = bits.trailing_zeros() as usize;
+                    v.push(w * 64 + p);
+                    bits &= bits - 1;
+                }
+            }
+            v
+        };
+        assert_eq!(collect(&a.and(&b)), vec![5, 70]);
+        assert_eq!(collect(&a.or(&b)), vec![0, 5, 70, 100]);
+        assert_eq!(collect(&a.xor(&b)), vec![0, 100]);
+        assert_eq!(collect(&a.andnot(&b)), vec![0]);
+        assert_eq!(collect(&b.andnot(&a)), vec![100]);
+
+        // returned DocBits invariants preserved
+        let r = a.and(&b);
+        assert_eq!(r.nw, a.nw);
+        assert_eq!(r.words.len(), a.nw);
+    }
+
+    #[test]
+    #[should_panic(expected = "nw mismatch")]
+    fn test_and_dimension_mismatch_panics() {
+        let a = DocBits::new(2);
+        let b = DocBits::new(3);
+        let _ = a.and(&b);
+    }
+
+    #[test]
+    fn test_mask_idf_threshold() {
+        // nw=1: positions 0..=3 set
+        let a = db(1, &[0, 1, 2, 3]);
+        let mut idf_sq = vec![0.0f32; 64];
+        idf_sq[0] = 0.1; idf_sq[1] = 0.5; idf_sq[2] = 1.0; idf_sq[3] = 2.0;
+
+        let masked = a.mask_idf(&idf_sq, 0.5);
+        // keep positions where idf_sq >= 0.5 → {1, 2, 3}
+        let expected = (1u64 << 1) | (1u64 << 2) | (1u64 << 3);
+        assert_eq!(masked.words[0], expected);
+        assert_eq!(masked.nw, a.nw);
+
+        // tau larger than max → empty
+        let masked2 = a.mask_idf(&idf_sq, 10.0);
+        assert_eq!(masked2.words[0], 0);
     }
 }
