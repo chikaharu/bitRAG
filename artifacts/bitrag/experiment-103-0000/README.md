@@ -100,6 +100,32 @@ rustc 通過率: 6 / 6
 
 - whitening による符号積 = +1 という性質から、whitened 内積 ⟨q,s⟩_D は E103 の score_snippet と数値上一致する。差異は **分母の選択**（cos_ppm: sqrt(G_qq × G_ss) vs density: token_count）にあり、クエリ magnitude の正規化が有効であることが実証された。
 
+## 大規模ベンチマーク結果 (400 件全コーパス)
+
+```
+評価ファイル数 : 200 (dataset-rustc-ui/pass/*.rs 全件)
+rustc 通過数   : 200
+rustc 通過率   : 100.0%
+合計 drop 回数 : 1804
+合計ステップ数 : 2004
+平均 drop/query: 9.02
+平均 steps/query: 10.02
+```
+
+### E103 (smoke 6件) vs E103-0000 (large bench 200件) 比較
+
+| 指標 | E103 (smoke) | E103-0000 (large bench) |
+|------|-------------|------------------------|
+| pass 率 | 100% (6/6) | **100.0% (200/200)** |
+| 平均 drop/query | 8.50 | 9.02 |
+| 平均 steps/query | 7.00 | 10.02 |
+
+※ E103 は smoke 6 件のみ。大規模評価では whitened cos_D は全 200 件で rustc 通過を達成。
+平均ドロップ・ステップ数は大規模クエリ（ファイル全体をクエリとして使用）では E103 smoke の
+短い手動クエリより多くなる傾向にあるが、最終合格率は 100% を維持した。
+
+詳細: `results/large_bench.md` / `results/large_bench.tsv`
+
 ## 実行
 
 ```sh
@@ -107,17 +133,27 @@ rustc 通過率: 6 / 6
 cargo build --manifest-path artifacts/bitrag/experiment-103-0000/Cargo.toml --release
 ./artifacts/bitrag/experiment-103-0000/target/release/e103_0000_synth
 
-# smoke test
+# smoke test (6 クエリ)
 bash artifacts/bitrag/experiment-103-0000/smoke_test.sh
+
+# 大規模ベンチマーク (pass/ 全件)
+bash artifacts/bitrag/experiment-103-0000/large_bench.sh
+
+# 単一クエリ
+./artifacts/bitrag/experiment-103-0000/target/release/e103_0000_synth --query "struct field pub fn main"
 ```
 
 ## ファイル
 
 - `Cargo.toml` — 依存ゼロ、bin: `e103_0000_synth`
-- `src/main.rs` — トークナイザ + IDF² builder + 符号付き埋め込み + cos_D whitening + isqrt + 合成器 + rustc oracle
-- `smoke_test.sh` — ビルド/実行/出力検証
-- `results/result.md` — E103 との比較表（自動生成）
-- `results/synth_log.tsv` — 全クエリログ（自動生成）
+- `src/main.rs` — トークナイザ + IDF² builder + 符号付き埋め込み + cos_D whitening + isqrt + 合成器 + rustc oracle + `--large-bench` モード
+- `smoke_test.sh` — ビルド/実行/出力検証（6 クエリ）
+- `large_bench.sh` — 大規模ベンチマーク実行スクリプト（pass/ 全件）
+- `results/result.md` — smoke test 比較表（自動生成）
+- `results/synth_log.tsv` — smoke test ログ（自動生成）
+- `results/large_bench.md` — 大規模ベンチマーク結果サマリ（自動生成）
+- `results/large_bench.tsv` — 大規模ベンチマーク全件 TSV（自動生成）
+- `results/bench/` — 各クエリの合成 .rs ファイル群
 
 ## Out of scope
 

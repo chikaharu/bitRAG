@@ -564,14 +564,16 @@ fn run_single_query(query: &str,
 }
 
 struct Cli {
-    query: Option<String>,
-    out:   Option<PathBuf>,
+    query:       Option<String>,
+    out:         Option<PathBuf>,
+    large_bench: bool,
 }
 
 fn parse_cli() -> Cli {
     let mut args = std::env::args().skip(1);
-    let mut query: Option<String> = None;
-    let mut out:   Option<PathBuf> = None;
+    let mut query:       Option<String>  = None;
+    let mut out:         Option<PathBuf> = None;
+    let mut large_bench: bool            = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--query" | "-q" => {
@@ -582,19 +584,227 @@ fn parse_cli() -> Cli {
                 out = Some(PathBuf::from(args.next().unwrap_or_else(||
                     panic!("E103-0000 FATAL: --out requires a value"))));
             }
+            "--large-bench" => {
+                large_bench = true;
+            }
             "--help" | "-h" => {
                 eprintln!(
                     "E103-0000 — IDF² whitening cos_D Rust code synthesizer\n\
                      usage:\n  \
-                       e103_0000_synth                              # batch sample suite\n  \
-                       e103_0000_synth --query \"<text>\" [--out <path>]\n");
+                       e103_0000_synth                              # batch sample suite (6 queries)\n  \
+                       e103_0000_synth --query \"<text>\" [--out <path>]  # single query\n  \
+                       e103_0000_synth --large-bench                  # dataset-rustc-ui/pass/*.rs 全件ベンチマーク\n");
                 std::process::exit(0);
             }
             other => panic!("E103-0000 FATAL: unknown arg {other}"),
         }
     }
-    Cli { query, out }
+    Cli { query, out, large_bench }
 }
+
+// ── 10. 大規模ベンチマーク (--large-bench) ──────────────────────────────────
+
+/// pass/ 全件を query として合成し、合格率・drop 回数・ステップ数を集計する。
+/// 結果を results/large_bench.md と results/large_bench.tsv に書き出す。
+fn run_large_bench(
+    idf2:    &HashMap<u64, u64>,
+    corpus:  &[Snippet],
+    work_dir: &Path,
+) {
+    let bench_dir = PathBuf::from(RESULTS_DIR).join("bench");
+    let _ = fs::create_dir_all(&bench_dir);
+
+    // pass/ ファイル一覧（ソート済み）
+    let mut paths: Vec<PathBuf> = fs::read_dir(PASS_DIR)
+        .unwrap_or_else(|e| panic!("E103-0000 FATAL: cannot read {PASS_DIR}: {e}"))
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("rs"))
+        .collect();
+    paths.sort();
+    let total = paths.len();
+    eprintln!("[E103-0000 BENCH] {} ファイルを評価します ...", total);
+
+    let mut pass_count     = 0usize;
+    let mut total_drops    = 0usize;
+    let mut total_steps    = 0usize;
+    let mut processed_count = 0usize; // ファイル読込み成功・実際に評価した件数
+
+    // TSV ヘッダ
+    let mut tsv_lines = vec![
+        "file\trustc_ok\titers\tdrops\tinit_u\tinit_t\tinit_f\tkept_u\tkept_t\tkept_f".to_string(),
+    ];
+
+    // Markdown 詳細テーブル（最初の 50 件のみ掲載し、残りは省略）
+    let mut md_rows: Vec<String> = Vec::new();
+
+    for (idx, path) in paths.iter().enumerate() {
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("?").to_string();
+
+        // ファイル内容を読み込みクリーニングしてクエリとして使用
+        let src = match fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("[E103-0000 BENCH] SKIP {stem}: {e}");
+                continue;
+            }
+        };
+        processed_count += 1;
+        let query: String = src.lines()
+            .filter(|l| {
+                let t = l.trim_start();
+                !t.starts_with("//~") && !t.starts_with("//@")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let hits = topk_per_kind(&query, idf2, corpus);
+        let init_u = hits.iter().filter(|h| h.snip.kind == Kind::Use ).count();
+        let init_t = hits.iter().filter(|h| h.snip.kind == Kind::Type).count();
+        let init_f = hits.iter().filter(|h| h.snip.kind == Kind::Fn  ).count();
+        let init_total = init_u + init_t + init_f;
+
+        let out_path = bench_dir.join(format!("synth_{stem}.rs"));
+        let (_src, kept, ok, stderr, iters) =
+            synthesize_greedy(&hits, &out_path, work_dir, MAX_SYNTH_ITER);
+
+        let kept_u = kept.iter().filter(|s| s.kind == Kind::Use ).count();
+        let kept_t = kept.iter().filter(|s| s.kind == Kind::Type).count();
+        let kept_f = kept.iter().filter(|s| s.kind == Kind::Fn  ).count();
+        let kept_total = kept_u + kept_t + kept_f;
+        let drops = init_total.saturating_sub(kept_total);
+
+        if ok { pass_count += 1; }
+        total_drops += drops;
+        total_steps += iters;
+
+        // 失敗時は stderr を保存
+        if !ok {
+            let stderr_path = bench_dir.join(format!("synth_{stem}.stderr.txt"));
+            let _ = fs::write(&stderr_path, &stderr);
+        }
+
+        tsv_lines.push(format!(
+            "{stem}\t{}\t{iters}\t{drops}\t{init_u}\t{init_t}\t{init_f}\t{kept_u}\t{kept_t}\t{kept_f}",
+            if ok { "true" } else { "false" }
+        ));
+
+        if idx < 50 {
+            md_rows.push(format!(
+                "| {:>3} | `{stem}` | {} | {:>2} | {:>2} | {init_u}/{init_t}/{init_f} | {kept_u}/{kept_t}/{kept_f} |",
+                idx + 1,
+                if ok { "✓" } else { "✗" },
+                iters,
+                drops,
+            ));
+        }
+
+        if (idx + 1) % 20 == 0 || idx + 1 == total {
+            let pct = if processed_count > 0 {
+                pass_count as f64 / processed_count as f64 * 100.0
+            } else { 0.0 };
+            eprintln!(
+                "[E103-0000 BENCH] {:>3}/{} done (processed={}) — pass {} ({:.1}%)",
+                idx + 1, total, processed_count, pass_count, pct
+            );
+        }
+    }
+
+    // processed_count で集計（ファイル read 失敗でスキップした件数を除外）
+    if processed_count < total {
+        eprintln!(
+            "[E103-0000 BENCH] 警告: {} 件スキップ (発見={}, 処理={})",
+            total - processed_count, total, processed_count
+        );
+    }
+    let pass_pct  = if processed_count > 0 { pass_count   as f64 / processed_count as f64 * 100.0 } else { 0.0 };
+    let avg_drops = if processed_count > 0 { total_drops   as f64 / processed_count as f64 } else { 0.0 };
+    let avg_steps = if processed_count > 0 { total_steps   as f64 / processed_count as f64 } else { 0.0 };
+
+    // ── Markdown レポート ────────────────────────────────────────────────
+    let mut md = String::new();
+    md.push_str("# E103-0000 大規模ベンチマーク — dataset-rustc-ui/pass 全件評価\n\n");
+    md.push_str(&format!("> 実行日: {}\n\n", chrono_like_date()));
+    md.push_str("## 概要\n\n");
+    md.push_str("| 指標 | 値 |\n");
+    md.push_str("|------|----|\n");
+    md.push_str(&format!("| 発見ファイル数 | {} |\n", total));
+    md.push_str(&format!("| 評価ファイル数 | **{}** |\n", processed_count));
+    md.push_str(&format!("| rustc 通過数   | **{}** |\n", pass_count));
+    md.push_str(&format!("| rustc 通過率   | **{:.1}%** |\n", pass_pct));
+    md.push_str(&format!("| 合計 drop 回数 | {} |\n", total_drops));
+    md.push_str(&format!("| 合計ステップ数 | {} |\n", total_steps));
+    md.push_str(&format!("| 平均 drop/query | {:.2} |\n", avg_drops));
+    md.push_str(&format!("| 平均 steps/query | {:.2} |\n", avg_steps));
+
+    // E103 との比較（smoke test 実績値）
+    md.push_str("\n## E103 vs E103-0000 比較\n\n");
+    md.push_str("| 指標 | E103 (smoke 6件) | E103-0000 (large bench 全件) |\n");
+    md.push_str("|------|-----------------|-------------------------------|\n");
+    md.push_str("| pass 率 | 100% (6/6) | ");
+    md.push_str(&format!("{:.1}% ({}/{}) |\n", pass_pct, pass_count, processed_count));
+    md.push_str("| 平均 drop/query | 8.50 | ");
+    md.push_str(&format!("{:.2} |\n", avg_drops));
+    md.push_str("| 平均 steps/query | 7.00 | ");
+    md.push_str(&format!("{:.2} |\n", avg_steps));
+    md.push_str("\n");
+    md.push_str("※ E103 の数値は smoke test 6 件のみの実績。大規模比較は E103 large-bench 未実装のため参考値。\n");
+    md.push_str("\nスコアリング: E103 = idf²内積 density、E103-0000 = whitened cos_D × density\n");
+
+    md.push_str("\n## 詳細テーブル（先頭 50 件）\n\n");
+    md.push_str("| # | file | rustc | iters | drops | init(u/t/f) | kept(u/t/f) |\n");
+    md.push_str("|---|------|-------|-------|-------|-------------|-------------|\n");
+    for row in &md_rows {
+        md.push_str(row);
+        md.push('\n');
+    }
+    if processed_count > 50 {
+        md.push_str(&format!("\n*... 残り {} 件は large_bench.tsv を参照 ...*\n", processed_count - 50));
+    }
+
+    // ファイル書き出し
+    let md_path  = PathBuf::from(RESULTS_DIR).join("large_bench.md");
+    let tsv_path = PathBuf::from(RESULTS_DIR).join("large_bench.tsv");
+    fs::write(&md_path, &md)
+        .unwrap_or_else(|e| panic!("E103-0000 FATAL: cannot write large_bench.md: {e}"));
+    fs::write(&tsv_path, tsv_lines.join("\n") + "\n")
+        .unwrap_or_else(|e| panic!("E103-0000 FATAL: cannot write large_bench.tsv: {e}"));
+
+    println!(
+        "[E103-0000 BENCH FINAL] pass={}/{} ({:.1}%)  avg_drops={:.2}  avg_steps={:.2}",
+        pass_count, processed_count, pass_pct, avg_drops, avg_steps
+    );
+    println!("[E103-0000 BENCH FINAL] report={}", md_path.display());
+}
+
+/// 現在の日付を YYYY-MM-DD 形式で返す（std のみ、chrono 不使用）。
+/// /proc/driver/rtc がない環境ではフォールバックとして "unknown" を返す。
+fn chrono_like_date() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    // Unix epoch → 日付変換（うるう年対応版）
+    let days = secs / 86400;
+    let (mut year, mut remaining) = (1970u32, days as u32);
+    loop {
+        let days_in_year = if is_leap(year) { 366 } else { 365 };
+        if remaining < days_in_year { break; }
+        remaining -= days_in_year;
+        year += 1;
+    }
+    let month_days: [u32; 12] = [31, if is_leap(year) { 29 } else { 28 },
+        31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let mut month = 1u32;
+    for d in &month_days {
+        if remaining < *d { break; }
+        remaining -= d;
+        month += 1;
+    }
+    format!("{:04}-{:02}-{:02}", year, month, remaining + 1)
+}
+
+fn is_leap(y: u32) -> bool { (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 }
 
 fn main() {
     let _ = fs::create_dir_all(RESULTS_DIR);
@@ -618,6 +828,10 @@ fn main() {
     let cli = parse_cli();
     if let Some(q) = cli.query {
         run_single_query(&q, cli.out, &idf2, &corpus, &work_dir);
+        return;
+    }
+    if cli.large_bench {
+        run_large_bench(&idf2, &corpus, &work_dir);
         return;
     }
 
