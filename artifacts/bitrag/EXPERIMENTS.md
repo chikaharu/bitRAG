@@ -1,0 +1,210 @@
+# E152–E160 クロス実験サマリー
+
+dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断でまとめた比較表。
+各実験の OR hit rate / AND hit rate (多数決) を一覧で確認できる。
+
+**データ出典について**: 値のソースは2種類ある。
+- `result.txt` — 実験ディレクトリ配下の `results/result.txt` から直接抽出した実測値。
+- `README (比較表)` — 後続実験の README.md に記載された比較表から転記した実測値。これらは原実験の `results/` ディレクトリが存在しない場合の代替ソース。
+
+各テーブルのデータソース列でいずれかを明示する。
+
+---
+
+## 実験一覧
+
+| 実験 | 手法概要 | K | NSEG | 多数決閾値 | 対象コーパス |
+|------|---------|--:|-----:|------------|--------------|
+| E152 | 線形オフセットアンサンブル (等間隔スライド) | 8 | 8 | ≥5/8 | 法律・Rust・Mixture |
+| E153 | dyadic アンサンブル (2の冪スケール, 非環状) | 8 | 8 | ≥5/8 | 法律・Rust・Mixture |
+| E154 | 環状 dyadic アンサンブル (wrap-around) | 8 | 8 | ≥5/8 | 法律・Rust・Mixture |
+| E155 | 対蹠除外 dyadic (sw/2 を除外, K=7) | 7 | 8 | ≥4/7 | 法律・Rust・Mixture |
+| E155b | 対蹠置換 dyadic (sw/2 → sw/3 or 2sw/5) | 8–9 | 8 | ≥5/8 | 法律・Rust・Mixture |
+| E156 | オフセット間予測相関行列解析 (診断実験) | 8 | 8 | — | 法律 |
+| E157 | 環状木 w=2 (隣接窓固定, circular tree) | — | 8 | ≥4/7 | 法律・Rust・Mixture |
+| E158 | クエリ挿入ノイズ耐性評価 (1000件, K=7) | 7 | 8 | ≥4/7 | Rust |
+| E159 | 環状木 w スイープ (w∈{2,3,4} 総当たり) | — | 8 | ≥4/7 | 法律・Rust・Mixture |
+| E160 | 16層膜 × 4段ルーティング (NSEG=16, K=7) | 7 | 16 | ≥4/7 | 法律・Rust・Mixture |
+
+---
+
+## コーパス別クロス比較
+
+> **クエリ数について**: E152–E159 は各コーパス 16クエリ評価。E160 は NSEG=16 のため各コーパス 32クエリ評価。E158 のみ 1000クエリ評価。パーセント表示では比較可能だが分母が異なる点に注意。
+
+### 法律コーパス (憲法・民法・商法・刑法・民訴・刑訴, 685,074 chars, 16 クエリ)
+
+| 実験 | 手法 | OR hit rate | AND hit rate | データソース |
+|------|------|:-----------:|:------------:|:-------------|
+| E152 | 線形オフセットアンサンブル (K=8) | 14/16 = **87.5%** | 16/16 = **100.0%** | `experiment-152-law/results/result.txt` |
+| E153 | dyadic アンサンブル (K=8) | 14/16 = **87.5%** | 15/16 = **93.8%** | `experiment-153-law/results/result.txt` |
+| E154 | 環状 dyadic (K=8) | 14/16 = **87.5%** | 15/16 = **93.8%** | `experiment-154-law/results/result.txt` |
+| E155 | 対蹠除外 dyadic (K=7, sw/2 除外) | 14/16 = **87.5%** | 16/16 = **100.0%** | README (比較表): `experiment-155-law/README.md` |
+| E155b | 対蹠置換 dyadic (K=8/9) | — *(未実行)* | — *(未実行)* | `results/` なし |
+| E156 | 相関行列解析 (診断のみ) | — *(診断実験)* | — *(診断実験)* | `results/` なし |
+| E157 | 環状木 w=2 | 15/16 = **93.8%** | 13/16 = **81.2%** | README (比較表): `experiment-157-law/README.md` |
+| E158 | ノイズ耐性評価 | — *(法律未実施)* | — *(法律未実施)* | — |
+| E159 | 環状木 w スイープ (最良: OR=w2, AND=w4) | 15/16 = **93.8%** | 14/16 = **87.5%** | README (比較表): `experiment-159-law/README.md` |
+| E160 | 16層膜 × 4段 (NSEG=16, K=7) | 29/32 = **90.6%** | 30/32 = **93.8%** | `experiment-160-law/results/result.txt` |
+
+> **所見**: AND-tree では E152・E155 が 100% で最良。OR-tree では E157/E159 (環状木 w=2) が 93.8% で最良。
+> E153/E154 は sw/2 対蹠点が AND 精度を 93.8% に低下させる。E160 の 16層膜は OR/AND とも中間に位置する。
+
+---
+
+### GitHub Rust コーパス (bore / git-absorb / htmlq / starship / xh, 164,133 chars, 16 クエリ)
+
+| 実験 | 手法 | OR hit rate | AND hit rate | データソース |
+|------|------|:-----------:|:------------:|:-------------|
+| E152 | 線形オフセットアンサンブル (K=8) | 16/16 = **100.0%** | 16/16 = **100.0%** | `experiment-152-github-rust/results/result.txt` |
+| E153 | dyadic アンサンブル (K=8) | 16/16 = **100.0%** | 16/16 = **100.0%** | `experiment-153-github-rust/results/result.txt` |
+| E154 | 環状 dyadic (K=8) | 16/16 = **100.0%** | 16/16 = **100.0%** | `experiment-154-github-rust/results/result.txt` |
+| E155 | 対蹠除外 dyadic (K=7, sw/2 除外) | 16/16 = **100.0%** | 16/16 = **100.0%** | README (比較表): `experiment-155-github-rust/README.md` |
+| E155b | 対蹠置換 dyadic (K=8/9) | — *(未実行)* | — *(未実行)* | `results/` なし |
+| E156 | 相関行列解析 (診断のみ) | — *(診断実験)* | — *(診断実験)* | — |
+| E157 | 環状木 w=2 | 16/16 = **100.0%** | 14/16 = **87.5%** | README (比較表): `experiment-157-github-rust/README.md` |
+| E158 | ノイズ耐性評価 (1000クエリ, noise=0) | 959/1000 = **95.9%** | 975/1000 = **97.5%** | `experiment-158-github-rust/results/result.txt` ※1 |
+| E159 | 環状木 w スイープ (最良: OR=w2/3/4, AND=w2 or w4) | 16/16 = **100.0%** | 14/16 = **87.5%** | README (比較表): `experiment-159-github-rust/README.md` |
+| E160 | 16層膜 × 4段 (NSEG=16, K=7) | 30/32 = **93.8%** | 32/32 = **100.0%** | `experiment-160-github-rust/results/result.txt` ※3 |
+
+> ※1 E158 はノイズ耐性試験のため評価指標が異なる (1000クエリ, クエリ長40, 挿入ノイズ0文字)。他行は16クエリ固定。
+> ※3 E160 Rust は 32クエリ評価 (NSEG=16 のため各セグメント境界×2)。分母が法律・Mixture の E160 (32クエリ) と一致する。
+
+> **クエリ数の違いに注意**: E152–E159 は 16クエリ評価。E160 は NSEG=16 により 32クエリ評価。E158 のみ 1000クエリ評価。パーセント表示では比較可能だが、絶対値の分母が異なる。
+
+> **所見**: E152〜E155 は Rust コーパスで OR/AND とも 100% 達成。E157/E159 (環状木) は AND が 87.5% に低下。
+> E160 の 16層膜は OR が 93.8% にやや低下するが AND は 100% を維持する。
+
+---
+
+### GitHub Mixture コーパス (法律 6 文書 + Rust 5 リポ, 849,207 chars, 16 クエリ)
+
+| 実験 | 手法 | OR hit rate | AND hit rate | データソース |
+|------|------|:-----------:|:------------:|:-------------|
+| E152 | 線形オフセットアンサンブル (K=8) | 16/16 = **100.0%** | 16/16 = **100.0%** | `experiment-152-github-mixture/results/result.txt` |
+| E153 | dyadic アンサンブル (K=8) | 16/16 = **100.0%** | 16/16 = **100.0%** | `experiment-153-github-mixture/results/result.txt` |
+| E154 | 環状 dyadic (K=8) | 16/16 = **100.0%** | 16/16 = **100.0%** | `experiment-154-github-mixture/results/result.txt` |
+| E155 | 対蹠除外 dyadic (K=7, sw/2 除外) | 16/16 = **100.0%** | 16/16 = **100.0%** | README (比較表): `experiment-160-github-mixture/results/result.txt` 内比較欄 ※2 |
+| E155b | 対蹠置換 dyadic (K=8/9) | — *(未実行)* | — *(未実行)* | `results/` なし |
+| E156 | 相関行列解析 (診断のみ) | — *(Mixture 対象外)* | — *(Mixture 対象外)* | — |
+| E157 | 環状木 w=2 | 16/16 = **100.0%** | 16/16 = **100.0%** | README (比較表): `experiment-159-github-mixture/README.md` |
+| E158 | ノイズ耐性評価 | — *(Mixture 未実施)* | — *(Mixture 未実施)* | — |
+| E159 | 環状木 w スイープ (最良: OR=w2/3/4, AND=w2 or w4) | 16/16 = **100.0%** | 15/16 = **93.8%** | README (比較表): `experiment-159-github-mixture/README.md` |
+| E160 | 16層膜 × 4段 (NSEG=16, K=7) | 27/32 = **84.4%** | 29/32 = **90.6%** | `experiment-160-github-mixture/results/result.txt` |
+
+> ※2 E155 Mixture の値は `experiment-160-github-mixture/results/result.txt` の比較欄
+> `E155 NSEG=8  seg=100.0%  dom=100.0%  (K=7)` から読み取った。
+> E155 自身の `results/` ディレクトリは存在しない。
+
+> **所見**: Mixture コーパスでは E152〜E157 が OR/AND とも 100% に近い高水準。
+> E159 の AND が 93.8% に微低下。E160 の 16層膜は最も大きく低下し OR=84.4%・AND=90.6%。
+> ドメイン境界をまたぐ膜 (leaf12: 法律/Rust 境界) の影響と考えられる。
+
+---
+
+## 全実験横断ヒートマップ (OR hit rate)
+
+```
+実験    | 法律   | Rust   | Mixture | 注記
+--------|--------|--------|---------|------
+E152    |  87.5% | 100.0% | 100.0%  | result.txt
+E153    |  87.5% | 100.0% | 100.0%  | result.txt
+E154    |  87.5% | 100.0% | 100.0%  | result.txt
+E155    |  87.5% | 100.0% | 100.0%  | README比較表 / E160比較欄
+E155b   |    N/A |    N/A |    N/A  | 未実行
+E156    |    N/A |    N/A |    N/A  | 診断実験 / 未実行
+E157    |  93.8% | 100.0% | 100.0%  | README比較表
+E158    |    N/A |  95.9% |    N/A  | result.txt (1000クエリ)
+E159    |  93.8% | 100.0% | 100.0%  | README比較表
+E160    |  90.6% |  93.8% |  84.4%  | result.txt
+```
+
+## 全実験横断ヒートマップ (AND hit rate)
+
+```
+実験    | 法律   | Rust   | Mixture | 注記
+--------|--------|--------|---------|------
+E152    | 100.0% | 100.0% | 100.0%  | result.txt
+E153    |  93.8% | 100.0% | 100.0%  | result.txt
+E154    |  93.8% | 100.0% | 100.0%  | result.txt
+E155    | 100.0% | 100.0% | 100.0%  | README比較表 / E160比較欄
+E155b   |    N/A |    N/A |    N/A  | 未実行
+E156    |    N/A |    N/A |    N/A  | 診断実験 / 未実行
+E157    |  81.2% |  87.5% | 100.0%  | README比較表
+E158    |    N/A |  97.5% |    N/A  | result.txt (1000クエリ)
+E159    |  87.5% |  87.5% |  93.8%  | README比較表
+E160    |  93.8% | 100.0% |  90.6%  | result.txt
+```
+
+---
+
+## 主要な知見
+
+### dyadic オフセット vs 環状木
+- **dyadic アンサンブル (E152〜E155)** は法律コーパスで AND=100% を安定達成。OR は 87.5% が上限。
+- **環状木 (E157/E159)** は法律 OR を 93.8% に改善するが、AND が 81〜87.5% に低下する。AND/OR トレードオフが逆方向になる。
+
+### 対蹠点 (sw/2) の影響
+- **E153/E154** は sw/2 を含むため法律コーパスで AND=93.8% に低下 (E152/E155 の 100% と比較)。
+- **E155** で sw/2 を除外すると法律 AND が 100% に回復。Rust/Mixture では全構成で 100%。
+
+### NSEG 拡張 (E160)
+- NSEG を 8→16 に倍増すると全コーパスで OR/AND がともに低下傾向 (特に Mixture で顕著)。
+- 16膜のドメイン境界問題 (leaf がコーパス境界をまたぐ) が主因と推定される。
+
+### ノイズ耐性 (E158)
+- K=7 dyadic (E155 ベース) で 1000クエリ評価: ノイズ 0 文字で OR=95.9%・AND=97.5%。
+- 16クエリ評価 (E155: OR=AND=100%) との乖離は評価クエリ数・クエリ選出位置の違いによる。
+
+---
+
+## 結論
+
+| 指標 | 最良実験 | 値 |
+|------|---------|-----|
+| 法律 AND | E152 / E155 | 100.0% |
+| 法律 OR | E157 / E159 | 93.8% |
+| Rust OR+AND | E152 / E153 / E154 / E155 | 100.0% / 100.0% |
+| Mixture OR+AND | E152 / E153 / E154 / E155 / E157 | 100.0% / 100.0% |
+| 全コーパス安定最良 | **E155** (対蹠除外 dyadic K=7) | 法律 OR=87.5% が唯一の制約 |
+
+---
+
+## データソース詳細
+
+実験ごとのデータ出典一覧。`result.txt` が存在しない実験は README 比較表から転記。
+
+| 実験 | コーパス | ソースファイル | 種別 |
+|------|---------|--------------|------|
+| E152 | 法律 | `experiment-152-law/results/result.txt` | result.txt |
+| E152 | Rust | `experiment-152-github-rust/results/result.txt` | result.txt |
+| E152 | Mixture | `experiment-152-github-mixture/results/result.txt` | result.txt |
+| E153 | 法律 | `experiment-153-law/results/result.txt` | result.txt |
+| E153 | Rust | `experiment-153-github-rust/results/result.txt` | result.txt |
+| E153 | Mixture | `experiment-153-github-mixture/results/result.txt` | result.txt |
+| E154 | 法律 | `experiment-154-law/results/result.txt` | result.txt |
+| E154 | Rust | `experiment-154-github-rust/results/result.txt` | result.txt |
+| E154 | Mixture | `experiment-154-github-mixture/results/result.txt` | result.txt |
+| E155 | 法律 | `experiment-155-law/README.md` (比較表) | README比較表 |
+| E155 | Rust | `experiment-155-github-rust/README.md` (比較表) | README比較表 |
+| E155 | Mixture | `experiment-160-github-mixture/results/result.txt` (比較欄) | E160 result.txt 内参照 |
+| E155b | 全コーパス | — | 未実行 |
+| E156 | 全コーパス | — | 未実行 / 診断実験 |
+| E157 | 法律 | `experiment-157-law/README.md` (比較表) | README比較表 |
+| E157 | Rust | `experiment-157-github-rust/README.md` (比較表) | README比較表 |
+| E157 | Mixture | `experiment-159-github-mixture/README.md` (比較表) | README比較表 |
+| E158 | Rust | `experiment-158-github-rust/results/result.txt` | result.txt |
+| E159 | 法律 | `experiment-159-law/README.md` (スイープ最良値) | README比較表 |
+| E159 | Rust | `experiment-159-github-rust/README.md` (スイープ最良値) | README比較表 |
+| E159 | Mixture | `experiment-159-github-mixture/README.md` (スイープ最良値) | README比較表 |
+| E160 | 法律 | `experiment-160-law/results/result.txt` | result.txt |
+| E160 | Rust | `experiment-160-github-rust/results/result.txt` | result.txt |
+| E160 | Mixture | `experiment-160-github-mixture/results/result.txt` | result.txt |
+
+### README 比較表の信頼性について
+
+E155/E157/E159 の README 比較表に記載された値は、各 README に
+「全値は各実験の `results/result.txt` から抽出した実測値」と明記されており、
+後続実験 README 作成時に result.txt から転記された実測値である。
+E155 Mixture の値は `experiment-160-github-mixture/results/result.txt` の
+"比較: E155 (NSEG=8) vs E160 (NSEG=16)" セクションから直接読み取った。
