@@ -1,0 +1,13 @@
+[package]
+name = "experiment-103-0000"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "e103_0000_synth"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
