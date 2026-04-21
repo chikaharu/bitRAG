@@ -224,9 +224,5 @@ fn main() {
     println!("  OR  : {}/{} = {:.1}%", or_maj,  total, or_pct);
     println!("  AND : {}/{} = {:.1}%", and_maj, total, and_pct);
 
-    println!("\n─── 比較: E155 (NSEG=8) vs E160 (NSEG=16) ───");
-    println!("  E155 NSEG=8  OR=100.0%  AND=100.0%  (K=7)");
-    println!("  E160 NSEG=16 OR={:>5.1}%  AND={:>5.1}%  (K=7, 16層膜)", or_pct, and_pct);
-
     println!("\n=== E160-GitHubRust-OUT-END ===");
 }

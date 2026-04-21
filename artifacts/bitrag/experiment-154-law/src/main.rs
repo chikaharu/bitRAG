@@ -263,12 +263,5 @@ fn main() {
     println!("  OR-tree  : {}/{} = {:.1}%", or_maj, total, 100.0 * or_maj as f64 / total as f64);
     println!("  AND-tree : {}/{} = {:.1}%", and_maj, total, 100.0 * and_maj as f64 / total as f64);
 
-    println!("\n─── 比較: E152 線形 / E153 dyadic / E154 環状dyadic (多数決) ───");
-    println!("  E152 線形    OR=87.5%  AND=100.0%");
-    println!("  E153 dyadic  OR=87.5%  AND= 93.8%");
-    println!("  E154 環状dy  OR={:.1}%  AND={:.1}%",
-        100.0 * or_maj as f64 / total as f64,
-        100.0 * and_maj as f64 / total as f64);
-
     println!("\n=== E154-法律-OUT-END ===");
 }

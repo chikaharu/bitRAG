@@ -295,11 +295,6 @@ fn main() {
     println!("  OR-tree  : {}/{} = {:.1}%", or_maj,  total, or_pct);
     println!("  AND-tree : {}/{} = {:.1}%", and_maj, total, and_pct);
 
-    println!("\n─── 比較: NSEG=8 vs NSEG=16 (多数決) ───");
-    println!("  E152 線形  NSEG=8   OR= 87.5%  AND=100.0%  (K=8)");
-    println!("  E155 NSEG=8 K=7    OR= 87.5%  AND=100.0%  (対蹠除外)");
-    println!("  E160 NSEG=16 K=7   OR={:>6.1}%  AND={:>6.1}%  (16層膜, 4段)", or_pct, and_pct);
-
     println!("\n─── 膜構造サマリー ───");
     println!("  leaf 数 = {}  (膜16枚)", NSEG);
     println!("  ルーティング段数 = 4  (2^4 = 16)");

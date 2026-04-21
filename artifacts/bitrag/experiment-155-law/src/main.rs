@@ -266,12 +266,6 @@ fn main() {
 
     let or_pct = 100.0 * or_maj as f64 / total as f64;
     let and_pct = 100.0 * and_maj as f64 / total as f64;
-    println!("\n─── 比較: E152 線形 / E153 dyadic / E154 環状dy / E155 対蹠除外 (多数決) ───");
-    println!("  E152 線形       OR=87.5%   AND=100.0%   (K=8)");
-    println!("  E153 dyadic     OR=87.5%   AND= 93.8%   (K=8)");
-    println!("  E154 環状dy     OR=87.5%   AND= 93.8%   (K=8)");
-    println!("  E155 対蹠除外   OR={:>4.1}%   AND={:>5.1}%   (K=7, sw/2 を除外)", or_pct, and_pct);
-
     println!("\n─── 結論 ───");
     if (and_pct - 100.0).abs() < 1e-6 {
         println!("  AND 多数決が 100% に復帰: E154 で観測された劣化は");
