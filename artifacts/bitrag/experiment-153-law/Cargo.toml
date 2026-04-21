@@ -1,0 +1,11 @@
+[package]
+name = "experiment-153-law"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "experiment-153-law"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
