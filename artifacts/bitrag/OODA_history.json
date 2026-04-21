@@ -106,5 +106,139 @@
       "next_observe": "+1 偏り 56% の起源切り分け (UTF-8 vs ニブル4 タグ vs Spare 同化)"
     },
     "next_cycle_id": "e168-c01"
+  },
+  {
+    "cycle_id": "e168-c01",
+    "task_ref": "experiment-168-sign2-position-histogram",
+    "origin_task": 114,
+    "started_at": "2026-04-21T01:30:00Z",
+    "ended_at": "2026-04-21T01:35:00Z",
+    "scheduler": { "job_id": 3, "verdict": "DONE(0)" },
+    "observe": {
+      "input": "F-α: 1024bit ブロック内 512 位置ごとに Sign2 値の出現分布を採取",
+      "output_path": "artifacts/bitrag/experiment-168-sign2-position-histogram/results/result.txt",
+      "key_findings": [
+        "byte 127 (pos 508..511) = nibble4 終端タグ位置が統計だけで自動発見 (>83% Spare/Plus パターン固定)",
+        "ASCII 高位 bit 領域 (pos 2,3,6,7,...) は Minus 70% / Plus 76% など極端な位置依存",
+        "rust_ui_dataset は byte 127 偏りが緩い (80%) — 短いファイル多数で終端多様"
+      ]
+    },
+    "orient": {
+      "axiom_alignment": { "L6_iso": "validated", "T1_chain": "supported" },
+      "regression": false,
+      "comment": "測定器が機能している証拠。位置情報を捨てない統計だけで bitRAG 内部構造 (タグ・ASCII不変) を再発見。"
+    },
+    "decide": {
+      "factors": ["position_index", "corpus"],
+      "levels": [["0..511"], ["corpora", "github", "rust_ui"]],
+      "futures": ["F-α 単独", "全パターン並列"],
+      "selected": "全パターン並列 (e168-e171)"
+    },
+    "act": { "command": "qsub bash run.sh (JOB 3)", "next_observe": "位置別エントロピーで真の冗長度測定" },
+    "next_cycle_id": "e169-c01"
+  },
+  {
+    "cycle_id": "e169-c01",
+    "task_ref": "experiment-169-sign2-digram",
+    "origin_task": 114,
+    "started_at": "2026-04-21T01:30:00Z",
+    "ended_at": "2026-04-21T01:35:00Z",
+    "scheduler": { "job_id": 4, "verdict": "DONE(0)" },
+    "observe": {
+      "input": "F-β: 隣接ペア (X_i, X_{i+1}) の同時分布 4x4 + 整数固定小数エントロピー",
+      "output_path": "artifacts/bitrag/experiment-169-sign2-digram/results/result.txt",
+      "metrics_mbit": {
+        "corpora": { "H_X": 1995, "H_XY": 3879, "H_cond": 1882, "I_XY": 112, "compressibility_pct": 5.6 },
+        "github":  { "H_X": 2024, "H_XY": 3966, "H_cond": 1942, "I_XY":  81, "compressibility_pct": 4.0 },
+        "rust_ui": { "H_X": 1986, "H_XY": 3860, "H_cond": 1873, "I_XY": 111, "compressibility_pct": 5.6 }
+      },
+      "key_findings": [
+        "H(X) ≈ 1.99 bit/値 (ほぼ理論最大 2.0)",
+        "I(X;Y) = 0.08-0.11 bit/値 ⇒ 隣接ペアだけで 4-6% 圧縮可能",
+        "Rust UI で (Zero, Zero) が 18.95% と突出 (空白連続パターン)"
+      ]
+    },
+    "orient": {
+      "axiom_alignment": { "A0": "supported (整数固定小数のみ)", "info_extraction": "first_quantification" },
+      "regression": false,
+      "comment": "意味的圧縮の最初の定量。1024bit ブロックあたり 40-56 bit が隣接ペアだけで予測可能 = 6044 ブロックで合計 240-340 Kbit の冗長。"
+    },
+    "decide": {
+      "factors": ["pair_offset", "corpus"],
+      "levels": [["1"], ["corpora", "github", "rust_ui"]],
+      "futures": ["F-β: offset=1 (今回)", "F-β': offset=k 一般化", "F-β'': トリグラム"],
+      "selected": "F-β"
+    },
+    "act": { "command": "qsub bash run.sh (JOB 4)", "next_observe": "trigram / k-shift で長距離相関検出" },
+    "next_cycle_id": "e170-c01"
+  },
+  {
+    "cycle_id": "e170-c01",
+    "task_ref": "experiment-170-sign2-block-xor",
+    "origin_task": 114,
+    "started_at": "2026-04-21T01:30:00Z",
+    "ended_at": "2026-04-21T01:35:00Z",
+    "scheduler": { "job_id": 5, "verdict": "DONE(0)" },
+    "observe": {
+      "input": "F-γ: 連続ブロック対の bytes XOR popcount 分布",
+      "output_path": "artifacts/bitrag/experiment-170-sign2-block-xor/results/result.txt",
+      "popcount_mean": { "corpora": 349, "github": 381, "rust_ui": 391 },
+      "popcount_min":  { "corpora": 147, "github": 321, "rust_ui": 177 },
+      "zero_blocks": 0,
+      "key_findings": [
+        "完全反復ブロック (popcount=0) はゼロ件 — 1024bit 粒度では文字単位反復が直接ブロック整列しない",
+        "popcount 平均 349-391 << 一様ランダム期待 512 ⇒ ブロック間に強い相関",
+        "corpora は最低 popcount=147 (約 14% bit のみ違う) — 高い反復構造を持つ部位を含む"
+      ]
+    },
+    "orient": {
+      "axiom_alignment": { "L6": "supported", "repetition_signal": "weakly_present_at_block_granularity" },
+      "regression": false,
+      "comment": "ブロック粒度 (1024bit) は反復検出には粗すぎ。次は sub-block (例: 256bit ローリング窓) または min-hash 系で再検出。"
+    },
+    "decide": {
+      "factors": ["granularity"],
+      "levels": [["1024bit_block"]],
+      "futures": ["sub-block ローリング", "min-hash", "shift-1 XOR"],
+      "selected": "1024bit (今回)"
+    },
+    "act": { "command": "qsub bash run.sh (JOB 5)", "next_observe": "256bit 窓で反復率の真値" },
+    "next_cycle_id": "e171-c01"
+  },
+  {
+    "cycle_id": "e171-c01",
+    "task_ref": "experiment-171-sign2-spare-channel",
+    "origin_task": 114,
+    "started_at": "2026-04-21T01:30:00Z",
+    "ended_at": "2026-04-21T01:35:00Z",
+    "scheduler": { "job_id": 6, "verdict": "DONE(0)" },
+    "observe": {
+      "input": "F-δ: Spare(11) を 1 とする 512bit マスクを抽出し run-length と pack byte popcount を採取",
+      "output_path": "artifacts/bitrag/experiment-171-sign2-spare-channel/results/result.txt",
+      "spare_rate_pct": { "corpora": 15.57, "github": 19.14, "rust_ui": 15.51 },
+      "run_length_pct": {
+        "corpora": { "1": 87.92, "2": 10.55, "3": 1.51 },
+        "github":  { "1": 82.81, "2": 15.80, "3": 1.36 },
+        "rust_ui": { "1": 79.31, "2": 19.44, "3": 1.23 }
+      },
+      "key_findings": [
+        "Spare は単発出現が 80-88%、最大連続 4 まで — UTF-8 多バイト先頭は最大 4 byte = 4 連続を確認",
+        "全無ブロック / 全埋ブロックともゼロ — Spare はブロック内に必ず散る構造",
+        "コーパス別 Spare 率: github が 19.1% で最高 (混成テキスト ⇒ バイナリ寄り混入の指紋)"
+      ]
+    },
+    "orient": {
+      "axiom_alignment": { "L2_supplement": "validated_in_real_corpus", "spare_as_boundary_marker": "supported" },
+      "regression": false,
+      "comment": "Spare チャネルが UTF-8 境界 / バイナリ侵入の自然マーカーとして機能する仮説を 3 コーパスで支持。"
+    },
+    "decide": {
+      "factors": ["corpus"],
+      "levels": [["corpora", "github", "rust_ui"]],
+      "futures": ["Spare マスクの再帰圧縮", "Spare 配置と UTF-8 境界の照合", "Spare チャネルへの付帯メタ書き込み試験"],
+      "selected": "F-δ 基本"
+    },
+    "act": { "command": "qsub bash run.sh (JOB 6)", "next_observe": "Spare 位置と UTF-8 境界の一致率" },
+    "next_cycle_id": "e172-c01"
   }
 ]
