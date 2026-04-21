@@ -6,9 +6,14 @@
 //   qrun --any <コマンド> [引数...]
 //   qrun --owner myexp --after 1 2 node foo.mjs
 //   qrun --parallel cmd1 ::: cmd2 ::: cmd3
+//   qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs
 //
 // qsub で受け付けられる --owner / --after もそのまま SUBMIT に転送される。
 // qrun 固有のフラグ（--marker / --any / --parallel）だけを事前に取り出す。
+//
+// --parallel モードでは各 ::: ブロックの先頭に独立した --owner / --after を
+// 指定できる。ブロック内の --owner / --after は qsub フラグとしてデーモンに転送
+// され、残りがコマンド文字列として扱われる。
 //
 // 処理の流れ（通常モード）:
 //   1. スケジューラソケットに SUBMIT を送りジョブ ID を取得
@@ -17,9 +22,10 @@
 //
 // 処理の流れ（--parallel モード）:
 //   1. ::: 区切りで複数コマンドに分割
-//   2. 各コマンドを順次 SUBMIT し、全ジョブ ID を収集
-//   3. qwait <id1> <id2> ... で全ジョブ完了を一括待機
-//   4. 全ジョブの成否をまとめてマーカーファイルに追記する
+//   2. 各ブロックの --owner / --after を解析し、コマンド部を分離
+//   3. 各コマンドを順次 SUBMIT し、全ジョブ ID を収集
+//   4. qwait <id1> <id2> ... で全ジョブ完了を一括待機
+//   5. 全ジョブの成否をまとめてマーカーファイルに追記する
 //
 // SCHED_SOCKET 環境変数でソケットパスを上書き可能。
 //
@@ -102,10 +108,16 @@ fn is_finished_state(state: &str) -> bool {
     state.starts_with("DONE") || state.starts_with("FAILED")
 }
 
-/// 1 つのコマンド文字列をスケジューラに投入してジョブ ID を返す
-fn submit_job(cwd: &str, cmd: &str) -> u64 {
+/// 1 つのコマンド文字列をスケジューラに投入してジョブ ID を返す。
+/// submit_flags には "--owner <scope>" や "--after <id1> <id2>" 等を含められる。
+fn submit_job(cwd: &str, submit_flags: &str, cmd: &str) -> u64 {
     let sp = effective_socket_path();
-    eprintln!("[qrun] SUBMIT: {}", cmd);
+    let flags_display = if submit_flags.is_empty() {
+        String::new()
+    } else {
+        format!("{} ", submit_flags)
+    };
+    eprintln!("[qrun] SUBMIT: {}{}", flags_display, cmd);
 
     let mut stream = UnixStream::connect(&sp).unwrap_or_else(|_| {
         eprintln!("エラー: デーモンに接続できません (socket={})", sp);
@@ -113,7 +125,12 @@ fn submit_job(cwd: &str, cmd: &str) -> u64 {
         std::process::exit(1);
     });
 
-    writeln!(stream, "SUBMIT --cwd {} {}", cwd, cmd).unwrap();
+    let submit_line = if submit_flags.is_empty() {
+        format!("SUBMIT --cwd {} {}\n", cwd, cmd)
+    } else {
+        format!("SUBMIT --cwd {} {} {}\n", cwd, submit_flags, cmd)
+    };
+    stream.write_all(submit_line.as_bytes()).unwrap();
 
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
@@ -137,7 +154,97 @@ fn submit_job(cwd: &str, cmd: &str) -> u64 {
     }
 }
 
-/// args を ":::" で分割して複数のコマンドリストに返す。
+/// ::: ブロック 1 つから抽出した per-block フラグとコマンド部
+struct BlockSpec {
+    /// --owner <scope>
+    owner: Option<String>,
+    /// --after <id1> <id2> ...
+    after: Vec<u64>,
+    /// 実際に実行するコマンドとその引数
+    cmd_parts: Vec<String>,
+}
+
+impl BlockSpec {
+    /// SUBMIT に渡す "--owner xxx --after 1 2" 形式のフラグ文字列を生成する
+    fn submit_flags(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(ref o) = self.owner {
+            parts.push(format!("--owner {}", o));
+        }
+        if !self.after.is_empty() {
+            let ids: Vec<String> = self.after.iter().map(|id| id.to_string()).collect();
+            parts.push(format!("--after {}", ids.join(" ")));
+        }
+        parts.join(" ")
+    }
+}
+
+/// ブロック引数（Vec<String>）を解析して BlockSpec を返す。
+/// ブロック先頭の --owner / --after は qsub フラグとして取り出し、
+/// 残りをコマンド部とする。コマンド部が空の場合はエラーで終了する。
+fn parse_block(args: Vec<String>, block_index: usize) -> BlockSpec {
+    let mut owner: Option<String> = None;
+    let mut after: Vec<u64> = Vec::new();
+    let mut cmd_parts: Vec<String> = Vec::new();
+    let mut i = 0;
+
+    while i < args.len() {
+        match args[i].as_str() {
+            "--owner" => {
+                i += 1;
+                if i >= args.len() {
+                    eprintln!(
+                        "エラー: ブロック {} の --owner の後にスコープ名が必要です",
+                        block_index + 1
+                    );
+                    eprintln!("  例: qrun --parallel --owner myexp node a.mjs ::: --owner other node b.mjs");
+                    std::process::exit(1);
+                }
+                owner = Some(args[i].clone());
+                i += 1;
+            }
+            "--after" => {
+                i += 1;
+                let before = after.len();
+                while i < args.len() {
+                    if let Ok(id) = args[i].parse::<u64>() {
+                        after.push(id);
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if after.len() == before {
+                    eprintln!(
+                        "エラー: ブロック {} の --after の後にジョブ ID（数値）が必要です",
+                        block_index + 1
+                    );
+                    eprintln!("  例: qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs");
+                    std::process::exit(1);
+                }
+            }
+            _ => {
+                // コマンド部の開始：残り全てをコマンドとして取り込む
+                cmd_parts = args[i..].to_vec();
+                break;
+            }
+        }
+    }
+
+    if cmd_parts.is_empty() {
+        eprintln!(
+            "エラー: ブロック {} にコマンドが指定されていません（フラグのみです）",
+            block_index + 1
+        );
+        eprintln!("  各ブロックには実行するコマンドを含める必要があります。");
+        eprintln!("  例: qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs");
+        std::process::exit(1);
+    }
+
+    BlockSpec { owner, after, cmd_parts }
+}
+
+/// args を ":::" で分割して複数のブロック引数リストに返す。
 /// 空セグメント（連続した ::: や先頭/末尾の :::）はエラーとして報告する。
 fn split_parallel_commands(args: &[String]) -> Vec<Vec<String>> {
     let mut commands: Vec<Vec<String>> = Vec::new();
@@ -169,6 +276,7 @@ fn split_parallel_commands(args: &[String]) -> Vec<Vec<String>> {
 fn print_usage() {
     eprintln!("使い方: qrun [--marker <path>] [--any] <コマンド> [引数...] [--marker <path>]");
     eprintln!("       qrun --parallel <cmd1> ::: <cmd2> ::: <cmd3> [--marker <path>]");
+    eprintln!("       qrun --parallel [--owner O] [--after ID...] <cmd1> ::: [--owner O] [--after ID...] <cmd2>");
     eprintln!();
     eprintln!("  ジョブをキューに投入し、完了を待ち、マーカーに結果を書く。");
     eprintln!("  qsub → qwait-mark を 1 行で実行するショートハンド。");
@@ -181,6 +289,12 @@ fn print_usage() {
     eprintln!("  qsub 互換フラグ（コマンドの一部として転送される）:");
     eprintln!("    --owner <scope>  ジョブをオーナースコープに紐づける");
     eprintln!("    --after <id>...  指定ジョブ完了後に実行");
+    eprintln!();
+    eprintln!("  --parallel モードでのブロックごとのフラグ指定:");
+    eprintln!("    各 ::: ブロックの先頭に --owner / --after を置くと、");
+    eprintln!("    そのブロックのジョブにだけ独立して適用される。");
+    eprintln!("    例: qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs");
+    eprintln!("    例: qrun --parallel --owner expA node a.mjs ::: --owner expB node b.mjs");
     eprintln!();
     eprintln!("  -- 区切り:");
     eprintln!("    -- 以降の引数は qrun フラグを解釈せずそのままコマンドに転送する。");
@@ -195,6 +309,8 @@ fn print_usage() {
     eprintln!("    qrun -- node tool.mjs --marker out.txt        # tool へ転送");
     eprintln!("    qrun --parallel node exp_a.mjs ::: node exp_b.mjs ::: node exp_c.mjs");
     eprintln!("    qrun --parallel node exp_a.mjs ::: node exp_b.mjs --marker /tmp/done");
+    eprintln!("    qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs");
+    eprintln!("    qrun --parallel --owner A --after 1 node a.mjs ::: --owner B node b.mjs");
     eprintln!();
     eprintln!("  マーカー規約: 成功=1, 失敗=-1 を追記");
 }
@@ -218,6 +334,9 @@ fn main() {
     //
     // --help / -h はコマンド部分がまだ空の場合にのみ qrun のヘルプを表示する。
     // コマンド開始後に現れた場合はコマンドに転送される。
+    //
+    // --parallel モードでは ::: で分割された各ブロックの先頭に --owner / --after を
+    // 指定できる。ブロック内フラグは parse_block() で解析される。
 
     // -- 区切り位置を検索
     let sep_pos = args.iter().position(|a| a == "--");
@@ -299,23 +418,31 @@ fn main() {
             std::process::exit(1);
         }
 
-        let commands = split_parallel_commands(&command_args);
+        let raw_blocks = split_parallel_commands(&command_args);
 
-        if commands.is_empty() {
+        if raw_blocks.is_empty() {
             eprintln!("エラー: --parallel モードですがコマンドが指定されていません");
             std::process::exit(1);
         }
 
-        if commands.len() == 1 {
+        if raw_blocks.len() == 1 {
             eprintln!("警告: --parallel が指定されましたがコマンドが 1 つしかありません。");
             eprintln!("  複数コマンドは ::: で区切ってください。");
         }
 
+        // 各ブロックの --owner / --after を解析して BlockSpec に変換する
+        let blocks: Vec<BlockSpec> = raw_blocks
+            .into_iter()
+            .enumerate()
+            .map(|(idx, args)| parse_block(args, idx))
+            .collect();
+
         // 全コマンドを投入してジョブ ID を収集
         let mut job_ids: Vec<u64> = Vec::new();
-        for cmd_parts in &commands {
-            let cmd = cmd_parts.join(" ");
-            let id = submit_job(&cwd, &cmd);
+        for block in &blocks {
+            let flags = block.submit_flags();
+            let cmd = block.cmd_parts.join(" ");
+            let id = submit_job(&cwd, &flags, &cmd);
             job_ids.push(id);
         }
 
@@ -472,10 +599,9 @@ fn main() {
         // ================================================================
         // 通常モード（従来通り）: 1 コマンドを投入して待機
         // ================================================================
-        let submit_args = command_args;
-        let cmd = submit_args.join(" ");
+        let cmd = command_args.join(" ");
 
-        let job_id = submit_job(&cwd, &cmd);
+        let job_id = submit_job(&cwd, "", &cmd);
 
         // ---- ステップ2: qwait で完了待機 ----
         let mut qwait_args: Vec<String> = Vec::new();

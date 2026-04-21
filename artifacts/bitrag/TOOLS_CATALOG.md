@@ -305,6 +305,10 @@ qrun --owner myexp --after 1 2 node foo.mjs        # qsub 互換フラグも使�
 # --parallel: ::: 区切りで複数コマンドを一括投入し、全完了後にまとめてマーカーを書く
 qrun --parallel node exp_a.mjs ::: node exp_b.mjs ::: node exp_c.mjs
 qrun --parallel node exp_a.mjs ::: node exp_b.mjs --marker /tmp/done
+
+# --parallel + ブロックごとの --after / --owner: 各ジョブに独立した依存・スコープを設定
+qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs
+qrun --parallel --owner expA --after 1 node a.mjs ::: --owner expB node b.mjs
 ```
 
 **オプション**:
@@ -320,6 +324,8 @@ qrun --parallel node exp_a.mjs ::: node exp_b.mjs --marker /tmp/done
 > **フラグ解釈の範囲**: `--marker` / `--any` / `--parallel` は `--` 区切りより前であればどこに現れても qrun が解釈し、コマンドへの転送から除外する。`--` 以降の引数はフラグ解釈せずすべてコマンドに転送する。
 
 > **`--parallel` モードの動作**: `::: ` でコマンドを区切ると、それぞれを独立したジョブとして即時投入し、全ジョブ ID をまとめて `qwait` に渡す。全ジョブ完了後にマーカーへ 1 行だけ追記する（全 DONE → `1`、いずれか FAILED → `-1`）。グリッドサーチや独立した複数実験の一括投入に便利。
+
+> **ブロックごとの `--owner` / `--after`**: `--parallel` モードでは、各 `:::` ブロックの先頭に `--owner` や `--after` を置くと、そのブロックのジョブにだけ独立して適用される。ブロック内のフラグはコマンド部より前に記述する必要がある。コマンド部が見つかった時点でそのブロック内のフラグ解釈は終了し、残りはすべてコマンド引数として転送される。
 
 > **制約**: `--parallel` と `--any` は同時に指定できません（意味的に矛盾するため）。`--parallel` は全ジョブ完了を保証しますが、`--any` はいずれか 1 つで処理を進めるため相互排他です。
 

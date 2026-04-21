@@ -127,9 +127,28 @@ else
 fi
 ```
 
+##### ブロックごとの --after / --owner
+
+各 `:::` ブロックの**先頭**に `--after` や `--owner` を置くと、そのブロックのジョブにだけ独立して適用されます。依存関係を持つジョブ群を並列投入したい場合に使います。
+
+```bash
+# ジョブ 1 完了後に a.mjs、ジョブ 2 完了後に b.mjs を実行（それぞれ独立した依存）
+qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs
+
+# ブロックごとに --owner を指定（異なるスコープに紐づける）
+qrun --parallel --owner expA node a.mjs ::: --owner expB node b.mjs
+
+# --owner と --after を組み合わせる
+qrun --parallel --owner expA --after 1 node a.mjs ::: --owner expB --after 2 node b.mjs
+
+# マーカーパスも同時に指定できる
+qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs --marker /tmp/done
+```
+
+> **フラグの位置**: `--owner` / `--after` はブロックの**先頭**（コマンド名より前）に書く必要があります。コマンド名が現れた時点でそのブロックのフラグ解釈は終了し、残りはすべてコマンド引数として転送されます。
+>
 > **マーカー規約**: 全ジョブ `DONE` → `1`、いずれかのジョブ `FAILED` → `-1` を追記。  
-> **制約**: `--parallel` と `--any` は同時に指定できません。`--parallel` は全ジョブ完了を保証しますが、`--any` はいずれか 1 つで処理を進めるため意味的に矛盾します（指定するとエラーで終了します）。  
-> **注意**: 各コマンドに `--owner` / `--after` のような qsub 互換フラグを渡したい場合は、そのコマンドブロック内に含めてください（例: `node exp_a.mjs --owner myexp` は現状 qsub へそのまま転送されます）。
+> **制約**: `--parallel` と `--any` は同時に指定できません。`--parallel` は全ジョブ完了を保証しますが、`--any` はいずれか 1 つで処理を進めるため意味的に矛盾します（指定するとエラーで終了します）。
 
 ### qwait-mark — ID 取得済みの場合に使う
 
