@@ -121,15 +121,26 @@
 - 参照: `bitset.rs::xcorr / xcorr_idf`、テスト未網羅 (★)。
 - 反例: `nw·64` 近傍で 1〜2 bit のずれ、E155b で観測。実用範囲では無視可。
 
-### T08 (F08/F22 — `E` の加法性 (cyclic-XOR)) ★ (Task#1 文書 A4 が公理化、構成的検証は未)
-- 言明: `E(x ⊕ y) = E(x) ⊕ E(y)` (1024-bit cyclic XOR の意味で)。
+### T08 (F08/F22 — `E` の加法性 (cyclic-XOR)) ☆ 反例あり (Task#111 で実測棄却)
+- 言明 (棄却済): `E(x ⊕ y) = E(x) ⊕ E(y)` (1024-bit cyclic XOR の意味で)。
   すなわち `E: {0,1}^* → (GF(2))^{1024}` は GF(2) 線型。
-- 前提: `n4_gram_circ` が 1-bit スライドで gram を生成 (循環 bit ストリーム);
-  `bit_addr(i,g) = (4i+g) mod 1024` で衝突上 XOR が打ち消し合う。
-- 参照: `object_capsule.rs::ObjectCapsule::encode`。
-  既存テストは `encode_decode_deterministic / xnor_l1_identity` のみで
-  加法性は未検証。**bitRAG は加法性を未確認のまま設計しており反証可能**。
-- 反例で破れた場合: 軸 B 三つ組 (T13) と E84/E91 系の同値判定が崩れる。
+- 反例の理由: `n4_gram_circ` の bit 抽出は GF(2) 線型だが、
+  `bit_addr(i,g) = (4i + g) mod 1024` は gram 値 `g` を **整数として** 用いるため、
+  `g_x ⊕ g_y` (bit) と `g_x + g_y` (整数) が一致しない場合に flip 位置が異なり、
+  XOR 畳み込みが線型性を保てない。
+- 実測 (Task#111, `test_capsule_additivity_proptest`):
+  - 等長ケース (ランダム 1024B × 1000 ペア):
+    `mean(d) = 512.482, max(d) = 560, zero_ratio = 0.0000`
+  - 長さ違いケース (512B / 1024B、短い側を 0 詰め × 200 ペア):
+    `mean(d) = 512.010, max(d) = 564, zero_ratio = 0.0000`
+  - 1024-bit のうち平均 512 bit (≈ 50%) が `E(x⊕y)` と `E(x)⊕E(y)` で食い違う。
+    これはランダムな 2 つの 1024-bit ベクトルの期待ハミング距離と一致しており、
+    加法性は**ほぼ完全に成立しない** (近似加法でもない)。
+- 参照: `object_capsule.rs::ObjectCapsule::encode`、
+  テスト `tests::test_capsule_additivity_proptest` (回帰として `max(d) > 0` を契約化)。
+- 影響: 軸 B 三つ組 (T13) と E84/E91 系の「`E(x)⊕E(y)` を介した同値判定」は
+  GF(2) 線型性に依存しないハミング距離ベースの近傍判定に限定して扱う必要がある。
+  A4 を公理から外し、`E` を「衝突許容の非線型ハッシュ圧縮」として再定式化するのが妥当。
 
 ### T09 (F09 — `d` がハミング距離 = 距離公理) ★★★
 - 言明: `d(c,c) = 0`, `d(c1,c2) = d(c2,c1)`, `d(c1,c3) ≤ d(c1,c2) + d(c2,c3)`。
@@ -476,7 +487,7 @@
 | **Tropical SVD のテキスト検索行列への適用** (E163d) | Cuninghame-Green は理論的、Maclagan-Sturmfels も geometry 中心。NLP/IR への適用例は希少。 | leaf×NSEG popcount 行列に対し greedy rank-1 deflation で AND argmax を Rust=87% / 法律=37% で復元。 | E163d |
 | **GF(2) Smith Normal Form の word-parallel 大規模実装** (T22) | MacWilliams-Sloane は理論 / 小サイズ例。 | NSEG=8 × V=65536 で word-parallel u64 XOR により 3 コーパス (列 XOR ops 19〜22 万) を実時間で分解、rank=8 を実証。 | E163b |
 | **Gram 行列の第一固有方向支配と AND/OR/XOR ルーティング崩壊の関係** (T21) | Golub-Van Loan は spectral theory のみ。NLP では topic model 文脈でしか議論されない。 | E161 で観測された 12.5% (=1/NSEG) 壁を E163a の σ_1²/Σ ≥ 60% で代数的に説明。 | E161-*, E163a |
-| **cyclic-XOR を用いた可逆性のないバイト→bit 圧縮の定理化** (T08) | Bloom Filter は false-positive のみ、Charikar SimHash は LSH 文脈のみ。 | bitRAG の `E` は加法的 (T08) として設計されているが、実検証テストは未実装 (xnor_l1_identity のみ)。反証可能。 | E84, E91, (新設要) |
+| **cyclic-XOR を用いた可逆性のないバイト→bit 圧縮の定理化** (T08) | Bloom Filter は false-positive のみ、Charikar SimHash は LSH 文脈のみ。 | Task#111 で `E(x⊕y)` と `E(x)⊕E(y)` のハミング距離分布を実測し、平均 ≈ 512 / 1024 (= ランダム期待値) となり加法性は反証された。`E` は非線型ハッシュ圧縮として再定式化が必要。 | E84, E91, Task#111 |
 | **shift_k と ContextWindow N の独立性** (Task#1 §8 #5) | Cayley graph 上の random walk 解析はあるが NLP IR への定量比較なし。 | bitRAG は 2 軸 (k, N) を独立変数として E155/E160 で sweep 可能。 | E155b, E160 |
 | **rustc オラクル等価 vs `≡` 同値類** (T13) | コンパイラ等価 / 観測等価の理論はあるが (Pitts), bit 表現に基づく粗化は未開拓。 | 軸 B 三つ組 ≡ が rustc 等価より粗いか細かいかを E84 系で比較できる素地がある。 | (未着手, E1xx 新設候補) |
 | **語彙近傍シフト畳み込み + IDF² + tropical 因数化の 3 軸組み合わせ** | 個別研究はあるが組み合わせ研究は皆無。 | bitRAG は F07 + F18 + E163d を同一フレームで扱える唯一の試み。 | E155b, E157, E163d |
@@ -601,7 +612,7 @@ T08 / T10 / T15 など現状 ☆ (反証可能 / 未検証) の定理につい�
 
 | 定理 | 必要な検証 | 次実験 ID (案) | 走行コマンド (案) | 期待 PASS 条件 |
 |------|------|--------------|-----------------|---------------|
-| T08 (`E(x⊕y)=E(x)⊕E(y)`) | 1024-bit カプセル加法性 | E164a-capsule-additivity | `cargo test -p bitrag-core capsule_additivity_proptest --release` | mean(d) = 0 ∧ max(d) ≤ 0 |
+| T08 (`E(x⊕y)=E(x)⊕E(y)`) ✗ 反証済 (Task#111) | 1024-bit カプセル加法性 | `bitrag-core::object_capsule::tests::test_capsule_additivity_proptest` | `cargo test -p bitrag-core test_capsule_additivity_proptest --release -- --nocapture` | (反証済) mean(d) ≈ 512.5, max(d) = 560, zero_ratio = 0 |
 | T10 (rustc オラクル決定性) | 同一入力の再現性 | E164b-rustc-determinism | `bash scripts/run_rustc_replay.sh` | 1000 試行で err 列が完全一致 |
 | T15 (BNF 標準規則の局所最適性) | 演算列順序 permutation | E164c-bnf-perm | `cargo run --bin bnf_perm_sweep` | 標準規則 ≥ 全 permutation の pass 率 |
 | T13 (≡ ⊆ rustc 等価) | 軸 B 同値類の rustc 一致率 | E164d-equiv-quotient | `cargo run --bin equiv_vs_rustc` | 同値類内一致率 ≥ 95% |

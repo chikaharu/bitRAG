@@ -309,6 +309,109 @@ mod tests {
         assert!(p <= 1024, "popcount={p} out of range");
     }
 
+    /// 単純な決定論的 RNG (SplitMix64)。外部依存を増やさないため自前実装。
+    fn splitmix64(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9E3779B97F4A7C15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+        z ^ (z >> 31)
+    }
+
+    fn random_bytes(state: &mut u64, n: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(n);
+        while out.len() < n {
+            let v = splitmix64(state);
+            for k in 0..8 {
+                if out.len() < n {
+                    out.push((v >> (k * 8)) as u8);
+                }
+            }
+        }
+        out
+    }
+
+    fn capsule_xor(a: &ObjectCapsule, b: &ObjectCapsule) -> ObjectCapsule {
+        let mut w = [0u64; 16];
+        for i in 0..16 {
+            w[i] = a.0[i] ^ b.0[i];
+        }
+        ObjectCapsule(w)
+    }
+
+    /// T08 の加法性 `E(x ⊕ y) == E(x) ⊕ E(y)` を 1024 バイト × 1000 ペアで実測する。
+    /// 同じテスト内で長さ違いケース (短い側を 0 詰めして XOR) も測る。
+    /// 完全加法性が崩れていることを反例として明示し、分布統計を表示する。
+    #[test]
+    fn test_capsule_additivity_proptest() {
+        let n_pairs = 1000usize;
+        let len = 1024usize;
+        let mut state: u64 = 0xDEAD_BEEF_CAFE_F00D;
+        let mut sum_d: u64 = 0;
+        let mut max_d: u32 = 0;
+        let mut zero_cnt: usize = 0;
+        for _ in 0..n_pairs {
+            let x = random_bytes(&mut state, len);
+            let y = random_bytes(&mut state, len);
+            let xy: Vec<u8> = x.iter().zip(y.iter()).map(|(a, b)| a ^ b).collect();
+            let ex = ObjectCapsule::encode(&x);
+            let ey = ObjectCapsule::encode(&y);
+            let exy = ObjectCapsule::encode(&xy);
+            let lhs_xor_rhs = capsule_xor(&exy, &capsule_xor(&ex, &ey));
+            let d = lhs_xor_rhs.popcount();
+            sum_d += d as u64;
+            if d > max_d {
+                max_d = d;
+            }
+            if d == 0 {
+                zero_cnt += 1;
+            }
+        }
+        let mean = sum_d as f64 / n_pairs as f64;
+        let zero_ratio = zero_cnt as f64 / n_pairs as f64;
+        eprintln!(
+            "[T08 additivity, equal-length 1024B × {n_pairs} pairs] \
+             mean(d)={mean:.3} max(d)={max_d} zero_ratio={zero_ratio:.4}"
+        );
+
+        // 長さ違いケース: 512B と 1024B (短い側を 0 詰め)。
+        let n_pairs2 = 200usize;
+        let mut sum_d2: u64 = 0;
+        let mut max_d2: u32 = 0;
+        let mut zero_cnt2: usize = 0;
+        for _ in 0..n_pairs2 {
+            let x = random_bytes(&mut state, 512);
+            let y = random_bytes(&mut state, 1024);
+            let mut x_pad = x.clone();
+            x_pad.resize(1024, 0);
+            let xy: Vec<u8> = x_pad.iter().zip(y.iter()).map(|(a, b)| a ^ b).collect();
+            let ex = ObjectCapsule::encode(&x_pad);
+            let ey = ObjectCapsule::encode(&y);
+            let exy = ObjectCapsule::encode(&xy);
+            let d = capsule_xor(&exy, &capsule_xor(&ex, &ey)).popcount();
+            sum_d2 += d as u64;
+            if d > max_d2 {
+                max_d2 = d;
+            }
+            if d == 0 {
+                zero_cnt2 += 1;
+            }
+        }
+        let mean2 = sum_d2 as f64 / n_pairs2 as f64;
+        let zero_ratio2 = zero_cnt2 as f64 / n_pairs2 as f64;
+        eprintln!(
+            "[T08 additivity, mismatched-length 512B/1024B (zero-pad) × {n_pairs2} pairs] \
+             mean(d)={mean2:.3} max(d)={max_d2} zero_ratio={zero_ratio2:.4}"
+        );
+
+        // 反例の存在を契約として固定する: 完全加法性は成立しない。
+        // これは T08 が反例ありに格下げされていることを保証するための回帰テスト。
+        assert!(
+            max_d > 0,
+            "T08 additivity unexpectedly holds — 仕様格上げの再評価が必要"
+        );
+    }
+
     #[test]
     fn test_decode_stub_compiles_with_rustfmt_check() {
         let c = ObjectCapsule::encode(b"pub fn compute(a: u32, b: u64) -> u64 { 0 }");

@@ -35,9 +35,19 @@ sim_shift(A, B) = Σ_{k=-K}^{K} decay^|k| · μ(A ∩ shift_k(B))
 ```
 は OOV gram を語彙近傍で救済する作用素である。
 
-### 公理 A4 (循環 XOR 圧縮)
+### 公理 A4 (循環 XOR 圧縮) — ☆ 加法性は反証済 (Task#111)
 任意のバイト列はカプセル化作用素 `E: bytes → {0,1}^1024` (C13 `ObjectCapsule::encode`) で固定長 1024-bit に圧縮できる。
-E は加法的 (循環 XOR) であり、距離はハミング距離 (`xnor_l1`) で与えられる。
+距離はハミング距離 (`xnor_l1`) で与えられる。
+
+**改訂 (Task#111):** 当初 A4 は「`E` は加法的 (循環 XOR): `E(x⊕y) = E(x)⊕E(y)`」と
+公理化していたが、`bitrag-core::object_capsule::tests::test_capsule_additivity_proptest`
+にて 1024B × 1000 ペア / 512B-1024B 長さ違い × 200 ペアで実測した結果、
+`E(x⊕y)` と `E(x)⊕E(y)` のハミング距離は平均 ≈ 512 / 1024 (= ランダム期待値)、
+zero_ratio = 0 となり、加法性は完全に成立しないことが示された。
+理由は `bit_addr(i, g) = (4i + g) mod 1024` が gram 値 `g` を整数として用いるため、
+GF(2) 上の線型性が壊れる点にある。`E` は今後**非線型ハッシュ圧縮** (SimHash / Bloom 系)
+として扱い、加法性に依存する派生 (軸 B 三つ組 T13、E84/E91 系の同値判定など) は
+ハミング距離の近傍判定に限定する。詳細は `THEORY_FORMALIZATION.md` §2 T08。
 
 ### 公理 A5 (オラクル一価性)
 `rustc` は判定オラクルである。任意の候補ソース `s` に対し `(error_count, stderr) = rustc_run(s)` は決定的であり、`error_count = 0` を真理値「コンパイル可能」とする。
