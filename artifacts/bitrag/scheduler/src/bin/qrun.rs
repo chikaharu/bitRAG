@@ -979,4 +979,153 @@ mod tests {
         let result = split_parallel_commands(&args);
         assert!(result.is_err(), "consecutive ::: should be an error");
     }
+
+    // -----------------------------------------------------------------------
+    // encode_path
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn encode_path_no_special_chars() {
+        assert_eq!(encode_path("/home/user/project"), "/home/user/project");
+    }
+
+    #[test]
+    fn encode_path_space() {
+        assert_eq!(encode_path("/home/my project"), "/home/my%20project");
+    }
+
+    #[test]
+    fn encode_path_multiple_spaces() {
+        assert_eq!(encode_path("a b c"), "a%20b%20c");
+    }
+
+    #[test]
+    fn encode_path_percent_sign() {
+        assert_eq!(encode_path("/tmp/100%done"), "/tmp/100%25done");
+    }
+
+    #[test]
+    fn encode_path_percent_and_space() {
+        assert_eq!(encode_path("/tmp/50% done"), "/tmp/50%25%20done");
+    }
+
+    #[test]
+    fn encode_path_already_encoded_sequence_is_double_encoded() {
+        // encode_path is not idempotent: a literal "%20" becomes "%2520"
+        assert_eq!(encode_path("/tmp/%20"), "/tmp/%2520");
+    }
+
+    #[test]
+    fn encode_path_empty_string() {
+        assert_eq!(encode_path(""), "");
+    }
+
+    // -----------------------------------------------------------------------
+    // is_success_state
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn is_success_state_done_bare() {
+        assert!(is_success_state("DONE"));
+    }
+
+    #[test]
+    fn is_success_state_done_zero() {
+        assert!(is_success_state("DONE(0)"));
+    }
+
+    #[test]
+    fn is_success_state_done_nonzero_is_failure() {
+        assert!(!is_success_state("DONE(1)"));
+        assert!(!is_success_state("DONE(2)"));
+        assert!(!is_success_state("DONE(127)"));
+    }
+
+    #[test]
+    fn is_success_state_failed_is_not_success() {
+        assert!(!is_success_state("FAILED"));
+    }
+
+    #[test]
+    fn is_success_state_pending_states_are_not_success() {
+        assert!(!is_success_state("PENDING"));
+        assert!(!is_success_state("RUNNING"));
+        assert!(!is_success_state(""));
+    }
+
+    // -----------------------------------------------------------------------
+    // is_finished_state
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn is_finished_state_done_bare() {
+        assert!(is_finished_state("DONE"));
+    }
+
+    #[test]
+    fn is_finished_state_done_zero() {
+        assert!(is_finished_state("DONE(0)"));
+    }
+
+    #[test]
+    fn is_finished_state_done_nonzero() {
+        assert!(is_finished_state("DONE(1)"));
+        assert!(is_finished_state("DONE(127)"));
+    }
+
+    #[test]
+    fn is_finished_state_failed() {
+        assert!(is_finished_state("FAILED"));
+    }
+
+    #[test]
+    fn is_finished_state_pending_states_are_not_finished() {
+        assert!(!is_finished_state("PENDING"));
+        assert!(!is_finished_state("RUNNING"));
+        assert!(!is_finished_state(""));
+    }
+
+    // -----------------------------------------------------------------------
+    // BlockSpec::submit_flags — additional edge cases
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn submit_flags_only_owner() {
+        let spec = BlockSpec {
+            owner: Some("myexp".to_string()),
+            after: vec![],
+            cmd_parts: vec!["echo".to_string()],
+        };
+        assert_eq!(spec.submit_flags(), "--owner myexp");
+    }
+
+    #[test]
+    fn submit_flags_only_after_multiple_ids() {
+        let spec = BlockSpec {
+            owner: None,
+            after: vec![1, 2, 3],
+            cmd_parts: vec!["echo".to_string()],
+        };
+        assert_eq!(spec.submit_flags(), "--after 1 2 3");
+    }
+
+    #[test]
+    fn submit_flags_owner_and_after() {
+        let spec = BlockSpec {
+            owner: Some("expB".to_string()),
+            after: vec![10, 20],
+            cmd_parts: vec!["echo".to_string()],
+        };
+        assert_eq!(spec.submit_flags(), "--owner expB --after 10 20");
+    }
+
+    #[test]
+    fn submit_flags_no_owner_no_after() {
+        let spec = BlockSpec {
+            owner: None,
+            after: vec![],
+            cmd_parts: vec!["echo".to_string()],
+        };
+        assert_eq!(spec.submit_flags(), "");
+    }
 }
