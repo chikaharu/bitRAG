@@ -11,6 +11,11 @@
 //   OWNER DROP <name> → OK or ERR
 //   OWNER KILL <name> → OK killed N
 //   QUIT          → OK (デーモン停止)
+//
+// バッチモード (--batch / -b):
+//   全ジョブ完了時に自動終了する。
+//   いずれかのジョブがエラー (exit != 0) で終了した場合、
+//   自プロセスを SIGTSTP でサスペンドし、fg で再開後に exit(1)。
 
 #[path = "../cascade_guard.rs"]
 mod cascade_guard;
@@ -22,9 +27,14 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::{Child, Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, AtomicBool, Mutex, OnceLock};
+use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
+
+/// バッチモード完了通知
+/// Some(true) = 全ジョブ成功 / Some(false) = いずれかエラー
+type BatchTx = mpsc::Sender<bool>;
 
 const DEFAULT_SOCKET_PATH: &str  = "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
 const DEFAULT_LOG_DIR:     &str  = "/home/runner/workspace/artifacts/bitrag/scheduler/logs";
