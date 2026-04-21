@@ -126,6 +126,90 @@ struct Factorization {
     current: Vec<Vec<i64>>,  // V×N  (= tropical_matmul(U, V))
     k_nontrivial: usize,     // bias を除いた greedy rank 数
 }
+
+// pivot 列の選択戦略
+//   SumResidual : Σ_i (A[i,j] - current[i,j]) が最大の列
+//   ColVariance: 残差列のサンプル分散が最大の列 (V*Σx² - (Σx)²)
+//   RandomLcg  : 残差合計 > 0 の列から決定的 LCG で選択
+#[derive(Copy, Clone, Debug)]
+enum PivotStrategy { SumResidual, ColVariance, RandomLcg }
+
+fn pick_pivot(strat: PivotStrategy, a: &[Vec<i64>], current: &[Vec<i64>], rng_state: &mut u64) -> Option<usize> {
+    let v_dim = a.len();
+    let n_dim = if v_dim == 0 { 0 } else { a[0].len() };
+    // 各列の残差合計を計算 (打ち切り判定にも使う)
+    let sums: Vec<i64> = (0..n_dim).map(|j|
+        (0..v_dim).map(|i| a[i][j] - current[i][j]).sum::<i64>()
+    ).collect();
+    let max_sum = sums.iter().copied().max().unwrap_or(0);
+    if max_sum <= 0 { return None; }
+    match strat {
+        PivotStrategy::SumResidual => {
+            let mut bj = 0usize; let mut bv = i64::MIN;
+            for j in 0..n_dim { if sums[j] > bv { bv = sums[j]; bj = j; } }
+            Some(bj)
+        }
+        PivotStrategy::ColVariance => {
+            let mut bj = 0usize; let mut bv = i64::MIN;
+            for j in 0..n_dim {
+                if sums[j] <= 0 { continue; }
+                let mut s_sq: i64 = 0; let mut s: i64 = 0;
+                for i in 0..v_dim {
+                    let r = a[i][j] - current[i][j];
+                    s += r; s_sq += r * r;
+                }
+                let var_num = (v_dim as i64) * s_sq - s * s;
+                if var_num > bv { bv = var_num; bj = j; }
+            }
+            Some(bj)
+        }
+        PivotStrategy::RandomLcg => {
+            // 残差合計が正の列のみが候補
+            let cand: Vec<usize> = (0..n_dim).filter(|&j| sums[j] > 0).collect();
+            if cand.is_empty() { return None; }
+            // numerical recipes LCG
+            *rng_state = rng_state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let idx = (*rng_state >> 32) as usize % cand.len();
+            Some(cand[idx])
+        }
+    }
+}
+
+fn tropical_factorize_with(a: &[Vec<i64>], k_max: usize, strat: PivotStrategy, seed: u64) -> Factorization {
+    let v_dim = a.len();
+    let n_dim = if v_dim == 0 { 0 } else { a[0].len() };
+    let mut current = vec![vec![0i64; n_dim]; v_dim];
+    let mut u_cols: Vec<Vec<i64>> = vec![vec![0i64; v_dim]];
+    let mut v_rows: Vec<Vec<i64>> = vec![vec![0i64; n_dim]];
+    let mut k_nontrivial = 0usize;
+    let mut rng_state: u64 = seed;
+    for _ in 0..k_max {
+        let best_j = match pick_pivot(strat, a, &current, &mut rng_state) {
+            Some(j) => j, None => break,
+        };
+        let u_col: Vec<i64> = (0..v_dim).map(|i| a[i][best_j] - current[i][best_j]).collect();
+        let mut v_row = vec![0i64; n_dim];
+        for j in 0..n_dim {
+            v_row[j] = (0..v_dim).map(|i| a[i][j] - current[i][j] - u_col[i]).min().unwrap_or(0);
+        }
+        debug_assert_eq!(v_row[best_j], 0);
+        for i in 0..v_dim {
+            for j in 0..n_dim {
+                let cand = u_col[i].saturating_add(v_row[j]);
+                if cand > current[i][j] { current[i][j] = cand; }
+            }
+        }
+        u_cols.push(u_col);
+        v_rows.push(v_row);
+        k_nontrivial += 1;
+    }
+    let k_total = u_cols.len();
+    let u: Vec<Vec<i64>> = (0..v_dim).map(|i|
+        (0..k_total).map(|l| u_cols[l][i]).collect()
+    ).collect();
+    Factorization { u, v: v_rows, current, k_nontrivial }
+}
+
 fn tropical_factorize(a: &[Vec<i64>], k_max: usize) -> Factorization {
     let v_dim = a.len();
     let n_dim = if v_dim == 0 { 0 } else { a[0].len() };
@@ -396,6 +480,91 @@ fn load_rust() -> String {
 }
 fn load_mixture() -> String { let mut s = load_law(); s.push('\n'); s.push_str(&load_rust()); s }
 
+// ── A 行列を CSV 保存 (i64 整数, header あり) ─────────────────────
+fn save_a_csv(path: &str, a: &[Vec<i64>]) {
+    let mut s = String::new();
+    let n = if a.is_empty() { 0 } else { a[0].len() };
+    s.push_str("query");
+    for j in 0..n { s.push_str(&format!(",L{}", j)); }
+    s.push('\n');
+    for (i, row) in a.iter().enumerate() {
+        s.push_str(&format!("q{}", i));
+        for v in row { s.push_str(&format!(",{}", v)); }
+        s.push('\n');
+    }
+    fs::write(path, s).unwrap_or_else(|e| panic!("write {}: {}", path, e));
+    println!("  saved: {}", path);
+}
+
+// ── 法律 corpus 用 拡張解析: k 拡張 × pivot 戦略 3 種 ────────────
+fn run_law_extended(text: &str) {
+    println!("\n══════ 拡張解析: 法律 corpus (k 拡張 × pivot 戦略) ══════");
+    let chars: Vec<char> = text.chars().collect();
+    let leaves = build_leaves(&chars);
+    let qs = build_queries(&chars);
+    let v_dim = qs.len();
+    let a = build_score_matrix(&qs, &leaves);
+
+    // A 行列を CSV 保存
+    save_a_csv("results/A_law.csv", &a);
+
+    let ks: [usize; 5] = [4, 8, 12, 16, 24];
+    let strategies: [(PivotStrategy, &str, u64); 4] = [
+        (PivotStrategy::SumResidual,  "sum-res",      0),
+        (PivotStrategy::ColVariance,  "col-var",      0),
+        (PivotStrategy::RandomLcg,    "random(s=1)",  1),
+        (PivotStrategy::RandomLcg,    "random(s=42)", 42),
+    ];
+
+    println!("\n─── pivot 戦略別 sweep (法律 corpus) ───");
+    println!("    {:>12} │ {:>3} │ {:>10} │ {:>10} │ {:>10} │ {:>14} │ {:>14}",
+        "strategy", "k", "rank(used)", "max-err", "sum-err", "top-1 一致", "Kendall τ ‰");
+
+    // 戦略 × k → top-1 一致率を保存 (saturation 判定用)
+    let mut top1_table: Vec<Vec<u32>> = Vec::new();
+    for (strat, name, seed) in strategies.iter() {
+        let mut t1_row = Vec::new();
+        for &k in &ks {
+            let f = tropical_factorize_with(&a, k, *strat, *seed);
+            let recon = tropical_matmul(&f.u, &f.v, v_dim, NSEG);
+            let max_e = max_abs_error(&a, &recon);
+            let sum_e = sum_error(&a, &recon);
+            let t1 = top1_match(&a, &recon);
+            let (tau, con, dis, nontied) = kendall_tau_permille(&a, &recon);
+            println!("    {:>12} │ {:>3} │ {:>10} │ {:>10} │ {:>10} │   {:>3}/{:<3} ({:>3}%) │ {:>+5}‰ ({}/{} 非tied)",
+                name, k, f.k_nontrivial, max_e, sum_e, t1, v_dim,
+                if v_dim > 0 { 100 * t1 as usize / v_dim } else { 0 },
+                tau, con + dis, nontied);
+            t1_row.push(t1);
+        }
+        top1_table.push(t1_row);
+    }
+
+    // saturation 判定
+    println!("\n─── 飽和判定 (top-1 一致率の k 依存) ───");
+    println!("    {:>12} │{}", "strategy",
+        ks.iter().map(|k| format!(" k={:>2} ", k)).collect::<String>());
+    for (idx, (_strat, name, _seed)) in strategies.iter().enumerate() {
+        print!("    {:>12} │", name);
+        for &t1 in &top1_table[idx] { print!("  {:>3}/{:<2} ", t1, v_dim); }
+        println!();
+    }
+    let max_t1: u32 = top1_table.iter().flatten().copied().max().unwrap_or(0);
+    let best_at_nseg: u32 = top1_table.iter().map(|r| r[1]).max().unwrap_or(0); // k=8
+    let best_at_24: u32 = top1_table.iter().map(|r| r[4]).max().unwrap_or(0);   // k=24
+    println!("\n  max top-1 (全戦略×全 k 中の最良) = {}/{}", max_t1, v_dim);
+    println!("  k=NSEG=8 best  = {}/{}", best_at_nseg, v_dim);
+    println!("  k=24    best   = {}/{}", best_at_24, v_dim);
+    let verdict = if best_at_24 > best_at_nseg + 1 {
+        "k>NSEG で改善 → 法律 corpus は tropical rank > NSEG"
+    } else if best_at_24 <= best_at_nseg + 1 && max_t1 < (v_dim as u32 * 2 / 3) {
+        "k>>NSEG でも飽和 → tropical rank-deficient ではなく leaf 均質性が本質的限界"
+    } else {
+        "中間 (一部改善あり)"
+    };
+    println!("  → 結論: {}", verdict);
+}
+
 fn main() {
     println!("=== E163d-OUT-START Tropical SVD ((max,+) 半環) ===\n");
     println!("  Config: N={} WORDS={} NSEG={} QPS={}", N, WORDS, NSEG, QPS);
@@ -412,6 +581,9 @@ fn main() {
     run_corpus("法律 6法", &law, &ks);
     run_corpus("GitHub Rust", &rust, &ks);
     run_corpus("混合 (法律+Rust)", &mix, &ks);
+
+    // Task #102 拡張: 法律 corpus を k ∈ {4,8,12,16,24} × pivot 戦略 3 種 で sweep
+    run_law_extended(&law);
 
     println!("\n=== E163d-OUT-END ===");
 }

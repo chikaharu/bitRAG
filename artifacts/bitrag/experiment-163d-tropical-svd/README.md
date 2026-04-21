@@ -69,6 +69,53 @@ E163 群 (4 種 SVD で atomic bit-pattern 独立基底を探る) の **d**.
 他列に大きな Δ (+4〜+11) を残す。これは **pivot 列に最初の rank の予算を集中投下** する
 greedy の性質。残差の散らばりが Kendall τ を引き下げる主因。
 
+## 追補 (Task #102): 法律 corpus 37% 飽和の解剖
+
+### 設問
+E163d 既定の `k=8` で法律 corpus は AND argmax 一致率 6/16 (37%)。
+これが (a) `k=NSEG=8` で tropical rank が足りないだけか、
+(b) greedy が局所解に落ちているか、
+(c) leaf 均質性に由来する本質的な限界か、を切り分ける。
+
+### 実験
+- 法律 corpus の score 行列 `A_law.csv` (16×8, i64) を `results/A_law.csv` に保存
+- `k ∈ {4, 8, 12, 16, 24}` (NSEG=8 を超えて 3 倍まで拡張)
+- pivot 戦略 4 種:
+  - **sum-res**:  Σ_i (A − current) が最大の列 (既定)
+  - **col-var**:  残差列の整数分散 `V·Σx² − (Σx)²` が最大の列
+  - **random(s=1)**, **random(s=42)**: 残差合計 > 0 の列から決定的 LCG で抽選
+
+### 結果 (法律 corpus, V=16)
+
+| strategy      | k=4  | k=8  | k=12 | k=16 | k=24 |
+|---|---:|---:|---:|---:|---:|
+| sum-res       | 6/16 | 6/16 | 6/16 | 6/16 | 6/16 |
+| col-var       | 8/16 | 8/16 | 8/16 | 8/16 | 8/16 |
+| random(s=1)   | 5/16 | 7/16 | 7/16 | 7/16 | 7/16 |
+| random(s=42)  | 5/16 | 7/16 | 7/16 | 7/16 | 7/16 |
+
+max-err も同様に `k=8` 以降ほぼ動かず (sum-res: 19→19→19→19, col-var: 17→17→17→17)。
+random(s=1) のみ `k=24` で 17 まで微減するが top-1 は変わらず。
+
+### 結論
+- `k>NSEG` に拡張しても **top-1 一致率が 1 つも改善しない** ため、
+  37% は「`k=NSEG=8` で tropical rank が足りない」**ではなく**
+  AND スコア行列そのものが (max,+) 半環で表現できる構造の上限に達している。
+- pivot 戦略を変えると top-1 は 31%→50% の範囲で動く (col-var が最良 50%)。
+  既定の sum-res は **局所解にハマっている** ことが判明 (col-var で +2/16 改善)。
+  ただし col-var でも k を増やしても 50% で頭打ち。
+- 残り 50% (= 8/16) のクエリは **leaf 間の AND popcount 差が小さく、整数加法と max 演算では
+  順位を保てない** 構造的な制約。これは E163d の README 観察 (#1) で「leaf が均質」と
+  暫定解釈した内容を定量化したもの。Rust corpus (87%) との差は tropical rank ではなく
+  **leaf 分布の鋭さ** に由来する。
+
+### 含意
+- 法律 corpus で AND ルーティング再現を上げたいなら tropical rank を増やすのではなく
+  - leaf 構成 (NSEG, セグメント境界) を変えて分布を尖らせる
+  - score を popcount 差ではなく density-normalized 値に変えて飽和を解く
+  - のいずれかが必要。
+- pivot 戦略の改善余地はある (col-var が単純な改善) が天井 50% は超えない。
+
 ## 関連
 - E163a (PowerIter): Task #91 — 整数 power iteration
 - E163b (F2-SVD):    Task #92 — GF(2) Smith Normal Form
