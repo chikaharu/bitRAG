@@ -42,11 +42,17 @@ use std::process::Command;
 
 const DEFAULT_SOCKET_PATH: &str =
     "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
+const DEFAULT_LOG_DIR: &str =
+    "/home/runner/workspace/artifacts/bitrag/scheduler/logs";
 const RELEASE_QWAIT: &str =
     "/home/runner/workspace/artifacts/bitrag/scheduler/target/release/qwait";
 
 fn effective_socket_path() -> String {
     std::env::var("SCHED_SOCKET").unwrap_or_else(|_| DEFAULT_SOCKET_PATH.to_string())
+}
+
+fn effective_log_dir() -> String {
+    std::env::var("SCHED_LOG_DIR").unwrap_or_else(|_| DEFAULT_LOG_DIR.to_string())
 }
 
 /// パスをパーセントエンコードする（%→%25, スペース→%20）
@@ -483,7 +489,6 @@ fn main() {
 
         // ジョブ別結果サマリーを stderr に表示
         {
-            /// コマンド文字列を col_width 文字ごとに折り返して行リストを返す。
             fn wrap_cmd(s: &str, col_width: usize) -> Vec<String> {
                 if s.is_empty() {
                     return vec![String::new()];
@@ -499,6 +504,7 @@ fn main() {
                 lines
             }
 
+            let log_dir = effective_log_dir();
             eprintln!();
             eprintln!("┌─────────────────────────────────────────────────┐");
             eprintln!("│           --parallel ジョブ結果サマリー          │");
@@ -507,6 +513,7 @@ fn main() {
             eprintln!("├────────┼──────────┼──────────────────────────────┤");
             let mut done_count = 0usize;
             let mut failed_count = 0usize;
+            let mut failed_ids: Vec<u64> = Vec::new();
             for (id, block) in job_ids.iter().zip(blocks.iter()) {
                 let state_label = match jobs.iter().find(|(jid, _)| jid == id) {
                     Some((_, state)) => {
@@ -522,6 +529,7 @@ fn main() {
                     done_count += 1;
                 } else {
                     failed_count += 1;
+                    failed_ids.push(*id);
                 }
                 let cmd_display = block.cmd_parts.join(" ");
                 let wrapped = wrap_cmd(&cmd_display, 28);
@@ -546,6 +554,13 @@ fn main() {
                 )
             );
             eprintln!("└─────────────────────────────────────────────────┘");
+            if !failed_ids.is_empty() {
+                eprintln!();
+                eprintln!("失敗ジョブのログ:");
+                for fid in &failed_ids {
+                    eprintln!("  less {}/job-{:04}.log", log_dir, fid);
+                }
+            }
             eprintln!();
         }
 
