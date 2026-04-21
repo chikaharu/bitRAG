@@ -68,5 +68,43 @@
       "next_observe": "より大規模コーパス (Task #122 候補) での一致率維持"
     },
     "next_cycle_id": "e167-c01"
+  },
+  {
+    "cycle_id": "e167-c01",
+    "task_ref": "experiment-167-sign2-tokenizer",
+    "origin_task": 114,
+    "started_at": "2026-04-21T01:00:00Z",
+    "ended_at": "2026-04-21T01:05:00Z",
+    "scheduler": { "job_id": 2, "verdict": "DONE(0)" },
+    "observe": {
+      "input": "text → nibble4 tokens → bytes → Sign2Block → bytes → tokens → text の 5 段直列同型を 3 コーパス源 58 ファイルに適用",
+      "output_path": "artifacts/bitrag/experiment-167-sign2-tokenizer/results/result.txt",
+      "rustc_verdict": "n/a",
+      "roundtrip_ok": "58/58",
+      "roundtrip_rate_pct": 100,
+      "total_blocks": 6044,
+      "total_sign2_values": 3094528,
+      "sign2_distribution_pct": { "plus": 32.84, "zero": 25.69, "minus": 25.73, "spare": 15.72 },
+      "nonzero_plus_ratio_pct": 56.0,
+      "anomaly": false
+    },
+    "orient": {
+      "axiom_alignment": { "A0": "supported", "T1": "first_chained_instance", "L2": "supported_by_runtime", "L6": "supported_by_runtime" },
+      "regression": false,
+      "comment": "T1 (構成定理) の最初の直列実例。L2 (sign2) と L6 (nibble4) を iso で連結し可逆性 100%。Spare(11) 出現率 15.7% から付帯チャネル容量 ≒ 160bit/block を確認。+1 偏り +6pt は UTF-8 バイトのビット出現偏りに由来する仮説。"
+    },
+    "decide": {
+      "factors": ["corpus_source"],
+      "levels": [["corpora", "github_corpus", "rust_ui_dataset"]],
+      "array": "full_3",
+      "futures": ["F1: 規定3コーパス round-trip + 分布採取", "F2: nibble 統計の直接採取", "F3: Spare チャネル付帯メタ試験"],
+      "selected": "F1"
+    },
+    "act": {
+      "command": "qsub \"cd .../experiment-167-sign2-tokenizer && bash run.sh\"",
+      "artifacts": ["results/result.txt"],
+      "next_observe": "+1 偏り 56% の起源切り分け (UTF-8 vs ニブル4 タグ vs Spare 同化)"
+    },
+    "next_cycle_id": "e168-c01"
   }
 ]
