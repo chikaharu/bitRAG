@@ -97,23 +97,18 @@ fn build_score_matrix(qs: &[(usize, usize, Bitmap)], leaves: &[Bitmap]) -> Vec<V
 fn tropical_inner(a: &[i64], b: &[i64]) -> i64 {
     a.iter().zip(b).map(|(x, y)| x.saturating_add(*y)).max().unwrap_or(i64::MIN)
 }
-// 行列積 (UV)[i,j] = max_k (U[i,k] + V[k,j])
+// 行列積 (UV)[i,j] = max_k (U[i,k] + V[k,j]) = tropical_inner(U[i,:], V[:,j])
 //   U: V×k (Vec<Vec<i64>>, U[i][l]),  V: k×N (Vec<Vec<i64>>, V[l][j])
-//   _ は Vec<Vec<i64>> の使用を tropical_inner 経由で差し替え可能なよう retain
 fn tropical_matmul(u: &[Vec<i64>], v: &[Vec<i64>], rows: usize, cols: usize) -> Vec<Vec<i64>> {
     let k = v.len();
     let mut out = vec![vec![i64::MIN; cols]; rows];
     for i in 0..rows {
         for j in 0..cols {
-            let mut m = i64::MIN;
-            for l in 0..k {
-                let s = u[i][l].saturating_add(v[l][j]);
-                if s > m { m = s; }
-            }
-            out[i][j] = m;
+            // V の列 j を取り出して tropical 内積を取る
+            let v_col: Vec<i64> = (0..k).map(|l| v[l][j]).collect();
+            out[i][j] = tropical_inner(&u[i], &v_col);
         }
     }
-    let _ = tropical_inner(&[0; 0], &[0; 0]);  // tropical_inner は API として保持 (将来用)
     out
 }
 
