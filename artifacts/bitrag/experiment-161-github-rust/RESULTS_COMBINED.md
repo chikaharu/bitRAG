@@ -59,6 +59,10 @@ NOT_Q min = argmin(|Q \ S|) = argmin(|Q| - |Q ∩ S|) = argmax(|Q ∩ S|)  ← |
 - **XNOR (flat)**: XOR flat と等価 (65536-XOR を max = XOR を min)
 - **NOR (flat)**: OR flat と等価。共有空白が少ない高密度 bitmap では無効
 - **NOT_AND (flat)**: クエリ外 n-gram を多く持つセグメントを選ぶ = 逆方向
+  - **特記**: GitHubRust コーパスでは k=4 (sw/16) と k=5 (sw/8) で 0% に落ちる
+  - 原因: `pop(~Q & S) = pop(S) − AND_score` なので、AND 差分 (≤37 bit) が
+    pop(S) 範囲 (865/687 bit) に圧倒され、argmax が単純な密度順位付けに退化する
+  - 詳細分析: `experiment-161-github-rust/results/not_and_analysis.md`
 
 ## 仮説検証サマリー
 

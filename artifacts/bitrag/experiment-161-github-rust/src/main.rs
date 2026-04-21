@@ -258,5 +258,95 @@ fn main() {
             score_nor(&qbm,s), score_nand(&qbm,s), score_not_and(&qbm,s), score_not_q(&qbm,s));
     }
 
+    // ─── NOT_AND 詳細診断 ───
+    println!("\n─── セグメント popcount 全オフセット (pop(S) per leaf) ───");
+    let off_labels = ["   0","sw/128"," sw/64"," sw/32"," sw/16","  sw/8","  sw/4"];
+    print!("  k │ offset  │");
+    for i in 0..NSEG { print!(" seg{:>2}", i); }
+    println!(" │  min   max  range");
+    for k in 0..K_OFFSETS {
+        let st = &all_trees[k];
+        let pops: Vec<u32> = (0..NSEG).map(|i| pop_bm(&st.segs[i])).collect();
+        let mn = *pops.iter().min().unwrap();
+        let mx = *pops.iter().max().unwrap();
+        print!("  {} │ {:>7} │", k, off_labels[k]);
+        for &p in &pops { print!(" {:>5}", p); }
+        println!(" │{:>5} {:>5}  {:>5}", mn, mx, mx-mn);
+    }
+
+    println!("\n─── NOT_AND ゼロヒット詳細: k=4 (sw/16) と k=5 (sw/8) ───");
+    println!("  NOT_AND スコア = pop(~Q & S) = pop(S) - pop(Q & S)");
+    println!("  maximizing NOT_AND ≒ maximizing pop(S) − AND_score\n");
+
+    for k in [4usize, 5usize] {
+        let st = &all_trees[k];
+        println!("  ── k={} (offset={}) ──", k, off_labels[k]);
+        println!("  qi src_pos  | q_pop | correct | pred | NOT_AND scores per seg ([] = correct, ** = pred) | HIT?");
+        for (qi, (_seg0, src_pos, q)) in queries.iter().enumerate() {
+            let qchars: Vec<char> = q.chars().collect();
+            let qbm2 = build_bitmap(&qchars);
+            let q_pop = pop_bm(&qbm2);
+            // find correct segment
+            let correct_seg = (0..NSEG).find(|&i|
+                hit_wrap(*src_pos, st.starts[i], st.ends[i], n)
+            ).unwrap_or(99);
+            let pred_seg = argmax_score(&st.segs, &qbm2, score_not_and);
+            let na_scores: Vec<u32> = (0..NSEG).map(|i| score_not_and(&qbm2, &st.segs[i])).collect();
+            let and_scores: Vec<u32> = (0..NSEG).map(|i| score_and(&qbm2, &st.segs[i])).collect();
+            let pop_s: Vec<u32> = (0..NSEG).map(|i| pop_bm(&st.segs[i])).collect();
+            let na_str: String = na_scores.iter().enumerate().map(|(i,v)| {
+                if i == correct_seg { format!("[{:>4}]", v) }
+                else if i == pred_seg { format!("*{:>4}*", v) }
+                else { format!(" {:>4} ", v) }
+            }).collect::<Vec<_>>().join(" ");
+            let hit = pred_seg == correct_seg;
+            println!("  q{:>2} src={:>7} │{:>6} │   seg{} │ seg{} │ {} {}",
+                qi, src_pos, q_pop, correct_seg, pred_seg, na_str,
+                if hit { "HIT" } else { "MISS" });
+            // breakdown: show pop(S)[correct], AND[correct], pop(S)[pred], AND[pred]
+            if !hit && correct_seg < NSEG {
+                println!("      → correct seg{}: pop(S)={} AND={} NOT_AND={}",
+                    correct_seg, pop_s[correct_seg], and_scores[correct_seg], na_scores[correct_seg]);
+                println!("      → pred    seg{}: pop(S)={} AND={} NOT_AND={}",
+                    pred_seg, pop_s[pred_seg], and_scores[pred_seg], na_scores[pred_seg]);
+                let delta_pop = pop_s[pred_seg] as i64 - pop_s[correct_seg] as i64;
+                let delta_and = and_scores[pred_seg] as i64 - and_scores[correct_seg] as i64;
+                println!("      → Δpop(S)={:>+5}  Δ(AND)={:>+5}  (pred wins because pop(S) advantage={} > AND penalty={})",
+                    delta_pop, delta_and, delta_pop, -delta_and);
+            }
+        }
+        println!();
+    }
+
+    // Segment density variance summary across all k
+    // Anomaly criterion: pop(S)_range / max_AND_score_diff > DENSITY_DOMINANCE_THRESHOLD
+    // When this ratio is large, NOT_AND degenerates to pure density ranking.
+    const DENSITY_DOMINANCE_THRESHOLD: f64 = 10.0;
+    println!("─── pop(S) 分散サマリー (NOT_AND の均質性判定) ───");
+    println!("  判定基準: pop(S)_range / max_AND_diff > {:.0} → NOT_AND ≒ 密度順位付けに退化",
+        DENSITY_DOMINANCE_THRESHOLD);
+    println!("  k │ offset  │  σ²       range │ max_AND_diff │ range/AND_diff │ density dominates?");
+    for k in 0..K_OFFSETS {
+        let st = &all_trees[k];
+        let pops: Vec<f64> = (0..NSEG).map(|i| pop_bm(&st.segs[i]) as f64).collect();
+        let mean = pops.iter().sum::<f64>() / NSEG as f64;
+        let var = pops.iter().map(|&p| (p-mean)*(p-mean)).sum::<f64>() / NSEG as f64;
+        let range = pops.iter().cloned().fold(f64::MIN, f64::max)
+                  - pops.iter().cloned().fold(f64::MAX, f64::min);
+        // Compute max AND score spread across all queries for this offset
+        let max_and_diff = queries.iter().map(|(_,_, q)| {
+            let qbm2 = build_bitmap(&q.chars().collect::<Vec<_>>());
+            let and_scores: Vec<u32> = (0..NSEG).map(|i| score_and(&qbm2, &st.segs[i])).collect();
+            let mx = *and_scores.iter().max().unwrap();
+            let mn = *and_scores.iter().min().unwrap();
+            (mx - mn) as f64
+        }).fold(f64::MIN, f64::max);
+        let ratio = if max_and_diff > 0.0 { range / max_and_diff } else { f64::INFINITY };
+        let density_dominates = ratio > DENSITY_DOMINANCE_THRESHOLD;
+        println!("  {} │ {:>7} │ {:>8.1}  {:>5.0} │ {:>12.1} │ {:>14.1} │ {}",
+            k, off_labels[k], var, range, max_and_diff, ratio,
+            if density_dominates { "YES — NOT_AND ≒ anti-AND" } else { "no" });
+    }
+
     println!("\n=== E161-GitHubRust-OUT-END ===");
 }
