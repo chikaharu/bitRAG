@@ -14,6 +14,9 @@ fi
 
 echo "[start.sh] ビルド中..."
 cargo build --release -q 2>&1
+cargo build --release --bin qrun -q 2>&1
+
+export PATH="$SCRIPT_DIR/target/release:$PATH"
 
 echo "[start.sh] デーモン起動..."
 setsid nohup ./target/release/bitrag-sched >> "$LOG_PATH" 2>&1 &
@@ -26,12 +29,15 @@ for i in 1 2 3 4 5 6; do
   if [ -S "$SOCKET_PATH" ]; then
     echo "[start.sh] 起動完了 ✓"
     echo ""
-    echo "  ジョブ投入:  ./target/release/qsub <コマンド>"
-    echo "  状態確認:    ./target/release/qstat"
-    echo "  ログ確認:    ./target/release/qlog <id>"
-    echo "  完了待機:    ./target/release/qwait <id>"
-    echo "  完了待機+マーカー: ./target/release/qwait-mark <id> [--marker <path>]"
+    echo "  ジョブ投入:  qsub <コマンド>"
+    echo "  状態確認:    qstat"
+    echo "  ログ確認:    qlog <id>"
+    echo "  完了待機:    qwait <id>"
+    echo "  完了待機+マーカー: qwait-mark <id> [--marker <path>]"
+    echo "  一括投入+待機: qrun <コマンド> [引数...]"
     echo "  停止:        ./stop.sh"
+    echo ""
+    echo "  (PATH=$SCRIPT_DIR/target/release:\$PATH)"
     exit 0
   fi
 done
