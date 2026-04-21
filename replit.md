@@ -18,7 +18,7 @@
 
 - 実験番号インクリメント / `Cargo.toml` + `src/main.rs` 1ファイル構成
 - rustc をオラクルとして使う
-- scheduler に投入する (`artifacts/bitrag/scheduler/target/release/qsub "..."`)
+- scheduler に投入する (`qsub "..."`)
 - コーパス: `artifacts/bitrag/experiment-36/github_corpus/` (35ファイル)
 - 難関5ファイル: `experiment-38/rust_ui_dataset/` / gold: `experiment-59/gold/`
 - Plotters: `x_label_area_size(0).y_label_area_size(0)` + `disable_mesh()` / caption禁止

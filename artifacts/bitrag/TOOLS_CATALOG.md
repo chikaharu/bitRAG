@@ -414,7 +414,7 @@ qrun node experiment.mjs
 | `SCHEDULER_DIR` | `env.sh` が置かれているディレクトリの絶対パス |
 | `PATH` | `$SCHEDULER_DIR/target/release` を先頭に追加した PATH |
 
-**主な用途**: 実験スクリプトの可読性・移植性向上。`./target/release/qrun` のようなフルパス記述を `qrun` の 1 語に置き換える。
+**主な用途**: 実験スクリプトの可読性・移植性向上。フルパス記述を排除し `qsub` / `qrun` / `qstat` などを 1 語で呼び出せるようにする。
 
 ---
 

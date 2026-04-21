@@ -96,7 +96,7 @@ artifacts/bitrag/experiment-113/target/release/e113_batch 10000
 # 1024 並列バッチ (約 73 秒)
 artifacts/bitrag/scheduler/target/release/qowner create e113 --max-parallel 1024
 for i in $(seq 1 1024); do
-  artifacts/bitrag/scheduler/target/release/qsub --owner e113 \
+  qsub --owner e113 \
     artifacts/bitrag/experiment-113/target/release/e113_batch 1000 --seed $i
 done
 artifacts/bitrag/scheduler/target/release/qstat
