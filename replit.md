@@ -10,7 +10,7 @@
 
 ## 禁止
 
-- 英文禁止 (数学記法・コード識別子は可)
+- 英文禁止 (数学記法・コード識別子・タスクタイトル・自動生成ログ・外部由来テキストは可)
 - UIなし — Rust + Plotters (PNG/SVG) のみ
 - replit.md に実験結果・数値を書くな
 
@@ -18,8 +18,8 @@
 
 - 実験番号インクリメント / `Cargo.toml` + `src/main.rs` 1ファイル構成
 - rustc をオラクルとして使う
-- scheduler に投入する (`qsub "..."`)
-- コーパス: `artifacts/bitrag/experiment-36/github_corpus/` (35ファイル)
+- scheduler 投入を推奨 (`qsub "..."`)。短時間検証や単発テストは `cargo test/run` 直実行も可
+- 主コーパス: `artifacts/bitrag/experiment-36/github_corpus/` (35ファイル)。クロスドメイン検証用追加コーパスは `artifacts/bitrag/corpora/` 以下に置く
 - 難関5ファイル: `experiment-38/rust_ui_dataset/` / gold: `experiment-59/gold/`
 - Plotters: `x_label_area_size(0).y_label_area_size(0)` + `disable_mesh()` / caption禁止
 - Rust修正タスクは `cargo build` (or `rustc`) のpass/failを必ず結果に明示 — fail時はエラー出力(stderr末尾)、pass時は実行ファイル/成果物パスを残す
