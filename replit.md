@@ -11,18 +11,30 @@
 ## 禁止
 
 - 英文禁止 (数学記法・コード識別子・タスクタイトル・自動生成ログ・外部由来テキストは可)
-- UIなし — Rust + Plotters (PNG/SVG) のみ
+- UI は Rust→WASM + Vite + TypeScript のみ。それ以外の UI スタック禁止
+- Web↔CLI の API 通信は最小限構成。DB も最小限
 - replit.md に実験結果・数値を書くな
 
 ## 実験作法
 
 - 実験番号インクリメント / `Cargo.toml` + `src/main.rs` 1ファイル構成
+- 実験は Rust CLI バイナリとして出力 (引数/stdin → stdout/JSON もしくは PNG/SVG)
+- 雛形は `artifacts/bitrag/experiment_template/` をコピーして使う (rustc リンカが日本語パス NG のためディレクトリ名のみ ASCII)
 - rustc をオラクルとして使う
 - scheduler 投入を推奨 (`qsub "..."`)。短時間検証や単発テストは `cargo test/run` 直実行も可
 - 主コーパス: `artifacts/bitrag/experiment-36/github_corpus/` (35ファイル)。クロスドメイン検証用追加コーパスは `artifacts/bitrag/corpora/` 以下に置く
 - 難関5ファイル: `experiment-38/rust_ui_dataset/` / gold: `experiment-59/gold/`
 - Plotters: `x_label_area_size(0).y_label_area_size(0)` + `disable_mesh()` / caption禁止
 - Rust修正タスクは `cargo build` (or `rustc`) のpass/failを必ず結果に明示 — fail時はエラー出力(stderr末尾)、pass時は実行ファイル/成果物パスを残す
+
+## OODA サイクル運用
+
+すべての実験/タスクは下記サイクルを 1 周以上回す。雛形は `artifacts/bitrag/OODAテンプレート.md`、履歴は `artifacts/bitrag/OODA_history.json` に追記する。
+
+1. Observe — 直前の (結果 | 現象) を観察 (CLI 出力・rustc verdict・PNG/SVG)
+2. Orient — 高度な AI 判断で文脈解釈 (反証された公理・既知ベンチ・先行実験との整合)
+3. Decide — 選択可能な未来線を**実験計画法 (DOE)** で列挙し意思決定 (因子・水準・直交配列を明示)
+4. Act — Rust CLI バイナリとして実行し、結果を Observe へ環流
 
 ---
 
