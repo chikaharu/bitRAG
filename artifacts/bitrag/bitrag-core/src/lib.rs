@@ -8,6 +8,7 @@ pub mod nibble_hash;
 pub mod gold_cycle;
 pub mod object_capsule;
 pub mod nibble4_tokenizer;
+pub mod sign2;
 
 #[cfg(feature = "plot-fonts")]
 pub mod fonts;
