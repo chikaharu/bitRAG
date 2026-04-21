@@ -142,6 +142,27 @@ qwait-mark "$ID1" "$ID2" /tmp/my_marker
 > **注意**: 実行中タスクの内部では `ls` ループでの待機が残っている場合があるが、
 > 新規実験では必ず `qrun` または `qwait-mark` を使うこと。
 
+## ポーリング禁止チェックリスト
+
+新規スクリプトを書いた後・PR レビュー前に `lint-poll.sh` を実行して違反がないことを確認すること。
+
+```bash
+# artifacts/bitrag/ 以下を全スキャン（終了コード 0 = pass、1 = fail）
+artifacts/bitrag/scheduler/lint-poll.sh
+
+# 特定実験ディレクトリのみスキャン
+artifacts/bitrag/scheduler/lint-poll.sh artifacts/bitrag/experiment-XXX
+```
+
+| チェック項目 | 対応 |
+|-------------|------|
+| `while sleep …` ループがない | `qwait-mark` / `qwait` に置換する |
+| `while` 内で `ls` を使っていない | `qwait-mark` / `qwait` に置換する |
+| `watch ls` パターンがない | `qwait-mark` / `qwait` に置換する |
+
+> `lint-poll.sh` が終了コード 1 を返した場合は、報告されたファイル・行番号を確認して修正すること。
+> 詳細は `TOOLS_CATALOG.md` の `lint-poll` セクションを参照。
+
 ## タグ参照
 
 タグの定義・一覧は `../tag.md` を見ること。

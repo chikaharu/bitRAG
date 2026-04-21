@@ -327,7 +327,43 @@ qrun --owner myexp --after 1 2 node foo.mjs        # qsub 互換フラグも使�
 
 ---
 
-### 2.8 `CascadeGuard`（内部ライブラリ）
+### 2.8 `lint-poll` — 禁止ポーリングパターン検出
+
+**ファイル**: `artifacts/bitrag/scheduler/lint-poll.sh`
+
+**概要**: 実験スクリプト内の禁止 `ls` ポーリングパターン（`while sleep`/`while true` + `ls`/`watch ls`）を自動検出する lint ツール。CI や定期チェックから呼び出せる形で、終了コード 0（pass）/ 1（fail）を返す。
+
+```sh
+# カレントディレクトリ以下の実験を全スキャン（デフォルトは artifacts/bitrag/）
+./scheduler/lint-poll.sh
+
+# 特定ディレクトリだけスキャン
+./scheduler/lint-poll.sh artifacts/bitrag/experiment-160
+```
+
+**検出パターン**:
+
+| パターン | 対象ファイル | 説明 |
+|---------|------------|------|
+| `while sleep …` | `.sh` `.bash` `.mjs` `.js` `.ts` | sleep-polling ループ（行頭アンカーで文字列内除外） |
+| `while … done` 内の `ls` | `.sh` `.bash` のみ | shell の while ブロック（done で閉じる）内の ls 使用 |
+| `watch ls` | `.sh` `.bash` `.mjs` `.js` `.ts` | watch コマンドによる ls 監視（行頭アンカー） |
+
+デフォルトスキャン対象は `experiment-*` ディレクトリ直下（`node_modules/` / `target/` / `scheduler/` は常に除外）。
+
+**終了コード**:
+
+| コード | 意味 |
+|--------|------|
+| `0` | 違反なし（pass） |
+| `1` | 1 件以上の違反を検出（fail） |
+| `2` | 引数エラー（ディレクトリ不存在など） |
+
+**主な用途**: CI チェック、新規スクリプトのレビュー前自動検査、既存実験コードの一括監査。
+
+---
+
+### 2.9 `CascadeGuard`（内部ライブラリ）
 
 **ファイル**: `artifacts/bitrag/scheduler/src/cascade_guard.rs`
 
