@@ -265,7 +265,32 @@ qwait --any 1 2 3       # いずれか1つ完了で exit 0（その1つが FAILE
 
 ---
 
-### 2.6 `CascadeGuard`（内部ライブラリ）
+### 2.6 `qwait-mark` — 完了待機 + マーカー書き込み
+
+**ファイル**: `artifacts/bitrag/scheduler/src/bin/qwait_mark.rs`
+
+**概要**: `qwait` を内部で実行し、完了後に `processed` マーカーファイルへ結果を追記するラッパー。`ls` や `while sleep` による自前ポーリングループの代替として使うこと。
+
+```sh
+qwait-mark <id1> [id2 ...]               # ./processed に 1 または -1 を追記
+qwait-mark --marker /tmp/done <id1> ...  # 指定ファイルに追記
+qwait-mark --any <id1> [id2 ...]         # qwait の --any モードで待機
+```
+
+**processed ファイル規約**:
+
+| 追記値 | 意味 |
+|--------|------|
+| `1` | 全ジョブ `DONE`（正常完了）|
+| `-1` | いずれかのジョブ `FAILED`（失敗）|
+
+> **ポーリング禁止**: 実験スクリプトで `ls` ループや `while sleep` で完了を待つのは禁止。必ず `qwait-mark`（または `qwait`）を使うこと。
+
+**主な用途**: 実験スクリプトからのジョブ完了待ち、`processed` マーカーの自動更新。
+
+---
+
+### 2.7 `CascadeGuard`（内部ライブラリ）
 
 **ファイル**: `artifacts/bitrag/scheduler/src/cascade_guard.rs`
 

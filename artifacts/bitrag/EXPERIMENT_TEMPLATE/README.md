@@ -67,6 +67,52 @@
 | `wasteHypothesis.md` | 実験後 | 棄却仮説と棄却理由 |
 | `novelHypothesis.md` | 実験後 | 次の実験候補仮説 |
 
+## scheduler を使う場合の完了待ち規約
+
+scheduler（`qsub`/`qwait`）を使って実験を走らせる場合は **`qwait-mark`** で完了を待つこと。`ls` や `while sleep` によるポーリングループを自前で書くのは禁止。
+
+### processed ファイル規約
+
+| 値 | 意味 |
+|----|------|
+| `1` | 全ジョブ DONE（正常完了） |
+| `-1` | いずれかのジョブ FAILED（失敗） |
+
+`qwait-mark` は `<marker_path>`（省略時 `./processed`）に上記の値を **追記** する。
+
+### 最小サンプル
+
+```bash
+# ジョブ投入
+JOB_ID=$(qsub "node experiment.mjs" | grep -oP '(?<=JOB )\d+')
+
+# 完了を待ち、./processed に 1 または -1 を追記する
+qwait-mark "$JOB_ID"
+# マーカーパスを変えたい場合は位置引数か --marker で指定できる:
+#   qwait-mark "$JOB_ID" /tmp/my_marker
+#   qwait-mark --marker /tmp/my_marker "$JOB_ID"
+
+# 完了後の処理
+if grep -q '^1$' ./processed; then
+  echo "成功"
+else
+  echo "失敗"
+fi
+```
+
+複数ジョブをまとめて待つ場合:
+
+```bash
+ID1=$(qsub "node exp_a.mjs" | grep -oP '(?<=JOB )\d+')
+ID2=$(qsub "node exp_b.mjs" | grep -oP '(?<=JOB )\d+')
+
+# 両方完了まで待機し /tmp/my_marker に書き込む（位置引数の末尾を非数値にすればマーカー扱い）
+qwait-mark "$ID1" "$ID2" /tmp/my_marker
+```
+
+> **注意**: 実行中タスクの内部では `ls` ループでの待機が残っている場合があるが、
+> 新規実験では必ず `qwait-mark` を使うこと。
+
 ## タグ参照
 
 タグの定義・一覧は `../tag.md` を見ること。

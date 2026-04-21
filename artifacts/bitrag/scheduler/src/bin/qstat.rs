@@ -4,6 +4,8 @@
 //   qstat                  全ジョブ表示
 //   qstat --owner <name>   オーナー内ジョブのみ表示
 //
+// 完了待ち:  qwait <id>  /  qwait-mark <id> [marker_path] (推奨)
+//
 // SCHED_SOCKET 環境変数で接続先ソケットを上書き可能（qclone のリーフ指定に使用）
 
 use std::io::{BufRead, BufReader, Write};

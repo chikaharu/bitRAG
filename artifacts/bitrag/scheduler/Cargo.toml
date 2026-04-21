@@ -47,5 +47,9 @@ name = "qclone"
 path = "src/bin/qclone.rs"
 
 [[bin]]
+name = "qwait-mark"
+path = "src/bin/qwait_mark.rs"
+
+[[bin]]
 name = "bench_idtree"
 path = "src/bin/bench_idtree.rs"

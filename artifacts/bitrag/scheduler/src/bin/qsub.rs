@@ -31,6 +31,7 @@ fn main() {
         eprintln!("  例:   qsub node artifacts/bitrag/experiment-49/ensemble23.mjs");
         eprintln!("  例:   qsub --after 1 2 node foo.mjs");
         eprintln!("  例:   qsub --owner myexp node foo.mjs");
+        eprintln!("  完了待ち: qwait <id>  /  qwait-mark <id> [marker_path] (推奨)");
         std::process::exit(1);
     }
 

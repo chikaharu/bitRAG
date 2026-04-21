@@ -49,6 +49,8 @@ fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if raw.is_empty() {
         eprintln!("使い方: qwait [--any] <id1> [id2 ...]");
+        eprintln!("  実験スクリプトでは qwait-mark の利用を推奨:");
+        eprintln!("    qwait-mark <id1> [id2 ...] [marker_path]   (./processed に 1/-1 を追記)");
         std::process::exit(1);
     }
 

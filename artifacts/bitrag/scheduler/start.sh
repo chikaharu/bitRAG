@@ -29,6 +29,8 @@ for i in 1 2 3 4 5 6; do
     echo "  ジョブ投入:  ./target/release/qsub <コマンド>"
     echo "  状態確認:    ./target/release/qstat"
     echo "  ログ確認:    ./target/release/qlog <id>"
+    echo "  完了待機:    ./target/release/qwait <id>"
+    echo "  完了待機+マーカー: ./target/release/qwait-mark <id> [--marker <path>]"
     echo "  停止:        ./stop.sh"
     exit 0
   fi
