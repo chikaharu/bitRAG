@@ -184,12 +184,20 @@
 - 参照: E162-ngram-sweep, E162-qlen-sweep。
 - 反例: 高 IDF タイ (typo gram) が複数あると argmax が反転する稀ケース。
 
-### T15 (F28 — 標準規則の単調最適性) ☆ (反例可能性大)
+### T15 (F28 — 標準規則の単調最適性) ☆☆ (弱支持 — E164 で実測, 単独最大ではない)
 - 言明: 標準演算列 `Q = mask_idf_τ((F∨T∨U) ∧ shift_1(B∨C)) ∨ fiction_α(E⊕H)` は
   各パーツの並べ替えに対し rustc pass 率を改善する (= 局所最適)。
 - 前提: τ, α 固定、A5 オラクルでの評価。
-- 参照: Task#1 文書 §8 #7 (未解決問題)。
-- 反例: パーツ順序入れ替えで pass 率が上がる組み合わせがあるか未測定。
+- 参照: Task#1 文書 §8 #7 (未解決問題), `experiment-164-bnf-perm/`.
+- E164 実測 (dataset-rustc-ui pass 200 / fail 200, top-200 precision):
+  - グループ A (順序入替えのみ, T15 直接対象, 5 順列): P0=P4=P5=P9=**58.5%**,
+    P8 (主 ∧/∨ 入替) = 50.5%。標準 P0 は **最大値と同率** (P0 ∈ argmax)。
+  - グループ B (構造編集 / ablation, 参考): P1=P2=P3=P6=58.5%, P7 (外側 mask) = 57.5%。
+  - 局所最適性は **弱支持** (P0 ∈ argmax だが unique ではない)。実質的に重要なのは
+    **主 ∧ と ∨ のトポロジー** (`(F∨T∨U) ∧ shift_1(B∨C)`) であり、
+    内部の mask/shift の前後関係は top-K 順位を変えない。
+- 残課題: τ, α, K (top-K の K), パーツ抽出ルール (現状: hash mod 7) を sweep して
+  P0 が strict 最大となる領域があるか確認する。
 
 ### T16 (F31 — `k*` のスカラ性) ☆ (反例可能性中)
 - 言明: gold 集合 R に対する `xcorr_R(a, k)` は単峰 (unimodal) であり、
@@ -491,7 +499,7 @@
 | **shift_k と ContextWindow N の独立性** (Task#1 §8 #5) | Cayley graph 上の random walk 解析はあるが NLP IR への定量比較なし。 | bitRAG は 2 軸 (k, N) を独立変数として E155/E160 で sweep 可能。 | E155b, E160 |
 | **rustc オラクル等価 vs `≡` 同値類** (T13) | コンパイラ等価 / 観測等価の理論はあるが (Pitts), bit 表現に基づく粗化は未開拓。 | 軸 B 三つ組 ≡ が rustc 等価より粗いか細かいかを E84 系で比較できる素地がある。 | (未着手, E1xx 新設候補) |
 | **語彙近傍シフト畳み込み + IDF² + tropical 因数化の 3 軸組み合わせ** | 個別研究はあるが組み合わせ研究は皆無。 | bitRAG は F07 + F18 + E163d を同一フレームで扱える唯一の試み。 | E155b, E157, E163d |
-| **rustc pass 率の演算列順序依存性** (T15) | プログラム合成 (例: DeepCoder) は枝刈り順序を扱うが BNF 標準規則の最適性証明は未。 | bitRAG §4 標準規則 F28 の各因子 (mask_idf, shift, fiction, ⊕) の順序入替えで pass 率を測れる。 | (未着手) |
+| **rustc pass 率の演算列順序依存性** (T15) | プログラム合成 (例: DeepCoder) は枝刈り順序を扱うが BNF 標準規則の最適性証明は未。 | bitRAG §4 標準規則 F28 の各因子 (mask_idf, shift, fiction, ⊕) の順序入替えで pass 率を測れる。E164 で 10 順列を実測: 標準規則は最大値と同率 (P0=P1=…=P6=P9=58.5%)、∧/∨ 入替 (P8=50.5%) と外側 mask (P7=57.5%) のみが strict 劣化 → 弱支持。 | E164-bnf-perm |
 | **k* の単峰性 (T16)** | gold cycle 自己相関 (T18) は理論で sidelobe 上界が示されているが、テキスト由来 nibble 列での実測は希少。 | E91, GOLDCYCLE walk で xcorr プロット出力済 (plot-goldcycle feature), 多峰検出は未自動化。 | E91, E81 |
 | **B-bit IDF 量子化の argmax 保存条件** (T14) | 量子化誤差解析は数値計算で標準。IR ランキング保存への定量適用は限定的。 | E162 系で B sweep を計画的に走らせれば閾値 B が決まる。 | E162-ngram-sweep, E162-qlen-sweep |
 
@@ -636,7 +644,7 @@ T08 / T10 / T15 など現状 ☆ (反証可能 / 未検証) の定理につい�
 |------|------|--------------|-----------------|---------------|
 | T08 (`E(x⊕y)=E(x)⊕E(y)`) ✗ 反証済 (Task#111) | 1024-bit カプセル加法性 | `bitrag-core::object_capsule::tests::test_capsule_additivity_proptest` | `cargo test -p bitrag-core test_capsule_additivity_proptest --release -- --nocapture` | (反証済) mean(d) ≈ 512.5, max(d) = 560, zero_ratio = 0 |
 | T10 (rustc オラクル決定性) | 同一入力の再現性 | E164b-rustc-determinism | `bash scripts/run_rustc_replay.sh` | 1000 試行で err 列が完全一致 |
-| T15 (BNF 標準規則の局所最適性) | 演算列順序 permutation | E164c-bnf-perm | `cargo run --bin bnf_perm_sweep` | 標準規則 ≥ 全 permutation の pass 率 |
+| T15 (BNF 標準規則の局所最適性) | 演算列順序 permutation | **E164-bnf-perm ✅完了** | `bash artifacts/bitrag/experiment-164-bnf-perm/run.sh` | P0 ≥ 全 permutation の pass 率 → **弱支持** (P0 ∈ argmax だが unique でない, 詳細は §T15) |
 | T13 (≡ ⊆ rustc 等価) | 軸 B 同値類の rustc 一致率 | E164d-equiv-quotient | `cargo run --bin equiv_vs_rustc` | 同値類内一致率 ≥ 95% |
 | T17 (`E` の universal hashing 性) | F21 衝突分布 χ² | E164e-bitaddr-chi2 | `cargo run --bin bitaddr_collision_chi2` | χ² の p 値 ≥ 0.05 |
 | A6 (μ 上界, 提案) | 3+1 コーパスでの μ 比較 | E164f-mu-bound | `bash scripts/cross_corpus_mu.sh` | 4 コーパスで `μ_top/μ_total ≥ 0.6` |
