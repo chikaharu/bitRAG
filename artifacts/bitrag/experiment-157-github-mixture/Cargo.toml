@@ -1,0 +1,11 @@
+[package]
+name = "experiment-157-github-mixture"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "experiment-157-github-mixture"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
