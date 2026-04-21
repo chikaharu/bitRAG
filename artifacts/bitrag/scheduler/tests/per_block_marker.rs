@@ -192,3 +192,59 @@ fn per_block_marker_records_failure_for_failed_job() {
     assert_eq!(p0, "-1\n", "processed.0 should record failure");
     assert_eq!(p1, "1\n", "processed.1 should record success");
 }
+
+/// Running `qrun --parallel --per-block-marker` twice against the same marker
+/// path must *append* a second line to each per-block file rather than
+/// overwriting it. The per-block files are opened with `OpenOptions::append`
+/// (see qrun.rs around the `per_block_marker` write logic), so a second
+/// invocation that processes the same two blocks should leave processed.0 and
+/// processed.1 each containing two `1\n` lines.
+///
+/// This guards against an accidental switch to truncating-write semantics,
+/// which would silently lose history of prior runs and break downstream tools
+/// that aggregate per-block markers across multiple qrun invocations.
+#[test]
+fn per_block_marker_appends_across_repeated_runs() {
+    let tmp = unique_tmpdir("append");
+    let socket = tmp.join("sched.sock");
+    let qwait = write_mock_qwait(&tmp, 0);
+    let marker = tmp.join("processed");
+
+    // Provide enough DONE statuses for both runs (2 blocks × 2 runs = 4).
+    spawn_mock_daemon(
+        &socket,
+        vec!["DONE".into(), "DONE".into(), "DONE".into(), "DONE".into()],
+    );
+    wait_for_socket(&socket);
+
+    // First run.
+    let out1 = run_qrun_parallel_two(&socket, &qwait, &marker);
+    assert!(
+        out1.status.success(),
+        "first qrun run should succeed; stderr=\n{}",
+        String::from_utf8_lossy(&out1.stderr)
+    );
+
+    // Second run against the same marker path.
+    let out2 = run_qrun_parallel_two(&socket, &qwait, &marker);
+    assert!(
+        out2.status.success(),
+        "second qrun run should succeed; stderr=\n{}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+
+    let p0 = std::fs::read_to_string(marker.with_extension("0"))
+        .expect("processed.0 should exist");
+    let p1 = std::fs::read_to_string(marker.with_extension("1"))
+        .expect("processed.1 should exist");
+    // Append semantics: second run adds a second "1\n" line to each per-block
+    // file rather than truncating the first run's result.
+    assert_eq!(
+        p0, "1\n1\n",
+        "processed.0 should contain one line per run (append semantics)"
+    );
+    assert_eq!(
+        p1, "1\n1\n",
+        "processed.1 should contain one line per run (append semantics)"
+    );
+}
