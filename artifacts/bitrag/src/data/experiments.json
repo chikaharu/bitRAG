@@ -1,0 +1,1702 @@
+[
+  {
+    "id": "E152-law",
+    "family": "E152",
+    "title": "線形オフセットアンサンブル — 法律",
+    "corpus": "law",
+    "method": "線形多数決 (K=8)",
+    "bestOR": 87.5,
+    "bestAND": 100,
+    "keyFinding": "AND-tree 多数決は 100% 達成、OR は 14/16 で停滞 (2 クエリが恒常失敗)。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "オフセット",
+        "value": "linear (k·sw/8)"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "多数決 (≥5/8) 一致率",
+        "headers": [
+          "指標",
+          "正解数",
+          "正解率"
+        ],
+        "rows": [
+          [
+            "OR-tree (多数決)",
+            "14/16",
+            "87.5%"
+          ],
+          [
+            "AND-tree (多数決)",
+            "16/16",
+            "100.0%"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-152-law/"
+  },
+  {
+    "id": "E152-rust",
+    "family": "E152",
+    "title": "線形オフセットアンサンブル — Rust",
+    "corpus": "rust",
+    "method": "線形多数決 (K=8)",
+    "bestOR": 100,
+    "bestAND": 100,
+    "keyFinding": "GitHub Rust コーパスでは線形オフセットでも全クエリ完全一致。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "オフセット",
+        "value": "linear (k·sw/8)"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "多数決一致率",
+        "headers": [
+          "指標",
+          "正解数",
+          "正解率"
+        ],
+        "rows": [
+          [
+            "OR-tree",
+            "16/16",
+            "100.0%"
+          ],
+          [
+            "AND-tree",
+            "16/16",
+            "100.0%"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-152-github-rust/"
+  },
+  {
+    "id": "E152-mixture",
+    "family": "E152",
+    "title": "線形オフセットアンサンブル — 混合",
+    "corpus": "mixture",
+    "method": "線形多数決 (K=8)",
+    "bestOR": 100,
+    "bestAND": 100,
+    "keyFinding": "法律+Rust の混合コーパスでも線形オフセットで完全一致。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "オフセット",
+        "value": "linear (k·sw/8)"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "多数決一致率",
+        "headers": [
+          "指標",
+          "正解数",
+          "正解率"
+        ],
+        "rows": [
+          [
+            "OR-tree",
+            "16/16",
+            "100.0%"
+          ],
+          [
+            "AND-tree",
+            "16/16",
+            "100.0%"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-152-github-mixture/"
+  },
+  {
+    "id": "E153-law",
+    "family": "E153",
+    "title": "Dyadic オフセットアンサンブル — 法律",
+    "corpus": "law",
+    "method": "dyadic 多数決 (K=8)",
+    "bestOR": 87.5,
+    "bestAND": 93.8,
+    "keyFinding": "dyadic シフトは線形 (E152) と同等。法律コーパスでは劣化なし、改善もなし。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "オフセット",
+        "value": "{0, sw/2^7..sw/2^1}"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "per-offset 一致率 (OR / AND)",
+        "headers": [
+          "k",
+          "scale",
+          "OR",
+          "AND"
+        ],
+        "rows": [
+          [
+            "0",
+            "0",
+            "14/16 (87.5%)",
+            "15/16 (93.8%)"
+          ],
+          [
+            "1",
+            "sw/128",
+            "14/16 (87.5%)",
+            "15/16 (93.8%)"
+          ],
+          [
+            "2",
+            "sw/64",
+            "14/16 (87.5%)",
+            "15/16 (93.8%)"
+          ],
+          [
+            "3",
+            "sw/32",
+            "14/16 (87.5%)",
+            "15/16 (93.8%)"
+          ],
+          [
+            "4",
+            "sw/16",
+            "14/16 (87.5%)",
+            "16/16 (100%)"
+          ],
+          [
+            "5",
+            "sw/8",
+            "14/16 (87.5%)",
+            "16/16 (100%)"
+          ],
+          [
+            "6",
+            "sw/4",
+            "14/16 (87.5%)",
+            "16/16 (100%)"
+          ],
+          [
+            "7",
+            "sw/2",
+            "14/16 (87.5%)",
+            "16/16 (100%)"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-153-law/"
+  },
+  {
+    "id": "E153-rust",
+    "family": "E153",
+    "title": "Dyadic オフセットアンサンブル — Rust",
+    "corpus": "rust",
+    "method": "dyadic 多数決 (K=8)",
+    "bestOR": 100,
+    "bestAND": 100,
+    "keyFinding": "Rust コーパスでは k=7 (対蹠点) でも劣化なし、全オフセットで完全一致。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "オフセット",
+        "value": "{0, sw/2^7..sw/2^1}"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "多数決一致率",
+        "headers": [
+          "指標",
+          "正解数",
+          "正解率"
+        ],
+        "rows": [
+          [
+            "OR-tree",
+            "16/16",
+            "100.0%"
+          ],
+          [
+            "AND-tree",
+            "16/16",
+            "100.0%"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-153-github-rust/"
+  },
+  {
+    "id": "E153-mixture",
+    "family": "E153",
+    "title": "Dyadic オフセットアンサンブル — 混合",
+    "corpus": "mixture",
+    "method": "dyadic 多数決 (K=8)",
+    "bestOR": 100,
+    "bestAND": 100,
+    "keyFinding": "混合コーパスは k=7 でも 15/16 (93.8%)、多数決では完全一致。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "オフセット",
+        "value": "{0, sw/2^7..sw/2^1}"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "per-offset 一致率 (seg / dom)",
+        "headers": [
+          "k",
+          "scale",
+          "seg",
+          "dom"
+        ],
+        "rows": [
+          [
+            "0",
+            "0",
+            "16/16",
+            "16/16"
+          ],
+          [
+            "1",
+            "sw/128",
+            "16/16",
+            "16/16"
+          ],
+          [
+            "2",
+            "sw/64",
+            "16/16",
+            "16/16"
+          ],
+          [
+            "3",
+            "sw/32",
+            "16/16",
+            "16/16"
+          ],
+          [
+            "4",
+            "sw/16",
+            "16/16",
+            "16/16"
+          ],
+          [
+            "5",
+            "sw/8",
+            "16/16",
+            "16/16"
+          ],
+          [
+            "6",
+            "sw/4",
+            "16/16",
+            "16/16"
+          ],
+          [
+            "7",
+            "sw/2",
+            "15/16",
+            "16/16"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-153-github-mixture/"
+  },
+  {
+    "id": "E154-law",
+    "family": "E154",
+    "title": "環状 dyadic アンサンブル — 法律",
+    "corpus": "law",
+    "method": "環状 dyadic 多数決 (K=8)",
+    "bestOR": 87.5,
+    "bestAND": 93.8,
+    "keyFinding": "環状化しても法律コーパスは E152/E153 と同水準。k=7 (sw/2 対蹠点) で劣化が観測される。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "K_OFFSETS",
+        "value": "8 (環状, sw/2 含む)"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "過去実験との比較 (法律)",
+        "headers": [
+          "実験",
+          "手法",
+          "OR",
+          "AND"
+        ],
+        "rows": [
+          [
+            "E152",
+            "線形 K=8",
+            "87.5%",
+            "100.0%"
+          ],
+          [
+            "E153",
+            "dyadic K=8",
+            "87.5%",
+            "93.8%"
+          ],
+          [
+            "E154",
+            "環状 dyadic K=8",
+            "87.5%",
+            "93.8%"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-154-law/"
+  },
+  {
+    "id": "E155-law",
+    "family": "E155",
+    "title": "対蹠除外 dyadic (K=7) — 法律",
+    "corpus": "law",
+    "method": "対蹠除外 dyadic 多数決 (K=7)",
+    "bestOR": 87.5,
+    "bestAND": 100,
+    "keyFinding": "sw/2 を除外することで AND が 100% に回復。OR は依然 87.5% 上限。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "K_OFFSETS",
+        "value": "7 (対蹠除外 dyadic)"
+      },
+      {
+        "label": "多数決閾値",
+        "value": "≥4/7"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "過去実験との比較 (法律)",
+        "headers": [
+          "実験",
+          "手法",
+          "OR",
+          "AND"
+        ],
+        "rows": [
+          [
+            "E152",
+            "線形 K=8",
+            "87.5%",
+            "100.0%"
+          ],
+          [
+            "E153",
+            "dyadic K=8",
+            "87.5%",
+            "93.8%"
+          ],
+          [
+            "E154",
+            "環状 dyadic K=8",
+            "87.5%",
+            "93.8%"
+          ],
+          [
+            "E155",
+            "対蹠除外 K=7",
+            "87.5%",
+            "100.0%"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-155-law/"
+  },
+  {
+    "id": "E155-rust",
+    "family": "E155",
+    "title": "対蹠除外 dyadic (K=7) — Rust",
+    "corpus": "rust",
+    "method": "対蹠除外 dyadic 多数決 (K=7)",
+    "bestOR": 100,
+    "bestAND": 100,
+    "keyFinding": "Rust コーパスは E152〜E155 で一貫して完全一致。対蹠除外の影響なし。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "K_OFFSETS",
+        "value": "7 (対蹠除外 dyadic)"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "多数決一致率",
+        "headers": [
+          "指標",
+          "正解数",
+          "正解率"
+        ],
+        "rows": [
+          [
+            "OR-tree",
+            "16/16",
+            "100.0%"
+          ],
+          [
+            "AND-tree",
+            "16/16",
+            "100.0%"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-155-github-rust/"
+  },
+  {
+    "id": "E155-mixture",
+    "family": "E155",
+    "title": "対蹠除外 dyadic (K=7) — 混合",
+    "corpus": "mixture",
+    "method": "対蹠除外 dyadic 多数決 (K=7)",
+    "bestOR": 100,
+    "bestAND": 100,
+    "keyFinding": "混合コーパスでも K=7 構成で全オフセット 100%。法律単独より強い傾向を維持。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "K_OFFSETS",
+        "value": "7 (対蹠除外 dyadic)"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "per-offset 一致率 (OR-tree)",
+        "headers": [
+          "k",
+          "scale",
+          "seg",
+          "dom"
+        ],
+        "rows": [
+          [
+            "0",
+            "0",
+            "16/16",
+            "16/16"
+          ],
+          [
+            "1",
+            "sw/128",
+            "16/16",
+            "16/16"
+          ],
+          [
+            "2",
+            "sw/64",
+            "16/16",
+            "16/16"
+          ],
+          [
+            "3",
+            "sw/32",
+            "16/16",
+            "16/16"
+          ],
+          [
+            "4",
+            "sw/16",
+            "16/16",
+            "16/16"
+          ],
+          [
+            "5",
+            "sw/8",
+            "16/16",
+            "16/16"
+          ],
+          [
+            "6",
+            "sw/4",
+            "16/16",
+            "16/16"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-155-github-mixture/"
+  },
+  {
+    "id": "E155b-mixture",
+    "family": "E155b",
+    "title": "非対蹠 dyadic (sw/3, 2sw/5 置換) — 混合",
+    "corpus": "mixture",
+    "method": "OR-tree greedy (4 構成比較)",
+    "bestOR": 100,
+    "bestAND": null,
+    "keyFinding": "sw/2 を sw/3 や 2sw/5 で置換すると K=8 のまま完全一致。対蹠点は除外も置換も同等。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "比較",
+        "value": "E154 / E155 / sw/3 / 2sw/5"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "5 段比較 (OR-tree, 多数決一致率)",
+        "headers": [
+          "構成",
+          "K",
+          "seg",
+          "dom"
+        ],
+        "rows": [
+          [
+            "E154 環状 sw/2",
+            "8",
+            "100.0%",
+            "100.0%"
+          ],
+          [
+            "E155 除外",
+            "7",
+            "100.0%",
+            "100.0%"
+          ],
+          [
+            "E155b-A sw/3 置換",
+            "8",
+            "100.0%",
+            "100.0%"
+          ],
+          [
+            "E155b-B 2sw/5 置換",
+            "8",
+            "100.0%",
+            "100.0%"
+          ]
+        ]
+      }
+    ],
+    "notes": "Rust / 法律版は run.sh 用意済みだが results 未生成 (実験未実行)。",
+    "readmePath": "experiment-155b-github-mixture/"
+  },
+  {
+    "id": "E155b-rust",
+    "family": "E155b",
+    "title": "非対蹠 dyadic — Rust (未実行)",
+    "corpus": "rust",
+    "method": "OR-tree greedy (4 構成比較)",
+    "bestOR": null,
+    "bestAND": null,
+    "keyFinding": "run.sh のみ存在。results/ 未生成のため数値結果は未記録。",
+    "status": "pending",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      }
+    ],
+    "tables": [],
+    "readmePath": "experiment-155b-github-rust/"
+  },
+  {
+    "id": "E155b-law",
+    "family": "E155b",
+    "title": "非対蹠 dyadic — 法律 (未実行)",
+    "corpus": "law",
+    "method": "OR-tree greedy (4 構成比較)",
+    "bestOR": null,
+    "bestAND": null,
+    "keyFinding": "run.sh のみ存在。results/ 未生成のため数値結果は未記録。",
+    "status": "pending",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      }
+    ],
+    "tables": [],
+    "readmePath": "experiment-155b-law/"
+  },
+  {
+    "id": "E156-law",
+    "family": "E156",
+    "title": "オフセット間予測相関行列解析 — 法律",
+    "corpus": "law",
+    "method": "8×8 一致率 / 共起行列",
+    "bestOR": null,
+    "bestAND": null,
+    "keyFinding": "k=7 (sw/2 対蹠点) は他オフセットと予測一致 0.562 — 独立クラスタとして分離。",
+    "status": "analytical",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "対象",
+        "value": "E154 と同一クエリ"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "k=7 vs others (OR-tree)",
+        "headers": [
+          "比較",
+          "M 値"
+        ],
+        "rows": [
+          [
+            "k=7 vs k=0..5 平均",
+            "0.562"
+          ],
+          [
+            "k=6 vs k=0..5 平均",
+            "0.875"
+          ],
+          [
+            "k=0 vs k=1..5 平均",
+            "1.000"
+          ],
+          [
+            "(参考) k=0..6 同士平均",
+            "0.964"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-156-law/"
+  },
+  {
+    "id": "E157-law",
+    "family": "E157",
+    "title": "環状木 (w=2) — 法律",
+    "corpus": "law",
+    "method": "環状木 ルートマッチ (w=2 固定)",
+    "bestOR": 93.8,
+    "bestAND": 81.2,
+    "keyFinding": "OR ルートは 93.8% に向上するが、AND ルートは 81.2% に低下。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "w",
+        "value": "2 (固定)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (qlen=40)"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "過去実験との比較",
+        "headers": [
+          "実験",
+          "手法",
+          "OR",
+          "AND"
+        ],
+        "rows": [
+          [
+            "E152",
+            "線形多数決",
+            "87.5%",
+            "100.0%"
+          ],
+          [
+            "E154",
+            "環状 dyadic 多数決",
+            "87.5%",
+            "93.8%"
+          ],
+          [
+            "E157",
+            "環状木 w=2",
+            "93.8%",
+            "81.2%"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-157-law/"
+  },
+  {
+    "id": "E157-rust",
+    "family": "E157",
+    "title": "環状木 (w=2) — Rust",
+    "corpus": "rust",
+    "method": "環状木 ルートマッチ (w=2 固定)",
+    "bestOR": 100,
+    "bestAND": 87.5,
+    "keyFinding": "OR は完全一致を維持。AND は w=2 環状木で 87.5% に低下。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "w",
+        "value": "2 (固定)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (qlen=40)"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "過去実験との比較",
+        "headers": [
+          "実験",
+          "手法",
+          "OR",
+          "AND"
+        ],
+        "rows": [
+          [
+            "E152",
+            "線形多数決",
+            "100.0%",
+            "100.0%"
+          ],
+          [
+            "E154",
+            "環状 dyadic 多数決",
+            "100.0%",
+            "100.0%"
+          ],
+          [
+            "E157",
+            "環状木 w=2",
+            "100.0%",
+            "87.5%"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-157-github-rust/"
+  },
+  {
+    "id": "E158-rust",
+    "family": "E158",
+    "title": "クエリインサートノイズ耐性 1000 件 — Rust",
+    "corpus": "rust",
+    "method": "K=7 対蹠除外 dyadic + ランダム文字挿入",
+    "bestOR": 95.9,
+    "bestAND": 97.5,
+    "keyFinding": "AND-tree は OR-tree より一貫してノイズ耐性が高い (劣化 -31.3pt vs -41.6pt @ noise=20)。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "クエリ数",
+        "value": "1,000 (qlen=40)"
+      },
+      {
+        "label": "ノイズ量",
+        "value": "{0, 2, 5, 10, 20} 文字"
+      },
+      {
+        "label": "K_OFFSETS",
+        "value": "7 (対蹠除外)"
+      },
+      {
+        "label": "シード",
+        "value": "0xdeadbeef42 (LCG)"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "ノイズ量別 多数決一致率 (1,000 件)",
+        "headers": [
+          "noise",
+          "OR hit",
+          "OR%",
+          "AND hit",
+          "AND%"
+        ],
+        "rows": [
+          [
+            "0",
+            "959/1000",
+            "95.9%",
+            "975/1000",
+            "97.5%"
+          ],
+          [
+            "2",
+            "925/1000",
+            "92.5%",
+            "954/1000",
+            "95.4%"
+          ],
+          [
+            "5",
+            "861/1000",
+            "86.1%",
+            "934/1000",
+            "93.4%"
+          ],
+          [
+            "10",
+            "770/1000",
+            "77.0%",
+            "853/1000",
+            "85.3%"
+          ],
+          [
+            "20",
+            "543/1000",
+            "54.3%",
+            "662/1000",
+            "66.2%"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-158-github-rust/"
+  },
+  {
+    "id": "E159-law",
+    "family": "E159",
+    "title": "環状木 w スイープ — 法律",
+    "corpus": "law",
+    "method": "環状木 w∈{2,3,4} 比較",
+    "bestOR": 93.8,
+    "bestAND": 87.5,
+    "keyFinding": "OR best は w=2 で 93.8%、AND best は w=4 で 87.5%。w=3 が最弱。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "w",
+        "value": "{2, 3, 4} スイープ"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (qlen=40)"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "w 別ルート一致率 (法律)",
+        "headers": [
+          "w",
+          "inner_AND/OR",
+          "OR",
+          "AND"
+        ],
+        "rows": [
+          [
+            "2",
+            "32.27%",
+            "15/16 (93.8%)",
+            "13/16 (81.2%)"
+          ],
+          [
+            "3",
+            "15.49%",
+            "14/16 (87.5%)",
+            "13/16 (81.2%)"
+          ],
+          [
+            "4",
+            " 9.18%",
+            "14/16 (87.5%)",
+            "14/16 (87.5%)"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-159-law/"
+  },
+  {
+    "id": "E159-rust",
+    "family": "E159",
+    "title": "環状木 w スイープ — Rust",
+    "corpus": "rust",
+    "method": "環状木 w∈{2,3,4} 比較",
+    "bestOR": 100,
+    "bestAND": 87.5,
+    "keyFinding": "OR は全 w で 100%。AND は w=3 で 75% に落ち、w=4 で 87.5% に回復。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "w",
+        "value": "{2, 3, 4} スイープ"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (qlen=40)"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "w 別ルート一致率 (Rust)",
+        "headers": [
+          "w",
+          "inner_AND/OR",
+          "OR",
+          "AND"
+        ],
+        "rows": [
+          [
+            "2",
+            "21.79%",
+            "16/16 (100%)",
+            "14/16 (87.5%)"
+          ],
+          [
+            "3",
+            " 9.00%",
+            "16/16 (100%)",
+            "12/16 (75.0%)"
+          ],
+          [
+            "4",
+            " 5.15%",
+            "16/16 (100%)",
+            "14/16 (87.5%)"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-159-github-rust/"
+  },
+  {
+    "id": "E159-mixture",
+    "family": "E159",
+    "title": "環状木 w スイープ — 混合",
+    "corpus": "mixture",
+    "method": "環状木 w∈{2,3,4} 比較",
+    "bestOR": 100,
+    "bestAND": 93.8,
+    "keyFinding": "OR は全 w で 100%。AND は w=2 と w=4 で 93.8%、w=3 で 87.5% に低下。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "w",
+        "value": "{2, 3, 4} スイープ"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (qlen=40)"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "w 別ルート一致率 (混合)",
+        "headers": [
+          "w",
+          "inner_AND/OR",
+          "OR",
+          "AND"
+        ],
+        "rows": [
+          [
+            "2",
+            "31.87%",
+            "16/16 (100%)",
+            "15/16 (93.8%)"
+          ],
+          [
+            "3",
+            "14.10%",
+            "16/16 (100%)",
+            "14/16 (87.5%)"
+          ],
+          [
+            "4",
+            " 7.38%",
+            "16/16 (100%)",
+            "15/16 (93.8%)"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-159-github-mixture/"
+  },
+  {
+    "id": "E160-law",
+    "family": "E160",
+    "title": "16層膜 × 4段ルーティングツリー — 法律",
+    "corpus": "law",
+    "method": "NSEG=16, 深さ4 完全二分木 (K=7)",
+    "bestOR": 90.6,
+    "bestAND": 93.8,
+    "keyFinding": "膜数を 8→16 に倍増。OR は 87.5%→90.6% に微増、AND は 100%→93.8% に低下。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "16"
+      },
+      {
+        "label": "K_OFFSETS",
+        "value": "7 (対蹠除外)"
+      },
+      {
+        "label": "ルーティング段数",
+        "value": "4"
+      },
+      {
+        "label": "クエリ数",
+        "value": "32 (qlen=40)"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "過去実験との比較",
+        "headers": [
+          "実験",
+          "手法",
+          "OR",
+          "AND"
+        ],
+        "rows": [
+          [
+            "E152",
+            "線形 NSEG=8 K=8",
+            "87.5%",
+            "100.0%"
+          ],
+          [
+            "E155",
+            "対蹠除外 NSEG=8 K=7",
+            "87.5%",
+            "100.0%"
+          ],
+          [
+            "E160",
+            "NSEG=16 4段ツリー",
+            "90.6%",
+            "93.8%"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-160-law/"
+  },
+  {
+    "id": "E160-rust",
+    "family": "E160",
+    "title": "16層膜 × 4段ルーティングツリー — Rust",
+    "corpus": "rust",
+    "method": "NSEG=16, 深さ4 完全二分木 (K=7)",
+    "bestOR": 93.8,
+    "bestAND": 100,
+    "keyFinding": "AND は 100% を維持しつつ膜数倍増。OR は 100%→93.8% にわずかに低下。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "16"
+      },
+      {
+        "label": "K_OFFSETS",
+        "value": "7 (対蹠除外)"
+      },
+      {
+        "label": "ルーティング段数",
+        "value": "4"
+      },
+      {
+        "label": "クエリ数",
+        "value": "32 (qlen=40)"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "過去実験との比較",
+        "headers": [
+          "実験",
+          "手法",
+          "OR",
+          "AND"
+        ],
+        "rows": [
+          [
+            "E155",
+            "対蹠除外 NSEG=8 K=7",
+            "100.0%",
+            "100.0%"
+          ],
+          [
+            "E160",
+            "NSEG=16 4段ツリー",
+            "93.8%",
+            "100.0%"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-160-github-rust/"
+  },
+  {
+    "id": "E161-law",
+    "family": "E161",
+    "title": "全論理演算子ルーティング比較 — 法律",
+    "corpus": "law",
+    "method": "8 演算子 × K=7 多数決",
+    "bestOR": 12.5,
+    "bestAND": 100,
+    "keyFinding": "NAND/NOT_Q (flat) = AND flat と等価で 100%。AND-tree greedy は 56.2% に劣化。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "K_OFFSETS",
+        "value": "7 (対蹠除外)"
+      },
+      {
+        "label": "演算子",
+        "value": "AND/OR/XOR/XNOR/NOR/NAND/NOT_AND/NOT_Q"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "多数決一致率 (≥4/7)",
+        "headers": [
+          "演算子",
+          "スコア式",
+          "方向",
+          "%",
+          "ルーティング"
+        ],
+        "rows": [
+          [
+            "NAND",
+            "pop(~(Q&S))",
+            "min",
+            "100.0%",
+            "flat scan"
+          ],
+          [
+            "NOT_Q",
+            "pop(Q&~S)",
+            "min",
+            "100.0%",
+            "flat scan"
+          ],
+          [
+            "AND",
+            "pop(Q&S)",
+            "max",
+            " 56.2%",
+            "AND-tree greedy"
+          ],
+          [
+            "OR",
+            "pop(Q|S)",
+            "min",
+            " 12.5%",
+            "OR-tree greedy"
+          ],
+          [
+            "XOR",
+            "pop(Q^S)",
+            "min",
+            " 12.5%",
+            "flat scan"
+          ],
+          [
+            "XNOR",
+            "pop(~(Q^S))",
+            "max",
+            " 12.5%",
+            "flat scan"
+          ],
+          [
+            "NOR",
+            "pop(~(Q|S))",
+            "max",
+            " 12.5%",
+            "flat scan"
+          ],
+          [
+            "NOT_AND",
+            "pop(~Q&S)",
+            "max",
+            " 12.5%",
+            "flat scan"
+          ]
+        ]
+      }
+    ],
+    "notes": "詳細な可視化は『E161』タブ参照。",
+    "readmePath": "experiment-161-law/"
+  },
+  {
+    "id": "E161-rust",
+    "family": "E161",
+    "title": "全論理演算子ルーティング比較 — Rust",
+    "corpus": "rust",
+    "method": "8 演算子 × K=7 多数決",
+    "bestOR": 12.5,
+    "bestAND": 100,
+    "keyFinding": "NAND/NOT_Q = AND flat 等価で 100%。NOT_AND は k=4,5 で 0/16 (密度退化)。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "K_OFFSETS",
+        "value": "7 (対蹠除外)"
+      },
+      {
+        "label": "演算子",
+        "value": "AND/OR/XOR/XNOR/NOR/NAND/NOT_AND/NOT_Q"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "多数決一致率 (≥4/7)",
+        "headers": [
+          "演算子",
+          "スコア式",
+          "方向",
+          "%",
+          "ルーティング"
+        ],
+        "rows": [
+          [
+            "NAND",
+            "pop(~(Q&S))",
+            "min",
+            "100.0%",
+            "flat scan"
+          ],
+          [
+            "NOT_Q",
+            "pop(Q&~S)",
+            "min",
+            "100.0%",
+            "flat scan"
+          ],
+          [
+            "AND",
+            "pop(Q&S)",
+            "max",
+            " 56.2%",
+            "AND-tree greedy"
+          ],
+          [
+            "OR",
+            "pop(Q|S)",
+            "min",
+            " 12.5%",
+            "OR-tree greedy"
+          ],
+          [
+            "XOR",
+            "pop(Q^S)",
+            "min",
+            " 12.5%",
+            "flat scan"
+          ],
+          [
+            "XNOR",
+            "pop(~(Q^S))",
+            "max",
+            " 12.5%",
+            "flat scan"
+          ],
+          [
+            "NOR",
+            "pop(~(Q|S))",
+            "max",
+            " 12.5%",
+            "flat scan"
+          ],
+          [
+            "NOT_AND",
+            "pop(~Q&S)",
+            "max",
+            " 12.5%",
+            "flat scan"
+          ]
+        ]
+      }
+    ],
+    "notes": "NOT_AND の k=4,5 ゼロヒットは密度優位 (pop(S) range / max_AND_diff = 24〜50倍) が原因。",
+    "readmePath": "experiment-161-github-rust/"
+  },
+  {
+    "id": "E161-mixture",
+    "family": "E161",
+    "title": "全論理演算子ルーティング比較 — 混合",
+    "corpus": "mixture",
+    "method": "8 演算子 × K=7 多数決",
+    "bestOR": 12.5,
+    "bestAND": 100,
+    "keyFinding": "混合コーパスでも NAND/NOT_Q が 100%、AND-tree greedy は 62.5% でやや改善。",
+    "status": "measured",
+    "params": [
+      {
+        "label": "NSEG",
+        "value": "8"
+      },
+      {
+        "label": "n-gram",
+        "value": "4-gram"
+      },
+      {
+        "label": "bitmap",
+        "value": "65,536 bit (1024×u64)"
+      },
+      {
+        "label": "クエリ数",
+        "value": "16 (2件/seg, qlen=40)"
+      },
+      {
+        "label": "K_OFFSETS",
+        "value": "7 (対蹠除外)"
+      },
+      {
+        "label": "演算子",
+        "value": "AND/OR/XOR/XNOR/NOR/NAND/NOT_AND/NOT_Q"
+      }
+    ],
+    "tables": [
+      {
+        "caption": "多数決一致率 (≥4/7)",
+        "headers": [
+          "演算子",
+          "スコア式",
+          "方向",
+          "%",
+          "ルーティング"
+        ],
+        "rows": [
+          [
+            "NAND",
+            "pop(~(Q&S))",
+            "min",
+            "100.0%",
+            "flat scan"
+          ],
+          [
+            "NOT_Q",
+            "pop(Q&~S)",
+            "min",
+            "100.0%",
+            "flat scan"
+          ],
+          [
+            "AND",
+            "pop(Q&S)",
+            "max",
+            " 62.5%",
+            "AND-tree greedy"
+          ],
+          [
+            "OR",
+            "pop(Q|S)",
+            "min",
+            " 12.5%",
+            "OR-tree greedy"
+          ],
+          [
+            "XOR",
+            "pop(Q^S)",
+            "min",
+            " 12.5%",
+            "flat scan"
+          ],
+          [
+            "XNOR",
+            "pop(~(Q^S))",
+            "max",
+            " 12.5%",
+            "flat scan"
+          ],
+          [
+            "NOR",
+            "pop(~(Q|S))",
+            "max",
+            " 12.5%",
+            "flat scan"
+          ],
+          [
+            "NOT_AND",
+            "pop(~Q&S)",
+            "max",
+            " 12.5%",
+            "flat scan"
+          ]
+        ]
+      }
+    ],
+    "readmePath": "experiment-161-github-mixture/"
+  }
+]
