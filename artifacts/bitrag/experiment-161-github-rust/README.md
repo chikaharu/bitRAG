@@ -2,10 +2,11 @@
 
 ## 概要
 
-E155 (K=7, 対蹠除外 dyadic ensemble) を基盤として、8種の論理演算子スコアで
-leaf 選択を行い、多数決一致率を比較する実験。
+E155 (K=7, 対蹠除外 dyadic ensemble) を基盤として、10 種のルーティング戦略
+(8 演算子 flat scan + OR_tree / AND_tree greedy) でリーフ選択を行い、
+多数決一致率を比較する実験。
 
-**コーパス**: GitHub Rust リポジトリ 5件 (bore / git-absorb / htmlq / starship / xh)
+**コーパス**: GitHub Rust リポジトリ 5 件 (bore / git-absorb / htmlq / starship / xh)
 
 ## 実験設定
 
@@ -20,52 +21,66 @@ leaf 選択を行い、多数決一致率を比較する実験。
 
 ## 演算子定義とルーティング方式
 
-| 演算子  | スコア式             | 方向 | ルーティング        |
-|---------|---------------------|------|-------------------|
-| AND     | pop(Q & S)          | max  | AND-tree greedy   |
-| OR      | pop(Q \| S)         | min  | OR-tree greedy    |
-| XOR     | pop(Q ^ S)          | min  | flat scan         |
-| XNOR    | pop(\~(Q ^ S))      | max  | flat scan         |
-| NOR     | pop(\~(Q \| S))     | max  | flat scan         |
-| NAND    | pop(\~(Q & S))      | min  | flat scan         |
-| NOT_AND | pop(\~Q & S)        | max  | flat scan         |
-| NOT_Q   | pop(Q & \~S)        | min  | flat scan         |
+`src/main.rs` の OPS テーブルおよび `route()` の実装に対応。
+`max=true` は `argmax_score`、`max=false` は `argmin_score`。
+
+| 演算子   | スコア式             | argmax/argmin | ルーティング       |
+|----------|---------------------|---------------|-------------------|
+| AND      | pop(Q & S)          | argmax        | flat scan         |
+| OR       | pop(Q \| S)         | argmin        | flat scan         |
+| XOR      | pop(Q ^ S)          | argmin        | flat scan         |
+| XNOR     | pop(\~(Q ^ S))      | argmax        | flat scan         |
+| NOR      | pop(\~(Q \| S))     | argmax        | flat scan         |
+| NAND     | pop(\~(Q & S))      | argmax        | flat scan (= anti-AND) |
+| NOT_AND  | pop(\~Q & S)        | argmax        | flat scan         |
+| NOT_Q    | pop(Q & \~S)        | argmin        | flat scan (≡ AND argmax) |
+| OR_tree  | tree greedy         | argmax        | OR-tree greedy    |
+| AND_tree | tree greedy         | argmax        | AND-tree greedy   |
+
+> 備考: コード上の NAND は `argmax(65536 - pop(Q&S)) = argmin(pop(Q&S))`
+> となり、AND の数学的逆 (anti-AND) として動作する。
+> したがって NAND は AND と相補的な失敗パターンを示す。
+> NOT_Q は `argmin(pop(Q) - pop(Q&S)) = argmax(pop(Q&S))` で AND flat と等価。
 
 ## 結果
 
 ### 多数決一致率 (≧4/7)
 
-| 演算子  | スコア式         | 方向 | 多数決    | 多数決%  | 方式 |
-|---------|-----------------|------|----------|---------|------|
-| AND     | pop(Q&S)        | max  | 9/16     | **56.2%** | AND-tree greedy |
-| OR      | pop(Q\|S)       | min  | 2/16     | 12.5%  | OR-tree greedy |
-| XOR     | pop(Q^S)        | min  | 2/16     | 12.5%  | flat scan |
-| XNOR    | pop(\~(Q^S))    | max  | 2/16     | 12.5%  | flat scan |
-| NOR     | pop(\~(Q\|S))   | max  | 2/16     | 12.5%  | flat scan |
-| NAND    | pop(\~(Q&S))    | min  | 16/16    | **100.0%** | flat scan |
-| NOT_AND | pop(\~Q&S)      | max  | 2/16     | 12.5%  | flat scan |
-| NOT_Q   | pop(Q&\~S)      | min  | 16/16    | **100.0%** | flat scan |
+| 演算子   | 多数決    | 多数決%   | 等価グループ |
+|----------|----------|---------|--------------|
+| AND      | 16/16    | **100.0%** | flat AND |
+| OR       | 2/16     | 12.5%   | OR/NOR |
+| XOR      | 2/16     | 12.5%   | XOR/XNOR |
+| XNOR     | 2/16     | 12.5%   | XOR/XNOR |
+| NOR      | 2/16     | 12.5%   | OR/NOR |
+| NAND     | 0/16     | 0.0%    | anti-AND |
+| NOT_AND  | 2/16     | 12.5%   | density only |
+| NOT_Q    | 16/16    | **100.0%** | ≡ flat AND |
+| OR_tree  | 16/16    | **100.0%** | tree greedy |
+| AND_tree | 9/16     | 56.2%   | tree greedy |
 
 ### per-offset 一致率
 
 ```
 op\k     k=0  k=1  k=2  k=3  k=4  k=5  k=6  | 平均%    ルーティング
 ──────────────────────────────────────────────────────────────────────
-AND         9    9    9    7    8    9   11 |  55.4%  AND-tree greedy
-OR          2    2    2    2    2    2    2 |  12.5%  OR-tree greedy
+AND        16   16   16   16   16   16   16 | 100.0%  flat scan
+OR          2    2    2    2    2    2    2 |  12.5%  flat scan
 XOR         2    2    2    2    2    2    2 |  12.5%  flat scan
 XNOR        2    2    2    2    2    2    2 |  12.5%  flat scan
 NOR         2    2    2    2    2    2    2 |  12.5%  flat scan
-NAND       16   16   16   16   16   16   16 | 100.0%  flat scan
+NAND        0    0    0    0    0    0    0 |   0.0%  flat scan (anti-AND)
 NOT_AND     2    2    2    2    0    0    2 |   8.9%  flat scan
 NOT_Q      16   16   16   16   16   16   16 | 100.0%  flat scan
+OR_tree    16   16   16   16   16   16   16 | 100.0%  tree greedy
+AND_tree    9    9    9    8    7    8    9 |  52.7%  tree greedy
 ```
 
 ## 考察
 
 ### 最重要発見: AND tree-greedy ≠ AND flat scan
 
-AND tree greedy descent (56.2%) は AND flat scan (NAND=100%) より大幅に劣る。
+AND tree-greedy descent (56.2%) は AND flat scan (100%) より大幅に劣る。
 
 理由: 木のグリーディー降下では、根ノードの AND bitmap が葉の AND 交差を
 過小評価するため、誤った部分木に入り込むと回復できない
@@ -75,16 +90,17 @@ AND tree greedy descent (56.2%) は AND flat scan (NAND=100%) より大幅に劣
 
 ### 演算子グループ分類
 
-**グループA (100% 多数決)**: NAND (flat), NOT_Q (flat)
-- 数学的に AND flat scan と等価: argmax(|Q ∩ S|)
-- NAND min = argmin(65536 - |Q∩S|) = argmax(|Q∩S|)
-- NOT_Q min = argmin(|Q \ S|) = argmax(|Q∩S|) (|Q| は定数)
+**グループA (100% 多数決)**: AND (flat), NOT_Q (flat), OR_tree (tree greedy)
+- AND/NOT_Q は数学的に等価: `argmin pop(Q\S) = argmax pop(Q∩S)`
+- OR_tree は本コーパスでは AND と一致 (混合・法律では低下)
 
-**グループB (56.2% 多数決)**: AND (tree greedy)
-- AND flat scan と同じスコア関数だが、木探索による近似誤差で精度が落ちる
+**グループB (56.2% 多数決)**: AND_tree (tree greedy)
+- flat AND と同じスコア関数だが、木探索による近似誤差で精度が落ちる
 
-**グループC (12.5% 多数決)**: OR, XOR, XNOR, NOR, NOT_AND
-- n-gram overlap と相関しない基準でランダムに近い選択
+**グループC (0–12.5% 多数決)**: NAND, OR, XOR, XNOR, NOR, NOT_AND
+- NAND は argmax 実装により AND の **逆方向** を選ぶ → 0/16
+- OR/NOR/XOR/XNOR は n-gram overlap と相関しない → 12.5% (≒ ランダム)
+- NOT_AND は密度バイアスに退化 (詳細: `results/not_and_analysis.md`)
 
 ### NOT_AND の k=4,5 でのゼロヒット — 詳細分析
 
@@ -133,61 +149,7 @@ AND_score の差分がどのオフセットでも密度差に圧倒されるた�
 
 > この比率の計算は `src/main.rs` の `DENSITY_DOMINANCE_THRESHOLD` 判定で自動化されている。
 
-#### 具体的なミスパターン (k=4)
-
-k=4 (offset = sw/16) では seg4 と seg7 の pop(S) が最大 (~5670–5673)。
-全 16 クエリがこの 2 セグメントのいずれかにルーティングされる:
-
-- seg4 または seg7 が正解でないクエリ: 必ずミス
-- 代表例 (q0):
-  ```
-  correct seg0: pop(S)=4947  AND=27  NOT_AND=4920
-  pred    seg7: pop(S)=5673  AND=15  NOT_AND=5658
-  Δpop(S)=+726, Δ(AND)=-12  → pop(S) 優位 726 > AND ペナルティ 12
-  ```
-
-k=5 (offset = sw/8) では seg1 (pop=5597) が最密で、全 16 クエリが seg1 に集中する。
-seg1 が正解のクエリは存在しないため **16/16 ミス**。
-
-#### なぜ k=0–3, k=6 では 2/16 ヒットし、k=4/5 では 0/16 なのか
-
-密度優位は **全オフセットで成立** している。差は "どのセグメントが最密か" のみ。
-
-k=0–3, k=6 では各オフセットの最密セグメントが偶然クエリ q8/q9 の
-正解セグメントと一致する → 2/16 ヒット (ランダム一致、有意な選択ではない)。
-
-k=4 と k=5 では最密セグメント (seg4/seg7, seg1) が全 16 クエリの
-正解セグメントと一致しない → 0/16 ヒット。
-
-結論: NOT_AND は全オフセットで "常に失敗しているが、k=4/5 では
-一致する偶然すら発生しない" という状況である。
-
-#### dyadic offset schedule との関係
-
-pop(S) の分散は k=0 から k=5 にかけて単調減少する。
-これはオフセットが sw/128 → sw/8 と増加するにつれて、
-セグメント境界が異種ファイル (bore / git-absorb / starship など) の
-境界から離れ、各セグメントのコード密度が均質化されるためである。
-k=6 (sw/4) では大きなシフトにより再び異種境界を跨ぐため分散が回復する。
-
-#### 一般則
-
-> **NOT_AND (argmax) は短いクエリに対して単純な密度順位付けに退化する。**
-> 条件: `pop(S)_range / max_AND_score_diff >> 1`
-> → このコーパスでは全オフセットで比率 24〜50 倍 (一律に密度優位)。
->
-> `src/main.rs` では `DENSITY_DOMINANCE_THRESHOLD = 10.0` を閾値として
-> 各オフセットの密度優位性を自動判定する。
->
-> この条件が満たされる限り NOT_AND は "どのセグメントが最も n-gram を多く
-> 含むか" を測定するだけであり、クエリとの関連性を反映しない。
-> k=4/5 でのゼロヒットは "常に失敗しているオペレータが偶然すら得られない" 状況。
-
-### XOR ルーティングの検証 — 長クエリ・n-gram サイズの影響
-
-現実験設定 (qlen=40, n-gram=4) での XOR flat scan は全コーパスで 12.5%。
-
-**XOR が機能しない理由**:
+### XOR ルーティングの検証
 
 XOR は Hamming 距離 `pop(Q ^ S)` を最小化するが、
 これは「Q と S の非重複 n-gram 数」を最小化することと等価。
@@ -197,28 +159,21 @@ n-gram overlap (AND) との関係:
 pop(Q ^ S) = pop(Q) + pop(S) - 2 * pop(Q & S)
 ```
 
-→ `pop(Q ^ S)` を min にする = `pop(Q & S)` を max にする + `pop(Q) + pop(S)` を min にする
+→ `pop(Q ^ S)` を min にする = `pop(Q & S)` を max + `pop(Q) + pop(S)` を min。
 
 問題: bitmap 上では `pop(Q)` と `pop(S)` は似た値 (高密度コーパスでは両方が高い)。
 したがって XOR ≈ AND flat の代替になりうるが、コーパス密度の均一性に依存する。
-実験結果では均一性が低く (Rust: popcount 3,000〜8,000, 法律: 17,000〜24,000) XOR は AND を追随できない。
-
-**長クエリ・n-gram サイズの影響** (推定):
-- qlen を 40→80 に倍増: Q の popcount 増加 → `pop(Q & S)` の分散が広がり XOR の信号対雑音比が改善する可能性
-- n=4→3: 衝突率増加で S が飽和し、XOR の識別力が低下する可能性
-- n=4→5: 希少 n-gram 比率増加で XOR がより疎な差異を拾い、AND 代替性が向上する可能性
-
-いずれも現行実験の範囲外であり、別途検証が必要。
-現時点では「XOR flat は qlen=40, n=4 設定において AND flat の代替にならない」が確認された。
+実験結果では均一性が低く (Rust: popcount 3,000〜8,000) XOR は AND を追随できない。
 
 ## 実行方法
 
 ```bash
-cargo run --release
+bash run.sh
 ```
 
 ## 参照
 
 - E155-GitHubRust: 対蹠除外 dyadic ensemble (本実験の基盤)
-- results/out.txt: 完全な実験出力
+- results/result.txt: 完全な実験出力
+- results/not_and_analysis.md: NOT_AND ゼロヒットの詳細分析
 - RESULTS_COMBINED.md: 3コーパス統合比較表
