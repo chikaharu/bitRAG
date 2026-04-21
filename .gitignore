@@ -70,3 +70,5 @@ artifacts/bitrag/experiment-115/srctarget/
 
 # transient root-level qsub/runtime output
 /results/
+# bitrag-sched runtime workdirs (created in CWD by qsub)
+._qsched*/
