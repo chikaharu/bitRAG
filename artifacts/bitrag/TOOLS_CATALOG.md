@@ -301,6 +301,10 @@ qrun node experiment.mjs                           # ./processed に 1 または
 qrun --marker /tmp/done node experiment.mjs        # マーカーパスを指定
 qrun --any node experiment.mjs                     # --any モードで待機
 qrun --owner myexp --after 1 2 node foo.mjs        # qsub 互換フラグも使用可
+
+# --parallel: ::: 区切りで複数コマンドを一括投入し、全完了後にまとめてマーカーを書く
+qrun --parallel node exp_a.mjs ::: node exp_b.mjs ::: node exp_c.mjs
+qrun --parallel node exp_a.mjs ::: node exp_b.mjs --marker /tmp/done
 ```
 
 **オプション**:
@@ -309,10 +313,15 @@ qrun --owner myexp --after 1 2 node foo.mjs        # qsub 互換フラグも使�
 |--------|------|
 | `--marker <path>` | マーカーファイルのパス（省略時: `./processed`）コマンドの前後どちらでも可 |
 | `--any` | `qwait --any` モードで待機（いずれか 1 つ完了で進む）コマンドの前後どちらでも可 |
+| `--parallel` | `::: ` 区切りで複数コマンドを並列投入し、全ジョブ完了後にマーカーを 1 回書く |
 | `--owner <scope>` / `--after <id>...` | `qsub` 互換フラグ（コマンドの一部としてデーモンに転送）|
 | `--` | 以降の引数を qrun が解釈せずそのままコマンドへ転送（コマンド自身が `--marker` などを取る場合に使用）|
 
-> **フラグ解釈の範囲**: `--marker` / `--any` は `--` 区切りより前であればどこに現れても qrun が解釈し、コマンドへの転送から除外する。`--` 以降の引数はフラグ解釈せずすべてコマンドに転送する。
+> **フラグ解釈の範囲**: `--marker` / `--any` / `--parallel` は `--` 区切りより前であればどこに現れても qrun が解釈し、コマンドへの転送から除外する。`--` 以降の引数はフラグ解釈せずすべてコマンドに転送する。
+
+> **`--parallel` モードの動作**: `::: ` でコマンドを区切ると、それぞれを独立したジョブとして即時投入し、全ジョブ ID をまとめて `qwait` に渡す。全ジョブ完了後にマーカーへ 1 行だけ追記する（全 DONE → `1`、いずれか FAILED → `-1`）。グリッドサーチや独立した複数実験の一括投入に便利。
+
+> **制約**: `--parallel` と `--any` は同時に指定できません（意味的に矛盾するため）。`--parallel` は全ジョブ完了を保証しますが、`--any` はいずれか 1 つで処理を進めるため相互排他です。
 
 **processed ファイル規約**:
 

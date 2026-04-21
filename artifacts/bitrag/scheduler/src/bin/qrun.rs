@@ -5,14 +5,21 @@
 //   qrun --marker <path> <コマンド> [引数...]
 //   qrun --any <コマンド> [引数...]
 //   qrun --owner myexp --after 1 2 node foo.mjs
+//   qrun --parallel cmd1 ::: cmd2 ::: cmd3
 //
 // qsub で受け付けられる --owner / --after もそのまま SUBMIT に転送される。
-// qrun 固有のフラグ（--marker / --any）だけを事前に取り出す。
+// qrun 固有のフラグ（--marker / --any / --parallel）だけを事前に取り出す。
 //
-// 処理の流れ:
+// 処理の流れ（通常モード）:
 //   1. スケジューラソケットに SUBMIT を送りジョブ ID を取得
 //   2. 取得した ID で qwait を実行し完了を待つ
 //   3. 成否をマーカーファイルに追記する（規約: 成功=1, 失敗=-1）
+//
+// 処理の流れ（--parallel モード）:
+//   1. ::: 区切りで複数コマンドに分割
+//   2. 各コマンドを順次 SUBMIT し、全ジョブ ID を収集
+//   3. qwait <id1> <id2> ... で全ジョブ完了を一括待機
+//   4. 全ジョブの成否をまとめてマーカーファイルに追記する
 //
 // SCHED_SOCKET 環境変数でソケットパスを上書き可能。
 //
@@ -95,8 +102,73 @@ fn is_finished_state(state: &str) -> bool {
     state.starts_with("DONE") || state.starts_with("FAILED")
 }
 
+/// 1 つのコマンド文字列をスケジューラに投入してジョブ ID を返す
+fn submit_job(cwd: &str, cmd: &str) -> u64 {
+    let sp = effective_socket_path();
+    eprintln!("[qrun] SUBMIT: {}", cmd);
+
+    let mut stream = UnixStream::connect(&sp).unwrap_or_else(|_| {
+        eprintln!("エラー: デーモンに接続できません (socket={})", sp);
+        eprintln!("先に  ./start.sh  でデーモンを起動してください");
+        std::process::exit(1);
+    });
+
+    writeln!(stream, "SUBMIT --cwd {} {}", cwd, cmd).unwrap();
+
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let resp = line.trim();
+
+    if let Some(id_str) = resp.strip_prefix("OK ") {
+        match id_str.trim().parse::<u64>() {
+            Ok(id) => {
+                eprintln!("[qrun] ジョブ投入完了: JOB {}", id);
+                id
+            }
+            Err(_) => {
+                eprintln!("エラー: デーモン応答からジョブ ID を解析できませんでした: {}", resp);
+                std::process::exit(1);
+            }
+        }
+    } else {
+        eprintln!("エラー: デーモン応答: {}", resp);
+        std::process::exit(1);
+    }
+}
+
+/// args を ":::" で分割して複数のコマンドリストに返す。
+/// 空セグメント（連続した ::: や先頭/末尾の :::）はエラーとして報告する。
+fn split_parallel_commands(args: &[String]) -> Vec<Vec<String>> {
+    let mut commands: Vec<Vec<String>> = Vec::new();
+    let mut current: Vec<String> = Vec::new();
+    for arg in args {
+        if arg == ":::" {
+            if current.is_empty() {
+                eprintln!("エラー: ::: の前後に空のコマンドセグメントがあります。");
+                eprintln!("  例: qrun --parallel node a.mjs ::: node b.mjs");
+                std::process::exit(1);
+            }
+            commands.push(current.clone());
+            current.clear();
+        } else {
+            current.push(arg.clone());
+        }
+    }
+    if current.is_empty() && !commands.is_empty() {
+        eprintln!("エラー: ::: の後にコマンドが指定されていません。");
+        eprintln!("  例: qrun --parallel node a.mjs ::: node b.mjs");
+        std::process::exit(1);
+    }
+    if !current.is_empty() {
+        commands.push(current);
+    }
+    commands
+}
+
 fn print_usage() {
     eprintln!("使い方: qrun [--marker <path>] [--any] <コマンド> [引数...] [--marker <path>]");
+    eprintln!("       qrun --parallel <cmd1> ::: <cmd2> ::: <cmd3> [--marker <path>]");
     eprintln!();
     eprintln!("  ジョブをキューに投入し、完了を待ち、マーカーに結果を書く。");
     eprintln!("  qsub → qwait-mark を 1 行で実行するショートハンド。");
@@ -104,6 +176,7 @@ fn print_usage() {
     eprintln!("  qrun 固有オプション（コマンドの前後どちらでも指定可能）:");
     eprintln!("    --marker <path>  マーカーファイルのパス (省略時: ./processed)");
     eprintln!("    --any            qwait を --any モードで実行する");
+    eprintln!("    --parallel       ::: 区切りで複数コマンドを並列投入し、全完了を待つ");
     eprintln!();
     eprintln!("  qsub 互換フラグ（コマンドの一部として転送される）:");
     eprintln!("    --owner <scope>  ジョブをオーナースコープに紐づける");
@@ -120,6 +193,8 @@ fn print_usage() {
     eprintln!("    qrun --any node experiment.mjs");
     eprintln!("    qrun --owner myexp --after 1 2 node foo.mjs");
     eprintln!("    qrun -- node tool.mjs --marker out.txt        # tool へ転送");
+    eprintln!("    qrun --parallel node exp_a.mjs ::: node exp_b.mjs ::: node exp_c.mjs");
+    eprintln!("    qrun --parallel node exp_a.mjs ::: node exp_b.mjs --marker /tmp/done");
     eprintln!();
     eprintln!("  マーカー規約: 成功=1, 失敗=-1 を追記");
 }
@@ -135,6 +210,7 @@ fn main() {
     // ---- 引数パース ----
     //
     // --marker と --any は引数列のどこに現れても qrun フラグとして解釈する。
+    // --parallel は並列投入モードを有効にし、残りの引数を ::: で分割する。
     // それ以外（--owner, --after, コマンド名, コマンド引数など）はコマンドとして転送する。
     //
     // ただし "--" が現れた場合はそこで解析を停止し、以降の引数はすべてコマンドとして
@@ -152,6 +228,7 @@ fn main() {
 
     let mut marker_path = PathBuf::from("processed");
     let mut any_mode = false;
+    let mut parallel_mode = false;
     let mut command_args: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -167,6 +244,9 @@ fn main() {
             }
             "--any" => {
                 any_mode = true;
+            }
+            "--parallel" => {
+                parallel_mode = true;
             }
             "-h" | "--help" if command_args.is_empty() => {
                 // コマンド部分がまだ空の場合のみ qrun のヘルプを表示する
@@ -191,48 +271,12 @@ fn main() {
         std::process::exit(1);
     }
 
-    let submit_args = command_args;
-
-    // ---- ステップ1: ジョブ投入 ----
+    // ---- cwd の取得 ----
     let cwd = std::env::current_dir()
         .map(|p| encode_path(&p.to_string_lossy()))
         .unwrap_or_else(|_| encode_path("/tmp"));
 
-    let cmd = submit_args.join(" ");
-    let sp = effective_socket_path();
-
-    eprintln!("[qrun] SUBMIT: {}", cmd);
-
-    let mut stream = UnixStream::connect(&sp).unwrap_or_else(|_| {
-        eprintln!("エラー: デーモンに接続できません (socket={})", sp);
-        eprintln!("先に  ./start.sh  でデーモンを起動してください");
-        std::process::exit(1);
-    });
-
-    writeln!(stream, "SUBMIT --cwd {} {}", cwd, cmd).unwrap();
-
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    reader.read_line(&mut line).unwrap();
-    let resp = line.trim();
-
-    let job_id: u64 = if let Some(id_str) = resp.strip_prefix("OK ") {
-        match id_str.trim().parse::<u64>() {
-            Ok(id) => {
-                eprintln!("[qrun] ジョブ投入完了: JOB {}", id);
-                id
-            }
-            Err(_) => {
-                eprintln!("エラー: デーモン応答からジョブ ID を解析できませんでした: {}", resp);
-                std::process::exit(1);
-            }
-        }
-    } else {
-        eprintln!("エラー: デーモン応答: {}", resp);
-        std::process::exit(1);
-    };
-
-    // ---- ステップ2: qwait で完了待機 ----
+    // ---- qwait バイナリの解決（早期エラー検出）----
     let qwait_bin = resolve_qwait().unwrap_or_else(|| {
         eprintln!("エラー: qwait バイナリが見つかりません");
         eprintln!("  試行パス: {}", RELEASE_QWAIT);
@@ -240,99 +284,241 @@ fn main() {
         std::process::exit(127);
     });
 
-    let mut qwait_args: Vec<String> = Vec::new();
-    if any_mode {
-        qwait_args.push("--any".to_string());
-    }
-    qwait_args.push(job_id.to_string());
+    if parallel_mode {
+        // ================================================================
+        // --parallel モード: ::: 区切りで複数コマンドを並列投入
+        // ================================================================
 
-    eprintln!(
-        "[qrun] qwait={} args={:?} marker={}",
-        qwait_bin.display(),
-        qwait_args,
-        marker_path.display()
-    );
-
-    let status = Command::new(&qwait_bin)
-        .args(&qwait_args)
-        .status()
-        .unwrap_or_else(|e| {
-            eprintln!("エラー: qwait の起動に失敗しました: {}", e);
+        // --parallel と --any の組み合わせは意味的に矛盾する。
+        // --any は「いずれか 1 つ完了で進む」であり、全ジョブ完了を保証しない。
+        // --parallel は「全ジョブ完了後にマーカーを 1 回書く」が要件であるため禁止する。
+        if any_mode {
+            eprintln!("エラー: --parallel と --any は同時に指定できません。");
+            eprintln!("  --parallel は全ジョブ完了を待ちますが、--any はいずれか 1 つで完了するため");
+            eprintln!("  マーカーを書く時点で残りのジョブが未完了になる可能性があります。");
             std::process::exit(1);
-        });
+        }
 
-    let qwait_exit = status.code().unwrap_or(1);
+        let commands = split_parallel_commands(&command_args);
 
-    // ---- ステップ3: ジョブ状態確認 ----
-    let jobs = fetch_status();
-    let success = if qwait_exit != 0 {
-        false
-    } else if any_mode {
-        let mut saw_success = false;
-        let mut saw_finished = false;
-        if let Some((_, state)) = jobs.iter().find(|(id, _)| *id == job_id) {
-            if is_finished_state(state) {
-                saw_finished = true;
-                if is_success_state(state) {
-                    saw_success = true;
+        if commands.is_empty() {
+            eprintln!("エラー: --parallel モードですがコマンドが指定されていません");
+            std::process::exit(1);
+        }
+
+        if commands.len() == 1 {
+            eprintln!("警告: --parallel が指定されましたがコマンドが 1 つしかありません。");
+            eprintln!("  複数コマンドは ::: で区切ってください。");
+        }
+
+        // 全コマンドを投入してジョブ ID を収集
+        let mut job_ids: Vec<u64> = Vec::new();
+        for cmd_parts in &commands {
+            let cmd = cmd_parts.join(" ");
+            let id = submit_job(&cwd, &cmd);
+            job_ids.push(id);
+        }
+
+        eprintln!(
+            "[qrun] {} ジョブを並列投入しました: {:?}",
+            job_ids.len(),
+            job_ids
+        );
+
+        // qwait で全ジョブ完了を一括待機
+        let mut qwait_args: Vec<String> = Vec::new();
+        if any_mode {
+            qwait_args.push("--any".to_string());
+        }
+        for id in &job_ids {
+            qwait_args.push(id.to_string());
+        }
+
+        eprintln!(
+            "[qrun] qwait={} args={:?} marker={}",
+            qwait_bin.display(),
+            qwait_args,
+            marker_path.display()
+        );
+
+        let status = Command::new(&qwait_bin)
+            .args(&qwait_args)
+            .status()
+            .unwrap_or_else(|e| {
+                eprintln!("エラー: qwait の起動に失敗しました: {}", e);
+                std::process::exit(1);
+            });
+
+        let qwait_exit = status.code().unwrap_or(1);
+
+        // 全ジョブの状態を確認してまとめて成否を判定
+        let jobs = fetch_status();
+        let success = if qwait_exit != 0 {
+            false
+        } else if any_mode {
+            // --any モード: いずれか 1 つが成功で完了していれば OK
+            job_ids.iter().any(|id| {
+                match jobs.iter().find(|(jid, _)| jid == id) {
+                    Some((_, state)) => is_finished_state(state) && is_success_state(state),
+                    None => true, // キューから消えた = 完了
                 }
-            }
+            })
         } else {
-            saw_finished = true;
-            saw_success = true;
-        }
-        if !saw_finished {
-            true
-        } else {
-            saw_success
-        }
-    } else {
-        match jobs.iter().find(|(id, _)| *id == job_id) {
-            Some((_, state)) => is_success_state(state),
-            None => true,
-        }
-    };
+            // 通常モード: 全ジョブ DONE であれば OK
+            job_ids.iter().all(|id| {
+                match jobs.iter().find(|(jid, _)| jid == id) {
+                    Some((_, state)) => is_success_state(state),
+                    None => true, // キューから消えた = 完了
+                }
+            })
+        };
 
-    // ---- ステップ4: マーカー書き込み ----
-    let marker_value = if success { "1\n" } else { "-1\n" };
+        // マーカー書き込み
+        let marker_value = if success { "1\n" } else { "-1\n" };
 
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&marker_path)
-        .unwrap_or_else(|e| {
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&marker_path)
+            .unwrap_or_else(|e| {
+                eprintln!(
+                    "エラー: マーカーファイルを開けません ({}): {}",
+                    marker_path.display(),
+                    e
+                );
+                std::process::exit(1);
+            });
+
+        file.write_all(marker_value.as_bytes()).unwrap_or_else(|e| {
             eprintln!(
-                "エラー: マーカーファイルを開けません ({}): {}",
+                "エラー: マーカーファイルへの書き込みに失敗しました ({}): {}",
                 marker_path.display(),
                 e
             );
             std::process::exit(1);
         });
 
-    file.write_all(marker_value.as_bytes()).unwrap_or_else(|e| {
         eprintln!(
-            "エラー: マーカーファイルへの書き込みに失敗しました ({}): {}",
+            "[qrun] 完了: JOBs {:?}  マーカー={} → {}  (qwait_exit={})",
+            job_ids,
             marker_path.display(),
-            e
+            marker_value.trim(),
+            qwait_exit
         );
-        std::process::exit(1);
-    });
 
-    eprintln!(
-        "[qrun] 完了: JOB {}  マーカー={} → {}  (qwait_exit={})",
-        job_id,
-        marker_path.display(),
-        marker_value.trim(),
-        qwait_exit
-    );
+        let final_exit = if qwait_exit != 0 {
+            qwait_exit
+        } else if !success {
+            1
+        } else {
+            0
+        };
 
-    let final_exit = if qwait_exit != 0 {
-        qwait_exit
-    } else if !success {
-        1
+        std::process::exit(final_exit);
     } else {
-        0
-    };
+        // ================================================================
+        // 通常モード（従来通り）: 1 コマンドを投入して待機
+        // ================================================================
+        let submit_args = command_args;
+        let cmd = submit_args.join(" ");
 
-    std::process::exit(final_exit);
+        let job_id = submit_job(&cwd, &cmd);
+
+        // ---- ステップ2: qwait で完了待機 ----
+        let mut qwait_args: Vec<String> = Vec::new();
+        if any_mode {
+            qwait_args.push("--any".to_string());
+        }
+        qwait_args.push(job_id.to_string());
+
+        eprintln!(
+            "[qrun] qwait={} args={:?} marker={}",
+            qwait_bin.display(),
+            qwait_args,
+            marker_path.display()
+        );
+
+        let status = Command::new(&qwait_bin)
+            .args(&qwait_args)
+            .status()
+            .unwrap_or_else(|e| {
+                eprintln!("エラー: qwait の起動に失敗しました: {}", e);
+                std::process::exit(1);
+            });
+
+        let qwait_exit = status.code().unwrap_or(1);
+
+        // ---- ステップ3: ジョブ状態確認 ----
+        let jobs = fetch_status();
+        let success = if qwait_exit != 0 {
+            false
+        } else if any_mode {
+            let mut saw_success = false;
+            let mut saw_finished = false;
+            if let Some((_, state)) = jobs.iter().find(|(id, _)| *id == job_id) {
+                if is_finished_state(state) {
+                    saw_finished = true;
+                    if is_success_state(state) {
+                        saw_success = true;
+                    }
+                }
+            } else {
+                saw_finished = true;
+                saw_success = true;
+            }
+            if !saw_finished {
+                true
+            } else {
+                saw_success
+            }
+        } else {
+            match jobs.iter().find(|(id, _)| *id == job_id) {
+                Some((_, state)) => is_success_state(state),
+                None => true,
+            }
+        };
+
+        // ---- ステップ4: マーカー書き込み ----
+        let marker_value = if success { "1\n" } else { "-1\n" };
+
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&marker_path)
+            .unwrap_or_else(|e| {
+                eprintln!(
+                    "エラー: マーカーファイルを開けません ({}): {}",
+                    marker_path.display(),
+                    e
+                );
+                std::process::exit(1);
+            });
+
+        file.write_all(marker_value.as_bytes()).unwrap_or_else(|e| {
+            eprintln!(
+                "エラー: マーカーファイルへの書き込みに失敗しました ({}): {}",
+                marker_path.display(),
+                e
+            );
+            std::process::exit(1);
+        });
+
+        eprintln!(
+            "[qrun] 完了: JOB {}  マーカー={} → {}  (qwait_exit={})",
+            job_id,
+            marker_path.display(),
+            marker_value.trim(),
+            qwait_exit
+        );
+
+        let final_exit = if qwait_exit != 0 {
+            qwait_exit
+        } else if !success {
+            1
+        } else {
+            0
+        };
+
+        std::process::exit(final_exit);
+    }
 }

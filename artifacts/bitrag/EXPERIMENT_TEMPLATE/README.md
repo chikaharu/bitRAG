@@ -107,6 +107,30 @@ else
 fi
 ```
 
+#### --parallel — 複数ジョブを並列投入してまとめて待つ
+
+グリッドサーチや独立した複数実験を 1 コマンドで一括投入できます。  
+コマンドを `:::` で区切ると、それぞれ独立したジョブとして即時投入され、全ジョブ完了後にマーカーへ 1 行だけ書き込まれます。
+
+```bash
+# 3 つの実験を並列投入し、全完了を待つ（./processed に結果を書く）
+qrun --parallel node exp_a.mjs ::: node exp_b.mjs ::: node exp_c.mjs
+
+# マーカーパスを指定する場合（--marker は --parallel の前後どちらでも可）
+qrun --parallel node exp_a.mjs ::: node exp_b.mjs --marker /tmp/done
+
+# 完了後の処理
+if grep -q '^1$' ./processed; then
+  echo "全ジョブ成功"
+else
+  echo "いずれかのジョブ失敗"
+fi
+```
+
+> **マーカー規約**: 全ジョブ `DONE` → `1`、いずれかのジョブ `FAILED` → `-1` を追記。  
+> **制約**: `--parallel` と `--any` は同時に指定できません。`--parallel` は全ジョブ完了を保証しますが、`--any` はいずれか 1 つで処理を進めるため意味的に矛盾します（指定するとエラーで終了します）。  
+> **注意**: 各コマンドに `--owner` / `--after` のような qsub 互換フラグを渡したい場合は、そのコマンドブロック内に含めてください（例: `node exp_a.mjs --owner myexp` は現状 qsub へそのまま転送されます）。
+
 ### qwait-mark — ID 取得済みの場合に使う
 
 ジョブ ID を先に取得しておく必要がある場合（複数ジョブの並列投入など）は `qwait-mark` を使う。
