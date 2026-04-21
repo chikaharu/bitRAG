@@ -224,6 +224,95 @@ fn top_k(g_in: &[[u64; NSEG]; NSEG]) -> (Vec<EigPair>, bool) {
 
 fn sigma_int(p: &EigPair) -> i128 { p.sigma_num / p.sigma_den.max(1) }
 
+// 整数平方根 (Newton 法、float 不使用)
+fn isqrt_i128(x: i128) -> i128 {
+    if x <= 0 { return 0; }
+    let bits = 128 - (x as u128).leading_zeros();
+    let mut s: i128 = 1i128 << ((bits / 2) + 1);
+    loop {
+        let ns = (s + x / s) / 2;
+        if ns >= s { return s; }
+        s = ns;
+    }
+}
+
+// G_ngram = B^T B の上位 K 固有ペアを明示構築:
+//   v_i ∈ R^NSEG (G_doc の固有ベクトル, 既算) → u_i = B^T v_i ∈ Z^V
+//   代数恒等式: σ_i²(G_ngram) = σ_i²(G_doc) = ‖u_i‖²/‖v_i‖²
+// アキュムレータは i128 (deflation 後の v_i は符号付きのため u128 単独では不足)。
+// ただし符号付き加算における絶対値 envelope を u128 で同時追跡し、
+// max|u[v]| < 2^127 (= i128::MAX) を「u128 境界一致」として明示検証する。
+fn print_g_ngram(leaves: &[Bitmap], doc_pairs: &[EigPair]) -> bool {
+    let v_dim = WORDS * 64;
+    println!("─── G_ngram = B^T B (V×V={}, 明示展開 u_i = B^T v_i) ───", v_dim);
+    let mut all_safe = true;
+    let mut max_abs_global: u128 = 0;
+
+    for (i, ep) in doc_pairs.iter().enumerate() {
+        // u[v] = Σ_{j: bit v ∈ leaf_j} eigvec[j]
+        let mut u: Vec<i128> = vec![0i128; v_dim];
+        let mut safe = true;
+        for j in 0..NSEG {
+            let coef = ep.eigvec[j];
+            for w_idx in 0..WORDS {
+                let mut w = leaves[j][w_idx];
+                while w != 0 {
+                    let bit = w.trailing_zeros() as usize;
+                    let pos = w_idx * 64 + bit;
+                    match u[pos].checked_add(coef) {
+                        Some(s) => u[pos] = s,
+                        None => { safe = false; u[pos] = u[pos].saturating_add(coef); }
+                    }
+                    w &= w - 1;
+                }
+            }
+        }
+        all_safe = all_safe && safe;
+
+        // ‖u‖², ‖v‖²
+        let mut uu: i128 = 0;
+        let mut max_abs: u128 = 0;
+        for &x in &u {
+            uu = uu.saturating_add(x.saturating_mul(x));
+            let a = x.unsigned_abs();
+            if a > max_abs { max_abs = a; }
+        }
+        if max_abs > max_abs_global { max_abs_global = max_abs; }
+        let mut vv: i128 = 0;
+        for &x in &ep.eigvec { vv = vv.saturating_add(x.saturating_mul(x)); }
+
+        // Rayleigh quotient on G_doc は λ_i = σ_i²(B) を直接返すため、
+        // ‖u‖²/‖v‖² = v^T B^T B v / v^T v = λ_i(G_doc) と数値一致するはず。
+        let lam_est = if vv > 0 { uu / vv } else { 0 };
+        let lam_doc = sigma_int(ep);
+        let agree = (lam_est - lam_doc).unsigned_abs() <= 2; // 整数丸めで ±1 以内
+        let sigma_b = isqrt_i128(lam_doc); // 参考: B 自体の特異値 σ_i(B)
+
+        // 上位 16 個の |u[v]| (8 leaves の subset 構造により値の縮退が起きる点に注意)
+        let mut idx: Vec<usize> = (0..v_dim).filter(|&p| u[p] != 0).collect();
+        idx.sort_by(|&a, &b| u[b].unsigned_abs().cmp(&u[a].unsigned_abs()));
+        idx.truncate(16);
+
+        println!("    λ_{} 検証: ‖u‖²/‖v‖² = {}  vs  λ(G_doc) = {}   一致: {}   参考 σ_i(B) = √λ ≈ {}",
+            i + 1, lam_est, lam_doc, if agree { "✓" } else { "✗" }, sigma_b);
+        println!("      非ゼロ位置数 = {}  /  V = {}  (= |⋃_j leaf_j|)",
+            u.iter().filter(|&&x| x != 0).count(), v_dim);
+        print!("      top-16 |u_{}[v]| 位置:i128値 →", i + 1);
+        for &p in &idx { print!(" [{}]={:+}", p, u[p]); }
+        println!();
+    }
+
+    // u128 境界: 全 u_i の絶対値の最大が i128::MAX = 2^127 - 1 未満であることを明示
+    let i128_max_u: u128 = i128::MAX as u128;
+    let bound_ok = max_abs_global < i128_max_u;
+    let bits_used = 128 - max_abs_global.leading_zeros();
+    println!("    u128 envelope: max|u[v]| = {} (使用 bit 幅 = {}/127)  →  i128 域内: {}",
+        max_abs_global, bits_used, if bound_ok { "✓" } else { "✗" });
+    println!("    overflow-safe (checked_add 全パス): {}", if all_safe { "✓" } else { "✗" });
+    println!();
+    all_safe && bound_ok
+}
+
 fn print_gram_table(name: &str, g: &[[u64; NSEG]; NSEG]) {
     println!("─── {} (NSEG×NSEG, 整数) ───", name);
     print!("        "); for j in 0..NSEG { print!("{:>10}", format!("L{}", j)); } println!();
@@ -318,10 +407,8 @@ fn run_corpus(label: &str, text: &str) -> Vec<(String, i128, Vec<i128>)> {
             print_gram_table("G_idf", &g_idf);
             let (idf_pairs, idf_safe) = top_k(&g_idf);
             let (idf_total, idf_sigs) = print_spectrum("G_idf", &idf_pairs, idf_safe);
-            println!("─── G_ngram (V×V, 暗黙) ───");
-            println!("    G_ngram = B^T B の非ゼロ固有値は G_doc と完全一致 (代数恒等式)");
-            println!("    σ_i(G_ngram) = σ_i(G_doc) for i=1..NSEG, 残り V-NSEG 個は 0");
-            println!("    ∴ 寄与率は G_doc 表と同じ。固有ベクトル u_i ∈ Z^V は B^T v_i に比例\n");
+            // G_ngram = B^T B の上位 K 固有ペア明示展開 (u_i = B^T v_i)
+            let _ng_safe = print_g_ngram(&leaves, &doc_pairs);
             // 累積
             for i in 0..doc_sigs.len() {
                 let pct = (doc_sigs[i].saturating_mul(doc_sigs[i]).saturating_mul(10000)) / doc_total.max(1);
