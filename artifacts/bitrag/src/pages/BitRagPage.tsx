@@ -18,6 +18,7 @@ import { ScorePanel } from "@/components/ScorePanel";
 import { GeneratedOutput } from "@/components/GeneratedOutput";
 import { ExplainerPanel } from "@/components/ExplainerPanel";
 import { PipelineVisualizer } from "@/components/PipelineVisualizer";
+import { RoutingOpsPanel } from "@/components/RoutingOpsPanel";
 
 const PRESET_CONCEPTS = ["悲しみ", "後悔", "失恋", "孤独", "愛", "記憶", "西遊記", "夢", "自然", "月", "死", "芥川"];
 
@@ -52,6 +53,7 @@ export default function BitRagPage({ hideHeader = false }: { hideHeader?: boolea
   const [outputCount, setOutputCount] = useState(5);
   const [isDark, setIsDark] = useState(false);
   const [showExplainer, setShowExplainer] = useState(false);
+  const [showRoutingOps, setShowRoutingOps] = useState(false);
   const [isGenerated, setIsGenerated] = useState(false);
 
   // ── 構造モード (虚構×データ×データ×虚構) ──────────────────────────
@@ -176,6 +178,14 @@ export default function BitRagPage({ hideHeader = false }: { hideHeader?: boolea
                 仕組み
               </button>
               <button
+                onClick={() => setShowRoutingOps(v => !v)}
+                data-testid="toggle-routing-ops"
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors
+                  ${showRoutingOps ? "bg-purple-500/10 text-purple-600 dark:text-purple-400" : "bg-muted/60 text-muted-foreground hover:bg-muted"}`}
+              >
+                演算子比較
+              </button>
+              <button
                 onClick={toggleDark}
                 data-testid="toggle-dark"
                 className="p-2 rounded-lg bg-muted/60 text-muted-foreground hover:bg-muted transition-colors"
@@ -211,6 +221,14 @@ export default function BitRagPage({ hideHeader = false }: { hideHeader?: boolea
             >
               <BookOpen size={13} />
               仕組み
+            </button>
+            <button
+              onClick={() => setShowRoutingOps(v => !v)}
+              data-testid="toggle-routing-ops"
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors
+                ${showRoutingOps ? "bg-purple-500/10 text-purple-600 dark:text-purple-400" : "bg-muted/60 text-muted-foreground hover:bg-muted"}`}
+            >
+              演算子比較
             </button>
           </div>
         </div>
@@ -554,6 +572,11 @@ export default function BitRagPage({ hideHeader = false }: { hideHeader?: boolea
           <div className="lg:col-span-1 space-y-4">
             <ScorePanel results={scored} tagSet={activeFinalSet} />
             <GeneratedOutput lines={generated} tokens={connectedTokens} isAnimating={isGenerated} />
+            {showRoutingOps && (
+              <div className="animate-in fade-in slide-in-from-bottom-4 duration-300 rounded-xl border border-border bg-card p-4 shadow-sm">
+                <RoutingOpsPanel queryGrams={activeFinalSet} show={showRoutingOps} />
+              </div>
+            )}
           </div>
         </div>
 

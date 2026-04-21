@@ -533,6 +533,92 @@ export function buildVirtualSpace(params: VirtualParams): {
   return { tagSet: s4, steps, inputs: { f1, d1, d2, f2, noise } };
 }
 
+// ── ルーティング演算子比較 ─────────────────────────────────────────────
+
+export type RoutingOpType = "AND" | "OR" | "XOR" | "XNOR" | "NOR" | "NAND" | "NOT_AND" | "NOT_Q";
+
+export interface RoutingOpResult {
+  op: RoutingOpType;
+  formula: string;
+  direction: "max" | "min";
+  description: string;
+  top: ScoredFragment | null;
+  matchRate: number;
+}
+
+/**
+ * 全8種の論理演算子で上位フラグメントを計算して返す。
+ * E161 実験のコーパス内での演算子比較を UI で可視化するために使用する。
+ */
+export function retrieveByAllRoutingOps(queryGrams: Set<string>, k = 3): RoutingOpResult[] {
+  const corpusGrams = getCorpusGrams();
+  const idf = getGramIDF();
+  const N = CORPUS.length;
+
+  // 全文書の gram セットを用いてスコアを計算
+  type OpDef = { op: RoutingOpType; formula: string; direction: "max" | "min"; description: string; score: (q: Set<string>, s: Set<string>) => number };
+
+  const opDefs: OpDef[] = [
+    {
+      op: "AND", formula: "pop(Q∩S)", direction: "max",
+      description: "AND: 最大 overlap → 最良ルーティング",
+      score: (q, s) => { let sc = 0; for (const g of q) if (s.has(g)) sc += (idf.get(g) ?? 1); return sc; },
+    },
+    {
+      op: "OR", formula: "pop(Q∪S)↓", direction: "min",
+      description: "OR: 最小 union → 密な共有セグメント",
+      score: (q, s) => { const u = new Set([...q, ...s]); let sc = 0; for (const g of u) sc += (idf.get(g) ?? 1); return -sc; },
+    },
+    {
+      op: "XOR", formula: "pop(Q△S)↓", direction: "min",
+      description: "XOR: 最小 Hamming 距離 → overlap ≠ AND",
+      score: (q, s) => { let sc = 0; for (const g of q) if (!s.has(g)) sc += (idf.get(g) ?? 1); for (const g of s) if (!q.has(g)) sc += (idf.get(g) ?? 1); return -sc; },
+    },
+    {
+      op: "XNOR", formula: "pop(~(Q△S))↑", direction: "max",
+      description: "XNOR: 最大 共有 + 双方不在",
+      score: (q, s) => { let xorSc = 0; for (const g of q) if (!s.has(g)) xorSc += (idf.get(g) ?? 1); for (const g of s) if (!q.has(g)) xorSc += (idf.get(g) ?? 1); return -xorSc; },
+    },
+    {
+      op: "NOR", formula: "pop(~(Q∪S))↑", direction: "max",
+      description: "NOR: 最大 双方不在 → 高密度では無効",
+      score: (q, s) => { const u = new Set([...q, ...s]); let sc = 0; for (const g of u) sc += (idf.get(g) ?? 1); return sc; },
+    },
+    {
+      op: "NAND", formula: "pop(~(Q∩S))↓", direction: "min",
+      description: "NAND: ≡ AND flat (数学的等価)",
+      score: (q, s) => { let sc = 0; for (const g of q) if (s.has(g)) sc += (idf.get(g) ?? 1); return sc; },
+    },
+    {
+      op: "NOT_AND", formula: "pop(~Q∩S)↑", direction: "max",
+      description: "NOT_AND: Q外の S n-gram → 逆方向",
+      score: (q, s) => { let sc = 0; for (const g of s) if (!q.has(g)) sc += (idf.get(g) ?? 1); return sc; },
+    },
+    {
+      op: "NOT_Q", formula: "pop(Q∩~S)↓", direction: "min",
+      description: "NOT_Q: ≡ AND flat (数学的等価)",
+      score: (q, s) => { let sc = 0; for (const g of q) if (s.has(g)) sc += (idf.get(g) ?? 1); return sc; },
+    },
+  ];
+
+  return opDefs.map(({ op, formula, direction, description, score }) => {
+    const scored: ScoredFragment[] = CORPUS.map((frag, i) => {
+      const fragGrams = corpusGrams[i];
+      const sc = score(queryGrams, fragGrams);
+      const matched: string[] = [];
+      for (const g of queryGrams) if (fragGrams.has(g)) matched.push(g);
+      matched.sort((a, b) => (idf.get(b) ?? 0) - (idf.get(a) ?? 0));
+      return { fragment: frag, score: sc, matchedTags: matched.slice(0, 3) };
+    });
+
+    const sorted = scored.slice().sort((a, b) => b.score - a.score);
+    const top = sorted[0] ?? null;
+    const matchRate = Math.min(1, (top?.score ?? 0) / (N > 0 ? N : 1));
+
+    return { op, formula, direction, description, top, matchRate };
+  });
+}
+
 export function connectFragments(topK: ScoredFragment[], count = 5): ConnectorToken[] {
   const frags = topK.slice(0, count).map(s => s.fragment);
   if (frags.length === 0) return [];

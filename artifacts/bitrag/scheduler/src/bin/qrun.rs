@@ -635,6 +635,44 @@ fn main() {
                 marker_path.display(),
                 qwait_exit
             );
+            // Additionally write separate per-block files: <marker_path>.<block_index>
+            for (block_idx, (job_id, &ok)) in job_ids.iter().zip(block_results.iter()).enumerate() {
+                let per_block_value = if ok { "1\n" } else { "-1\n" };
+                let per_block_path = marker_path.with_extension(block_idx.to_string());
+                let mut pb_file = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&per_block_path)
+                    .unwrap_or_else(|e| {
+                        eprintln!(
+                            "エラー: ブロックマーカーファイルを開けません ({}): {}",
+                            per_block_path.display(),
+                            e
+                        );
+                        std::process::exit(1);
+                    });
+                pb_file.write_all(per_block_value.as_bytes()).unwrap_or_else(|e| {
+                    eprintln!(
+                        "エラー: ブロックマーカーへの書き込みに失敗しました ({}): {}",
+                        per_block_path.display(),
+                        e
+                    );
+                    std::process::exit(1);
+                });
+                eprintln!(
+                    "[qrun] per-block marker JOB={} ブロック={} → {} → {}",
+                    job_id,
+                    block_idx,
+                    per_block_path.display(),
+                    per_block_value.trim()
+                );
+            }
+            eprintln!(
+                "[qrun] 完了: JOBs {:?}  マーカー={} → per-block  (qwait_exit={})",
+                job_ids,
+                marker_path.display(),
+                qwait_exit
+            );
         } else {
             // 従来動作: 全体の成否を 1 行で追記
             let marker_value = if success { "1\n" } else { "-1\n" };
@@ -1127,5 +1165,68 @@ mod tests {
             cmd_parts: vec!["echo".to_string()],
         };
         assert_eq!(spec.submit_flags(), "");
+    }
+
+    // -----------------------------------------------------------------------
+    // per-block marker — パス生成
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn per_block_marker_path_block0() {
+        // processed.0 が生成されること
+        let base = PathBuf::from("processed");
+        let p0 = base.with_extension("0");
+        assert_eq!(p0, PathBuf::from("processed.0"));
+    }
+
+    #[test]
+    fn per_block_marker_path_block1() {
+        let base = PathBuf::from("processed");
+        let p1 = base.with_extension("1");
+        assert_eq!(p1, PathBuf::from("processed.1"));
+    }
+
+    #[test]
+    fn per_block_marker_path_custom_base() {
+        // カスタムマーカーパスでもブロックインデックスが正しく付与されること
+        let base = PathBuf::from("/tmp/my_marker");
+        let p2 = base.with_extension("2");
+        assert_eq!(p2, PathBuf::from("/tmp/my_marker.2"));
+    }
+
+    #[test]
+    fn per_block_marker_paths_all_blocks_distinct() {
+        // 複数ブロックのパスが全て異なること
+        let base = PathBuf::from("processed");
+        let paths: Vec<PathBuf> = (0..5).map(|i| base.with_extension(i.to_string())).collect();
+        let expected: Vec<PathBuf> = (0..5)
+            .map(|i| PathBuf::from(format!("processed.{}", i)))
+            .collect();
+        assert_eq!(paths, expected);
+    }
+
+    #[test]
+    fn per_block_marker_path_existing_extension() {
+        // ベースパスに既存の拡張子がある場合、with_extension でそれが置換される
+        let base = PathBuf::from("processed.marker");
+        let p0 = base.with_extension("0");
+        // Rust の with_extension は既存の拡張子を置換する
+        assert_eq!(p0, PathBuf::from("processed.0"));
+    }
+
+    // -----------------------------------------------------------------------
+    // --per-block-marker: --parallel との組み合わせ (引数分割ロジックを利用)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn split_parallel_used_with_per_block_marker_args() {
+        // --per-block-marker は qrun フラグであり、コマンドブロックには含まれない想定。
+        // split_parallel_commands はコマンド側だけを扱うため、
+        // ブロックに --per-block-marker が混入しないことを検証する。
+        let cmd_args = sv(&["node", "a.mjs", ":::", "node", "b.mjs"]);
+        let blocks = split_parallel_commands(&cmd_args).unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0], sv(&["node", "a.mjs"]));
+        assert_eq!(blocks[1], sv(&["node", "b.mjs"]));
     }
 }
