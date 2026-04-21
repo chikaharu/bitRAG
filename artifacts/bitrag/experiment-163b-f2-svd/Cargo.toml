@@ -1,0 +1,11 @@
+[package]
+name = "experiment-163b-f2-svd"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "experiment-163b-f2-svd"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
