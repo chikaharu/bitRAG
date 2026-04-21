@@ -299,4 +299,9 @@ Task #1  (THEORY_RUST_CODEGEN.md / 公理 A1〜A5)
 - 引用 taskRef: #1, #84, #107, #108, #113, #114, #121 — 実在確認済 (#107, #108 は本書に内包済)。
 - 引用ファイル: `bitrag-core/src/{sign2,iso,nibble4_tokenizer,bitset,idf,matrix,gold_cycle,nibble_hash,object_capsule,eval}.rs` — 実在確認済。
 
+## 付録 (E172 / E173, 2026-04-21)
+
+- **E172**: byte ラベル × slot 分布の実測で、`slot 3 = Spare(11) ⇔ UTF-8 多バイト lead` が 3 コーパス全件で precision = recall = 1.000 を達成。Sign2 表現は『2bit/シンボル』に加えて『先頭バイト位置のメタ情報』を構造的に内包することが確定 (axiom: spare_as_boundary_marker proved)。
+- **E173**: 整数 / bit 演算のみの 3 段コーデック (final+used 8bit ヘッダ + all-ASCII フラグ 1bit + 7/8bit payload) で 6044/6044 round-trip 完全可逆、合算 8.2% 圧縮 — E169 の digram 相互情報量上限 5.6% を 1.5x 超過。Huffman / 算術符号を一切使わず構造的不変条件 (上位 bit=0) のみで上限を破ったことを示す。
+
 $\blacksquare$

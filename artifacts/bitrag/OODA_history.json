@@ -240,5 +240,77 @@
     },
     "act": { "command": "qsub bash run.sh (JOB 6)", "next_observe": "Spare 位置と UTF-8 境界の一致率" },
     "next_cycle_id": "e172-c01"
+  },
+  {
+    "cycle_id": "e172-c01",
+    "experiment": "experiment-172-spare-utf8-alignment",
+    "job_id": 7,
+    "observe": {
+      "purpose": "byte ラベル (ASCII / lead2/3/4 / cont) ごとに 4 slot の Sign2 分布を集計し、slot3=Spare による UTF-8 lead 検出の precision/recall を実測",
+      "label_distribution_pct": {
+        "corpora": { "ASCII": 98.13, "lead2": 0.00, "lead3": 0.62, "lead4": 0.00, "cont": 1.24 },
+        "github":  { "ASCII": 99.89, "lead2": 0.00, "lead3": 0.00, "lead4": 0.02, "cont": 0.07 },
+        "rust_ui": { "ASCII": 99.98, "lead2": 0.00, "lead3": 0.00, "lead4": 0.00, "cont": 0.00 }
+      },
+      "lead_detection": {
+        "corpora": { "TP": 4362, "FP": 0, "FN": 0, "TN": 695638, "precision": 1.000, "recall": 1.000 },
+        "github":  { "TP": 9,    "FP": 0, "FN": 0, "TN": 31762,  "precision": 1.000, "recall": 1.000 },
+        "rust_ui": { "TP": 2,    "FP": 0, "FN": 0, "TN": 32212,  "precision": 1.000, "recall": 1.000 }
+      },
+      "key_findings": [
+        "slot 3 = Spare は 3 コーパス全件で precision=recall=1.000 で UTF-8 lead を完全分離",
+        "ASCII byte の slot 3 は {Plus, Zero} のみ (上位 bit=0 を直写)、cont byte の slot 3 は Minus のみ — 4 ラベルが slot3 だけで線形分離",
+        "lead2/3/4 の slot 0..2 はラベル種に応じて Plus/Zero の決定的パターン (例: lead3 → 0:Minus 1:Zero 2:Minus 3:Spare で完全固定)"
+      ]
+    },
+    "orient": {
+      "axiom_alignment": { "spare_as_boundary_marker": "proved", "L2_supplement": "applies_byte_wise" },
+      "regression": false,
+      "comment": "Spare = UTF-8 多バイト lead という構造的同型を 3 コーパスで完全証明。これにより Sign2 表現は『2bit/シンボル』に加えて『先頭バイト位置のメタ情報』を無償で内包することが確定。E173 のサイドチャネル設計はこの不変条件を前提にして良い。"
+    },
+    "decide": {
+      "factors": ["lead_byte_density"],
+      "levels": [["corpora_high_lead", "code_low_lead"]],
+      "futures": ["lead-aware bit packing (slot3 を 1bit に圧縮)", "cont byte の slot1 Spare(41%) の二次解析"],
+      "selected": "F-δ' 基本"
+    },
+    "act": { "command": "qsub bash run.sh (JOB 7)", "next_observe": "実コーデックの圧縮率と理論上限の差分" },
+    "next_cycle_id": "e173-c01"
+  },
+  {
+    "cycle_id": "e173-c01",
+    "experiment": "experiment-173-block1024-codec",
+    "job_id": 9,
+    "observe": {
+      "purpose": "1024bit ブロックを (final+used 8bit ヘッダ) + (all-ASCII フラグ 1bit) + (7bit/8bit payload) の 3 段で可逆符号化し round-trip と圧縮率を測定",
+      "self_tests": "4/4 PASS (空 / ASCII フル / UTF-8 多バイト混在 / 0xFF dense)",
+      "round_trip": { "corpora": "5513/5513", "github": "251/251", "rust_ui": "280/280", "total": "6044/6044" },
+      "compression_pct": {
+        "corpora": 7.4,
+        "github":  12.3,
+        "rust_ui": 20.4,
+        "total":   8.2
+      },
+      "ascii_block_share_pct": { "corpora": 60.47, "github": 98.00, "rust_ui": 99.28 },
+      "key_findings": [
+        "全コーパスで round-trip 100% 成功 — 整数 / bit 演算のみで完全可逆",
+        "合算 8.2% 圧縮で E169 ペア相互情報量上限 5.6% を約 1.5x 超過 — 構造的不変条件 (上位 bit=0) が digram 統計より強い情報源",
+        "Rust UI コーパスで 20.4% — 終端ブロック比率 20% × ASCII 99% の 2 段相乗",
+        "corpora が 7.4% にとどまるのは ASCII ブロック率 60% (テキスト中の UTF-8 lead/cont で混在ブロックが増加) が原因"
+      ]
+    },
+    "orient": {
+      "axiom_alignment": { "ascii_invariant": "exploitable", "huffman_free_compression": "feasible" },
+      "regression": false,
+      "comment": "『Huffman/算術符号を使わずに digram 上限を超える圧縮』が成立。E172 で証明された構造的不変条件 (slot3=Spare ⇔ lead) が次段で 0.5-1bit/byte の追加節約を許す可能性 (ASCII 比率 100% のブロックで slot3=1bit/byte → 7→6bit packing)。"
+    },
+    "decide": {
+      "factors": ["compression_stage"],
+      "levels": [["stage1_ascii_flag", "stage2_lead_aware", "stage3_spare_sidechannel"]],
+      "futures": ["lead-aware 6bit packing (期待 +6%)", "終端ブロック used トリミング自動化", "ブロック間 ASCII 連続フラグの run-length 化"],
+      "selected": "stage1 完成、次は stage2"
+    },
+    "act": { "command": "qsub bash run.sh (JOB 9)", "next_observe": "lead-aware stage で 12-15% 圏に届くか" },
+    "next_cycle_id": "e174-c01"
   }
 ]

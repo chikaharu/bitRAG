@@ -1,0 +1,14 @@
+[package]
+name = "experiment-173-block1024-codec"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "experiment-173-block1024-codec"
+path = "src/main.rs"
+
+[dependencies]
+bitrag-core = { path = "../bitrag-core" }
+
+[profile.release]
+opt-level = 3
