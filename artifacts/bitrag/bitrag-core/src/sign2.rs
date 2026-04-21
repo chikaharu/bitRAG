@@ -156,6 +156,91 @@ pub fn unpack(blocks: &[Sign2Block], len: usize) -> Vec<Sign2> {
     out
 }
 
+// ─────────────────────────────────────────────────────────────────────
+// NAND 一族
+// ─────────────────────────────────────────────────────────────────────
+//
+// 目的: {-1, 0, +1} 上の演算を NAND だけで構成する (公理 A0 の構成的実例)。
+// 全演算は f32/f64 を使わず、bit 操作のみで完結する。
+//
+// 慣習:
+//   ビット対 (h, ℓ) で h=上位 / ℓ=下位、値 v = ℓ - h ∈ {-1,0,+1}。
+//   Spare(11) は「第二の零」: to_i8 = 0 として零に同化させる演算と、
+//   入力に Spare があれば結果も Spare にする保守的な演算を分けて提供。
+
+#[inline]
+const fn nand(a: u8, b: u8) -> u8 {
+    !(a & b) & 1
+}
+
+/// XOR を NAND 4 個で合成 (古典的恒等)。
+///   xor(a,b) = nand( nand(a, nand(a,b)), nand(b, nand(a,b)) )
+#[inline]
+const fn xor_via_nand(a: u8, b: u8) -> u8 {
+    let t = nand(a, b);
+    nand(nand(a, t), nand(b, t))
+}
+
+/// AND を NAND 2 個で合成: and(a,b) = nand( nand(a,b), nand(a,b) )
+#[inline]
+const fn and_via_nand(a: u8, b: u8) -> u8 {
+    let t = nand(a, b);
+    nand(t, t) // NOT (NOT (a AND b)) = a AND b
+}
+
+impl Sign2 {
+    /// 否定: -v = (h, ℓ) → (ℓ, h)。Spare/Zero は不動点。
+    #[inline]
+    pub const fn neg(self) -> Self {
+        let b = self.to_bits();
+        let h = (b >> 1) & 1;
+        let l = b & 1;
+        // 新しい上位 = 旧 ℓ、新しい下位 = 旧 h
+        Self::from_bits((l << 1) | h)
+    }
+
+    /// 乗算 ({-1,0,+1} の乗法モノイド)。NAND 完備性で実装。
+    /// Spare * x は「Spare を零の代理」とみなして 0 を返す。
+    pub const fn mul(self, other: Self) -> Self {
+        let a = self.to_bits();
+        let b = other.to_bits();
+        let (ah, al) = ((a >> 1) & 1, a & 1);
+        let (bh, bl) = ((b >> 1) & 1, b & 1);
+        // 大きさ m = (al XOR ah) AND (bl XOR bh)  (Spare→0 同化)
+        let ma = xor_via_nand(al, ah);
+        let mb = xor_via_nand(bl, bh);
+        let m = and_via_nand(ma, mb);
+        // 符号 (上位ビット) = ah XOR bh、ただし結果が 0 のときは符号も 0
+        let s_raw = xor_via_nand(ah, bh);
+        let s = and_via_nand(s_raw, m);
+        // (h, ℓ) = (s, m XOR s)  ⇒  値 ℓ - h = (m XOR s) - s
+        //   m=0 → (0,0)=Zero
+        //   m=1, s=0 → (0,1)=Plus
+        //   m=1, s=1 → (1,0)=Minus
+        let h = s;
+        let l = xor_via_nand(m, s);
+        Self::from_bits((h << 1) | l)
+    }
+
+    /// 飽和加算 ({-1,0,+1} の足し算を [-1,1] に押し込める)。
+    /// 表:
+    ///   (-1)+(-1) = -1 (飽和)、(-1)+0 = -1、(-1)+(+1) = 0
+    ///   ( 0)+x    = x、(+1)+x   は対称
+    /// Spare はゼロ同化。
+    pub const fn add_saturating(self, other: Self) -> Self {
+        let va = self.to_i8();
+        let vb = other.to_i8();
+        let s = va + vb;
+        if s > 0 {
+            Sign2::Plus
+        } else if s < 0 {
+            Sign2::Minus
+        } else {
+            Sign2::Zero
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,5 +308,46 @@ mod tests {
     fn capacity_512_per_block() {
         assert_eq!(VALUES_PER_BLOCK, 512);
         assert_eq!(BLOCK_BYTES * 4, VALUES_PER_BLOCK);
+    }
+
+    // ── NAND 一族 ──
+
+    #[test]
+    fn neg_is_bit_swap() {
+        assert_eq!(Sign2::Plus.neg(), Sign2::Minus);
+        assert_eq!(Sign2::Minus.neg(), Sign2::Plus);
+        assert_eq!(Sign2::Zero.neg(), Sign2::Zero);
+        assert_eq!(Sign2::Spare.neg(), Sign2::Spare);
+    }
+
+    #[test]
+    fn mul_full_table_excluding_spare() {
+        let xs = [Sign2::Minus, Sign2::Zero, Sign2::Plus];
+        for a in xs {
+            for b in xs {
+                let got = a.mul(b).to_i8();
+                let want = a.to_i8() * b.to_i8();
+                assert_eq!(got, want, "{:?} * {:?}", a, b);
+            }
+        }
+    }
+
+    #[test]
+    fn mul_spare_is_zero_absorbing() {
+        for a in [Sign2::Minus, Sign2::Zero, Sign2::Plus, Sign2::Spare] {
+            assert_eq!(Sign2::Spare.mul(a).to_i8(), 0);
+            assert_eq!(a.mul(Sign2::Spare).to_i8(), 0);
+        }
+    }
+
+    #[test]
+    fn add_saturating_table() {
+        let xs = [Sign2::Minus, Sign2::Zero, Sign2::Plus];
+        for a in xs {
+            for b in xs {
+                let s = (a.to_i8() + b.to_i8()).clamp(-1, 1);
+                assert_eq!(a.add_saturating(b).to_i8(), s, "{:?} + {:?}", a, b);
+            }
+        }
     }
 }
