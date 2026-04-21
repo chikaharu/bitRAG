@@ -118,20 +118,29 @@ fn tropical_matmul(u: &[Vec<i64>], v: &[Vec<i64>], rows: usize, cols: usize) -> 
 }
 
 // ── Greedy rank-1 deflation ──────────────────────────────────────
-// current[i,j] を 0 で初期化 (A ≥ 0 なので 0 は安全な下限近似)
-// 返り値: (U: V×k, V: k×N, k_used) ただし利得 ≤ 0 で打ち切り
+// current[i,j] を 0 で初期化 (A ≥ 0 なので 0 は安全な下限近似)。
+// この「0 床」は (max,+) の代数的恒等元 (-∞) ではなく実数 0 なので、
+// 因数化結果に **bias rank-0 (u≡0, v≡0)** を陽に含めることで
+// tropical_matmul(U, V) == current が厳密に成立するようにする。
+//
+// 返り値の U/V は (k_used + 1) 個のランクを持つ。先頭が bias、後続が
+// greedy で追加した残差由来の rank。k_max は **non-bias rank の上限**。
 struct Factorization {
-    u: Vec<Vec<i64>>,   // V×k
-    v: Vec<Vec<i64>>,   // k×N
-    current: Vec<Vec<i64>>, // V×N
+    u: Vec<Vec<i64>>,        // V×(k_used+1)
+    v: Vec<Vec<i64>>,        // (k_used+1)×N
+    current: Vec<Vec<i64>>,  // V×N  (= tropical_matmul(U, V))
+    k_nontrivial: usize,     // bias を除いた greedy rank 数
 }
 fn tropical_factorize(a: &[Vec<i64>], k_max: usize) -> Factorization {
     let v_dim = a.len();
     let n_dim = if v_dim == 0 { 0 } else { a[0].len() };
     let mut current = vec![vec![0i64; n_dim]; v_dim];
-    let mut u_cols: Vec<Vec<i64>> = Vec::new();   // U の列を 1 本ずつ蓄積
-    let mut v_rows: Vec<Vec<i64>> = Vec::new();   // V の行を 1 本ずつ蓄積
 
+    // bias rank-0: u ≡ 0, v ≡ 0  → max term = 0 を tropical_matmul に陽に含める
+    let mut u_cols: Vec<Vec<i64>> = vec![vec![0i64; v_dim]];
+    let mut v_rows: Vec<Vec<i64>> = vec![vec![0i64; n_dim]];
+
+    let mut k_nontrivial = 0usize;
     for _ in 0..k_max {
         // pivot 列 j*: 残差合計が最大
         let mut best_j: usize = 0;
@@ -140,22 +149,24 @@ fn tropical_factorize(a: &[Vec<i64>], k_max: usize) -> Factorization {
             let s: i64 = (0..v_dim).map(|i| a[i][j] - current[i][j]).sum();
             if s > best_sum { best_sum = s; best_j = j; }
         }
-        if best_sum <= 0 { break; }   // 残差なし
+        if best_sum <= 0 { break; }
 
-        // u[i] = A[i, j*] - current[i, j*]   (pivot 列での残差)
+        // u[i] = A[i, j*] - current[i, j*]   (pivot 列での残差, ≥ 0)
         let u_col: Vec<i64> = (0..v_dim).map(|i| a[i][best_j] - current[i][best_j]).collect();
-
         // v[j] = min_i (A[i,j] - current[i,j] - u[i])   (Schur complement)
-        //   sub-approximation: u[i] + v[j] ≤ A[i,j] - current[i,j] ∀ i
-        //   即ち current[i,j] + u[i] + v[j] ≤ A[i,j]  → 不変条件 OK
         let mut v_row = vec![0i64; n_dim];
         for j in 0..n_dim {
             v_row[j] = (0..v_dim).map(|i| a[i][j] - current[i][j] - u_col[i]).min().unwrap_or(0);
         }
-        // pivot 列での自己整合性チェック (v[j*] = 0 になるはず)
         debug_assert_eq!(v_row[best_j], 0);
 
         // current[i,j] = max(current[i,j], u[i] + v[j])
+        // 不変条件: u[i] + v[j] ≤ A[i,j] - current[i,j] ≤ A[i,j]  かつ
+        //          bias 0 がすでに current に格納済みなので
+        //          tropical_matmul(U+u, V+v)[i,j]
+        //            = max( max_{l in stored} (u_l[i]+v_l[j]),  u[i]+v[j] )
+        //            = max( current[i,j],                       u[i]+v[j] )
+        //            = new current[i,j]
         for i in 0..v_dim {
             for j in 0..n_dim {
                 let cand = u_col[i].saturating_add(v_row[j]);
@@ -164,15 +175,15 @@ fn tropical_factorize(a: &[Vec<i64>], k_max: usize) -> Factorization {
         }
         u_cols.push(u_col);
         v_rows.push(v_row);
+        k_nontrivial += 1;
     }
 
     // u_cols (列) → U[i][l] 形式に転置
-    let k_used = u_cols.len();
+    let k_total = u_cols.len();   // = k_nontrivial + 1 (bias を含む)
     let u: Vec<Vec<i64>> = (0..v_dim).map(|i|
-        (0..k_used).map(|l| u_cols[l][i]).collect()
+        (0..k_total).map(|l| u_cols[l][i]).collect()
     ).collect();
-    // v_rows そのまま V[l][j]
-    Factorization { u, v: v_rows, current }
+    Factorization { u, v: v_rows, current, k_nontrivial }
 }
 
 // ── 評価指標 ──────────────────────────────────────────────────────
@@ -268,21 +279,23 @@ fn run_corpus(label: &str, text: &str, ks: &[usize]) {
 
     for &k in ks {
         let f = tropical_factorize(&a, k);
-        let used = f.u.first().map(|r| r.len()).unwrap_or(0);
+        let used = f.k_nontrivial;
 
-        // tropical_matmul で再構成し、greedy で蓄積した current と一致するか確認
+        // tropical_matmul で再構成し、greedy で蓄積した current と厳密一致を確認
+        // (bias rank-0 が U/V に含まれているので max(0, ...) を取る必要がない)
         let recon = tropical_matmul(&f.u, &f.v, v_dim, NSEG);
-        // greedy が積み上げた current は tropical_matmul と一致するはず
         for i in 0..v_dim {
             for j in 0..NSEG {
-                debug_assert!(recon[i][j] == f.current[i][j].max(0) || used == 0);
+                assert_eq!(recon[i][j], f.current[i][j],
+                    "tropical_matmul(U,V) と current が不一致 (i={}, j={}, k={})", i, j, k);
             }
         }
 
-        let max_e = max_abs_error(&a, &f.current);
-        let sum_e = sum_error(&a, &f.current);
-        let t1 = top1_match(&a, &f.current);
-        let (tau, con, dis, nontied) = kendall_tau_permille(&a, &f.current);
+        // 全評価指標は recon (= U⊕V) から算出する
+        let max_e = max_abs_error(&a, &recon);
+        let sum_e = sum_error(&a, &recon);
+        let t1 = top1_match(&a, &recon);
+        let (tau, con, dis, nontied) = kendall_tau_permille(&a, &recon);
         println!("    {:>3} │ {:>10} │ {:>10} │ {:>10} │   {:>3}/{:<3} ({:>3}%) │ {:>+5}‰ ({}/{} 非tied)",
             k, used, max_e, sum_e, t1, v_dim,
             if v_dim > 0 { 100 * t1 as usize / v_dim } else { 0 },
@@ -299,11 +312,12 @@ fn run_corpus(label: &str, text: &str, ks: &[usize]) {
 
     // ── AND ルーティング再現精度 (E161 互換) ──
     if let Some(f) = last_factorization {
+        let recon = tropical_matmul(&f.u, &f.v, v_dim, NSEG);
         println!("\n─── AND ルーティング再現精度 (k={}, top-1 argmax 一致) ───", last_k);
         let mut hit = 0u32; let mut miss_examples: Vec<(usize, usize, usize, usize)> = Vec::new();
         for i in 0..v_dim {
             let pred_a = argmax(&a[i]);
-            let pred_f = argmax(&f.current[i]);
+            let pred_f = argmax(&recon[i]);
             if pred_a == pred_f { hit += 1; }
             else if miss_examples.len() < 5 {
                 miss_examples.push((i, qs[i].1, pred_a, pred_f));
@@ -320,7 +334,7 @@ fn run_corpus(label: &str, text: &str, ks: &[usize]) {
 
         // ── スコア比較表 (最初の 4 query) ──
         let n_show = 4.min(v_dim);
-        println!("\n─── スコア比較 (上 {} クエリ): A[i,:] 対 (UV)[i,:] ───", n_show);
+        println!("\n─── スコア比較 (上 {} クエリ): A[i,:] 対 (U⊕V)[i,:] ───", n_show);
         print!("  {:>3} │", "qi");
         for j in 0..NSEG { print!(" {:>4}", format!("L{}", j)); }
         println!(" │ src");
@@ -329,26 +343,29 @@ fn run_corpus(label: &str, text: &str, ks: &[usize]) {
             for j in 0..NSEG { print!(" {:>4}", a[i][j]); }
             println!(" │ A");
             print!("      │");
-            for j in 0..NSEG { print!(" {:>4}", f.current[i][j]); }
-            println!(" │ UV (k={})", last_k);
+            for j in 0..NSEG { print!(" {:>4}", recon[i][j]); }
+            println!(" │ U⊕V (k={})", last_k);
             print!("      │");
             for j in 0..NSEG {
-                let d = a[i][j] - f.current[i][j];
+                let d = a[i][j] - recon[i][j];
                 print!(" {:>+4}", d);
             }
             println!(" │ Δ (= 損失)");
         }
 
         // ── topic (各 rank l) の解釈 ──
+        // l=0 は bias rank (u≡0, v≡0); l≥1 が greedy で追加した実質 rank
         let kk = f.v.len();
         println!("\n─── 因数 (rank l) 解釈: V[l,:] (leaf アクティベーション), |U[:,l]| 統計 ───");
-        for l in 0..kk.min(8) {
+        println!("  (l=0 は bias rank: u≡0, v≡0; tropical_matmul の floor 0 を表現)");
+        for l in 0..kk.min(9) {
             let u_col: Vec<i64> = (0..v_dim).map(|i| f.u[i][l]).collect();
             let nz: BTreeSet<usize> = (0..v_dim).filter(|&i| u_col[i] > 0).collect();
             let u_max = u_col.iter().max().copied().unwrap_or(0);
             let u_sum: i64 = u_col.iter().filter(|&&x| x > 0).sum();
-            println!("  rank {:>2} │ V[{}]={:?} │ U_col: nz={}, max={}, sum_pos={}",
-                l, l, f.v[l], nz.len(), u_max, u_sum);
+            let tag = if l == 0 { " [bias]" } else { "" };
+            println!("  rank {:>2}{} │ V[{}]={:?} │ U_col: nz={}, max={}, sum_pos={}",
+                l, tag, l, f.v[l], nz.len(), u_max, u_sum);
         }
     }
 }
