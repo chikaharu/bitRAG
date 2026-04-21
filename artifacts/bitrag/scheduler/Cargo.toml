@@ -51,5 +51,9 @@ name = "qwait-mark"
 path = "src/bin/qwait_mark.rs"
 
 [[bin]]
+name = "qrun"
+path = "src/bin/qrun.rs"
+
+[[bin]]
 name = "bench_idtree"
 path = "src/bin/bench_idtree.rs"

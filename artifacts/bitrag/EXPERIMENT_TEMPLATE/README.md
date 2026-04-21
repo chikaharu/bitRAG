@@ -69,7 +69,7 @@
 
 ## scheduler を使う場合の完了待ち規約
 
-scheduler（`qsub`/`qwait`）を使って実験を走らせる場合は **`qwait-mark`** で完了を待つこと。`ls` や `while sleep` によるポーリングループを自前で書くのは禁止。
+scheduler（`qsub`/`qwait`）を使って実験を走らせる場合は **`qrun`** または **`qwait-mark`** で完了を待つこと。`ls` や `while sleep` によるポーリングループを自前で書くのは禁止。
 
 ### processed ファイル規約
 
@@ -78,9 +78,38 @@ scheduler（`qsub`/`qwait`）を使って実験を走らせる場合は **`qwait
 | `1` | 全ジョブ DONE（正常完了） |
 | `-1` | いずれかのジョブ FAILED（失敗） |
 
-`qwait-mark` は `<marker_path>`（省略時 `./processed`）に上記の値を **追記** する。
+`qrun` / `qwait-mark` は `<marker_path>`（省略時 `./processed`）に上記の値を **追記** する。
 
-### 最小サンプル
+### qrun — 1 行で投入〜完了待ちまで（推奨）
+
+`qrun` は `qsub` と `qwait-mark` を 1 コマンドに統合したショートハンドです。
+
+```bash
+# ジョブ投入・完了待ち・マーカー書き込みを 1 行で実行
+qrun node experiment.mjs
+
+# マーカーパスを指定（コマンドの前でも後でも可）
+qrun --marker /tmp/done node experiment.mjs
+qrun node experiment.mjs --marker /tmp/done    # 後置も有効
+
+# --owner / --after など qsub 互換フラグはコマンドの一部として転送される
+qrun --owner myexp node experiment.mjs
+qrun --owner myexp --after 1 2 node foo.mjs
+
+# コマンド自身が --marker や --any を受け取る場合は -- 区切りを使う
+qrun -- node tool.mjs --marker out.txt    # out.txt は tool.mjs へ転送
+
+# 完了後の処理
+if grep -q '^1$' ./processed; then
+  echo "成功"
+else
+  echo "失敗"
+fi
+```
+
+### qwait-mark — ID 取得済みの場合に使う
+
+ジョブ ID を先に取得しておく必要がある場合（複数ジョブの並列投入など）は `qwait-mark` を使う。
 
 ```bash
 # ジョブ投入
@@ -111,7 +140,7 @@ qwait-mark "$ID1" "$ID2" /tmp/my_marker
 ```
 
 > **注意**: 実行中タスクの内部では `ls` ループでの待機が残っている場合があるが、
-> 新規実験では必ず `qwait-mark` を使うこと。
+> 新規実験では必ず `qrun` または `qwait-mark` を使うこと。
 
 ## タグ参照
 

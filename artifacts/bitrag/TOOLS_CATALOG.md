@@ -290,7 +290,44 @@ qwait-mark --any <id1> [id2 ...]         # qwait の --any モードで待機
 
 ---
 
-### 2.7 `CascadeGuard`（内部ライブラリ）
+### 2.7 `qrun` — ジョブ投入 + 完了待機 + マーカー書き込み（1 コマンド）
+
+**ファイル**: `artifacts/bitrag/scheduler/src/bin/qrun.rs`
+
+**概要**: `qsub` でジョブを投入し、完了を待ち、マーカーに書き込むまでを 1 コマンドで行うショートハンド。実験スクリプトの `qsub → ID 取得 → qwait-mark` という定型パターンを 1 行に削減できる。
+
+```sh
+qrun node experiment.mjs                           # ./processed に 1 または -1 を追記
+qrun --marker /tmp/done node experiment.mjs        # マーカーパスを指定
+qrun --any node experiment.mjs                     # --any モードで待機
+qrun --owner myexp --after 1 2 node foo.mjs        # qsub 互換フラグも使用可
+```
+
+**オプション**:
+
+| フラグ | 説明 |
+|--------|------|
+| `--marker <path>` | マーカーファイルのパス（省略時: `./processed`）コマンドの前後どちらでも可 |
+| `--any` | `qwait --any` モードで待機（いずれか 1 つ完了で進む）コマンドの前後どちらでも可 |
+| `--owner <scope>` / `--after <id>...` | `qsub` 互換フラグ（コマンドの一部としてデーモンに転送）|
+| `--` | 以降の引数を qrun が解釈せずそのままコマンドへ転送（コマンド自身が `--marker` などを取る場合に使用）|
+
+> **フラグ解釈の範囲**: `--marker` / `--any` は `--` 区切りより前であればどこに現れても qrun が解釈し、コマンドへの転送から除外する。`--` 以降の引数はフラグ解釈せずすべてコマンドに転送する。
+
+**processed ファイル規約**:
+
+| 追記値 | 意味 |
+|--------|------|
+| `1` | ジョブが `DONE(0)` で正常完了 |
+| `-1` | ジョブが `FAILED` または `DONE(N>0)` で失敗 |
+
+**終了コード**: `qwait` の終了コードをそのまま伝搬。失敗検出時は `1` で上書き。
+
+**主な用途**: 実験スクリプトのボイラープレート削減。`qsub → qwait-mark` の 2〜3 行を 1 行に置き換える。
+
+---
+
+### 2.8 `CascadeGuard`（内部ライブラリ）
 
 **ファイル**: `artifacts/bitrag/scheduler/src/cascade_guard.rs`
 
