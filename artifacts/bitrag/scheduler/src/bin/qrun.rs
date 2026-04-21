@@ -161,6 +161,7 @@ fn submit_job(cwd: &str, submit_flags: &str, cmd: &str) -> u64 {
 }
 
 /// ::: ブロック 1 つから抽出した per-block フラグとコマンド部
+#[derive(Debug)]
 struct BlockSpec {
     /// --owner <scope>
     owner: Option<String>,
@@ -187,8 +188,8 @@ impl BlockSpec {
 
 /// ブロック引数（Vec<String>）を解析して BlockSpec を返す。
 /// ブロック先頭の --owner / --after は qsub フラグとして取り出し、
-/// 残りをコマンド部とする。コマンド部が空の場合はエラーで終了する。
-fn parse_block(args: Vec<String>, block_index: usize) -> BlockSpec {
+/// 残りをコマンド部とする。コマンド部が空の場合はエラーを返す。
+fn parse_block(args: Vec<String>, block_index: usize) -> Result<BlockSpec, String> {
     let mut owner: Option<String> = None;
     let mut after: Vec<u64> = Vec::new();
     let mut cmd_parts: Vec<String> = Vec::new();
@@ -199,12 +200,10 @@ fn parse_block(args: Vec<String>, block_index: usize) -> BlockSpec {
             "--owner" => {
                 i += 1;
                 if i >= args.len() {
-                    eprintln!(
-                        "エラー: ブロック {} の --owner の後にスコープ名が必要です",
+                    return Err(format!(
+                        "ブロック {} の --owner の後にスコープ名が必要です",
                         block_index + 1
-                    );
-                    eprintln!("  例: qrun --parallel --owner myexp node a.mjs ::: --owner other node b.mjs");
-                    std::process::exit(1);
+                    ));
                 }
                 owner = Some(args[i].clone());
                 i += 1;
@@ -221,12 +220,10 @@ fn parse_block(args: Vec<String>, block_index: usize) -> BlockSpec {
                     }
                 }
                 if after.len() == before {
-                    eprintln!(
-                        "エラー: ブロック {} の --after の後にジョブ ID（数値）が必要です",
+                    return Err(format!(
+                        "ブロック {} の --after の後にジョブ ID（数値）が必要です",
                         block_index + 1
-                    );
-                    eprintln!("  例: qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs");
-                    std::process::exit(1);
+                    ));
                 }
             }
             _ => {
@@ -238,29 +235,24 @@ fn parse_block(args: Vec<String>, block_index: usize) -> BlockSpec {
     }
 
     if cmd_parts.is_empty() {
-        eprintln!(
-            "エラー: ブロック {} にコマンドが指定されていません（フラグのみです）",
+        return Err(format!(
+            "ブロック {} にコマンドが指定されていません（フラグのみです）",
             block_index + 1
-        );
-        eprintln!("  各ブロックには実行するコマンドを含める必要があります。");
-        eprintln!("  例: qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs");
-        std::process::exit(1);
+        ));
     }
 
-    BlockSpec { owner, after, cmd_parts }
+    Ok(BlockSpec { owner, after, cmd_parts })
 }
 
 /// args を ":::" で分割して複数のブロック引数リストに返す。
-/// 空セグメント（連続した ::: や先頭/末尾の :::）はエラーとして報告する。
-fn split_parallel_commands(args: &[String]) -> Vec<Vec<String>> {
+/// 空セグメント（連続した ::: や先頭/末尾の :::）はエラーを返す。
+fn split_parallel_commands(args: &[String]) -> Result<Vec<Vec<String>>, String> {
     let mut commands: Vec<Vec<String>> = Vec::new();
     let mut current: Vec<String> = Vec::new();
     for arg in args {
         if arg == ":::" {
             if current.is_empty() {
-                eprintln!("エラー: ::: の前後に空のコマンドセグメントがあります。");
-                eprintln!("  例: qrun --parallel node a.mjs ::: node b.mjs");
-                std::process::exit(1);
+                return Err("::: の前後に空のコマンドセグメントがあります".to_string());
             }
             commands.push(current.clone());
             current.clear();
@@ -269,14 +261,12 @@ fn split_parallel_commands(args: &[String]) -> Vec<Vec<String>> {
         }
     }
     if current.is_empty() && !commands.is_empty() {
-        eprintln!("エラー: ::: の後にコマンドが指定されていません。");
-        eprintln!("  例: qrun --parallel node a.mjs ::: node b.mjs");
-        std::process::exit(1);
+        return Err("::: の後にコマンドが指定されていません".to_string());
     }
     if !current.is_empty() {
         commands.push(current);
     }
-    commands
+    Ok(commands)
 }
 
 fn print_usage() {
@@ -424,7 +414,11 @@ fn main() {
             std::process::exit(1);
         }
 
-        let raw_blocks = split_parallel_commands(&command_args);
+        let raw_blocks = split_parallel_commands(&command_args).unwrap_or_else(|e| {
+            eprintln!("エラー: {}", e);
+            eprintln!("  例: qrun --parallel node a.mjs ::: node b.mjs");
+            std::process::exit(1);
+        });
 
         if raw_blocks.is_empty() {
             eprintln!("エラー: --parallel モードですがコマンドが指定されていません");
@@ -440,7 +434,13 @@ fn main() {
         let blocks: Vec<BlockSpec> = raw_blocks
             .into_iter()
             .enumerate()
-            .map(|(idx, args)| parse_block(args, idx))
+            .map(|(idx, args)| {
+                parse_block(args, idx).unwrap_or_else(|e| {
+                    eprintln!("エラー: {}", e);
+                    eprintln!("  例: qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs");
+                    std::process::exit(1);
+                })
+            })
             .collect();
 
         // 全コマンドを投入してジョブ ID を収集
@@ -730,5 +730,215 @@ fn main() {
         };
 
         std::process::exit(final_exit);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sv(strs: &[&str]) -> Vec<String> {
+        strs.iter().map(|s| s.to_string()).collect()
+    }
+
+    // -----------------------------------------------------------------------
+    // parse_block — 正常系
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn parse_block_only_command() {
+        let spec = parse_block(sv(&["node", "a.mjs"]), 0).unwrap();
+        assert_eq!(spec.owner, None);
+        assert!(spec.after.is_empty());
+        assert_eq!(spec.cmd_parts, sv(&["node", "a.mjs"]));
+    }
+
+    #[test]
+    fn parse_block_after_single_id() {
+        let spec = parse_block(sv(&["--after", "42", "node", "a.mjs"]), 0).unwrap();
+        assert_eq!(spec.owner, None);
+        assert_eq!(spec.after, vec![42u64]);
+        assert_eq!(spec.cmd_parts, sv(&["node", "a.mjs"]));
+    }
+
+    #[test]
+    fn parse_block_after_multiple_ids() {
+        let spec = parse_block(sv(&["--after", "1", "2", "3", "node", "a.mjs"]), 0).unwrap();
+        assert_eq!(spec.after, vec![1u64, 2, 3]);
+        assert_eq!(spec.cmd_parts, sv(&["node", "a.mjs"]));
+    }
+
+    #[test]
+    fn parse_block_owner_only_flag() {
+        let spec = parse_block(sv(&["--owner", "myexp", "node", "a.mjs"]), 0).unwrap();
+        assert_eq!(spec.owner, Some("myexp".to_string()));
+        assert!(spec.after.is_empty());
+        assert_eq!(spec.cmd_parts, sv(&["node", "a.mjs"]));
+    }
+
+    #[test]
+    fn parse_block_owner_and_after() {
+        let spec = parse_block(
+            sv(&["--owner", "expA", "--after", "10", "20", "python", "run.py"]),
+            0,
+        )
+        .unwrap();
+        assert_eq!(spec.owner, Some("expA".to_string()));
+        assert_eq!(spec.after, vec![10u64, 20]);
+        assert_eq!(spec.cmd_parts, sv(&["python", "run.py"]));
+    }
+
+    #[test]
+    fn parse_block_after_then_owner() {
+        let spec = parse_block(
+            sv(&["--after", "5", "--owner", "scope1", "bash", "run.sh"]),
+            0,
+        )
+        .unwrap();
+        assert_eq!(spec.owner, Some("scope1".to_string()));
+        assert_eq!(spec.after, vec![5u64]);
+        assert_eq!(spec.cmd_parts, sv(&["bash", "run.sh"]));
+    }
+
+    #[test]
+    fn parse_block_submit_flags_after_only() {
+        let spec = parse_block(sv(&["--after", "7", "echo", "hi"]), 0).unwrap();
+        assert_eq!(spec.submit_flags(), "--after 7");
+    }
+
+    #[test]
+    fn parse_block_submit_flags_owner_and_after() {
+        let spec = parse_block(
+            sv(&["--owner", "exp", "--after", "1", "2", "echo", "hi"]),
+            0,
+        )
+        .unwrap();
+        assert_eq!(spec.submit_flags(), "--owner exp --after 1 2");
+    }
+
+    #[test]
+    fn parse_block_submit_flags_empty_when_no_flags() {
+        let spec = parse_block(sv(&["echo", "hello"]), 0).unwrap();
+        assert_eq!(spec.submit_flags(), "");
+    }
+
+    // -----------------------------------------------------------------------
+    // parse_block — 異常系
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn parse_block_error_after_without_id() {
+        let result = parse_block(sv(&["--after", "node", "a.mjs"]), 0);
+        assert!(result.is_err(), "should fail when --after has no numeric ID");
+        let msg = result.unwrap_err();
+        assert!(msg.contains("--after"), "error message should mention --after: {}", msg);
+    }
+
+    #[test]
+    fn parse_block_error_after_at_end_of_args() {
+        let result = parse_block(sv(&["--after"]), 0);
+        assert!(result.is_err(), "should fail when --after appears alone at end");
+    }
+
+    #[test]
+    fn parse_block_error_owner_without_value() {
+        let result = parse_block(sv(&["--owner"]), 0);
+        assert!(result.is_err(), "should fail when --owner has no value");
+        let msg = result.unwrap_err();
+        assert!(msg.contains("--owner"), "error message should mention --owner: {}", msg);
+    }
+
+    #[test]
+    fn parse_block_error_no_command() {
+        let result = parse_block(sv(&["--after", "1"]), 0);
+        assert!(result.is_err(), "should fail when block has no command");
+        let msg = result.unwrap_err();
+        assert!(
+            msg.contains("コマンドが指定されていません"),
+            "error message should describe missing command: {}",
+            msg
+        );
+    }
+
+    #[test]
+    fn parse_block_error_only_owner_no_command() {
+        let result = parse_block(sv(&["--owner", "exp"]), 0);
+        assert!(result.is_err(), "should fail when only --owner is given with no command");
+    }
+
+    #[test]
+    fn parse_block_error_block_index_in_message() {
+        let result = parse_block(sv(&["--after"]), 2);
+        let msg = result.unwrap_err();
+        assert!(
+            msg.contains('3'),
+            "error message should contain 1-based block index (3): {}",
+            msg
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // split_parallel_commands — 正常系
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn split_two_blocks() {
+        let args = sv(&["node", "a.mjs", ":::", "node", "b.mjs"]);
+        let blocks = split_parallel_commands(&args).unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0], sv(&["node", "a.mjs"]));
+        assert_eq!(blocks[1], sv(&["node", "b.mjs"]));
+    }
+
+    #[test]
+    fn split_three_blocks() {
+        let args = sv(&["a", ":::", "b", ":::", "c"]);
+        let blocks = split_parallel_commands(&args).unwrap();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0], sv(&["a"]));
+        assert_eq!(blocks[1], sv(&["b"]));
+        assert_eq!(blocks[2], sv(&["c"]));
+    }
+
+    #[test]
+    fn split_single_block_no_separator() {
+        let args = sv(&["node", "a.mjs"]);
+        let blocks = split_parallel_commands(&args).unwrap();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0], sv(&["node", "a.mjs"]));
+    }
+
+    #[test]
+    fn split_empty_input_gives_empty_result() {
+        let args: Vec<String> = vec![];
+        let blocks = split_parallel_commands(&args).unwrap();
+        assert!(blocks.is_empty());
+    }
+
+    // -----------------------------------------------------------------------
+    // split_parallel_commands — 異常系（空セグメント）
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn split_error_leading_separator() {
+        let args = sv(&[":::", "node", "a.mjs"]);
+        let result = split_parallel_commands(&args);
+        assert!(result.is_err(), "leading ::: should be an error");
+        let msg = result.unwrap_err();
+        assert!(msg.contains(":::"), "error should mention :::: {}", msg);
+    }
+
+    #[test]
+    fn split_error_trailing_separator() {
+        let args = sv(&["node", "a.mjs", ":::"]);
+        let result = split_parallel_commands(&args);
+        assert!(result.is_err(), "trailing ::: should be an error");
+    }
+
+    #[test]
+    fn split_error_consecutive_separators() {
+        let args = sv(&["node", "a.mjs", ":::", ":::", "node", "b.mjs"]);
+        let result = split_parallel_commands(&args);
+        assert!(result.is_err(), "consecutive ::: should be an error");
     }
 }
