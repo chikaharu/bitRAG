@@ -301,7 +301,7 @@ Task #1  (THEORY_RUST_CODEGEN.md / 公理 A1〜A5)
 
 ## 付録 (E172 / E173, 2026-04-21)
 
-- **E172**: byte ラベル × slot 分布の実測で、`slot 3 = Spare(11) ⇔ UTF-8 多バイト lead` が 3 コーパス全件で precision = recall = 1.000 を達成。Sign2 表現は『2bit/シンボル』に加えて『先頭バイト位置のメタ情報』を構造的に内包することが確定 (axiom: spare_as_boundary_marker proved)。
-- **E173**: 整数 / bit 演算のみの 3 段コーデック (final+used 8bit ヘッダ + all-ASCII フラグ 1bit + 7/8bit payload) で 6044/6044 round-trip 完全可逆、合算 8.2% 圧縮 — E169 の digram 相互情報量上限 5.6% を 1.5x 超過。Huffman / 算術符号を一切使わず構造的不変条件 (上位 bit=0) のみで上限を破ったことを示す。
+- **E172**: byte ラベル (ASCII / lead2/3/4 / cont) × slot 分布の実測で、`slot 3 = Spare(11) ⇔ UTF-8 多バイト lead` が 3 コーパス全件 (700,000 + 31,771 + 32,214 byte) で precision = recall = 1.000 を達成。Sign2 表現は『2bit/シンボル』に加えて『先頭バイト位置のメタ情報』を構造的に内包することが確定 (axiom: spare_as_boundary_marker proved)。
+- **E173**: 整数 / bit 演算のみの 3 段可逆コーデック — Stage A (位置マスク剥離: all-ASCII フラグ + 7bit packing) / Stage B (digram 残差 RLE: 直前 byte 連続を 6bit run code) / Stage C (Spare サイドチャネル冗長性確認) — をブロック単位モード選択 (M0 raw / M1 7bit / M2 RLE) で実装。6044/6044 round-trip 完全可逆、合算 8.2% 圧縮で E169 の digram 相互情報量上限 5.6% を +2.6 pt 超過。Rust UI コーパスでは M2 採択 7.14% で 20.7% 圧縮に到達。Huffman / 算術符号を一切使わず構造的不変条件 (上位 bit=0) のみで digram 上限を破ったことを示す。
 
 $\blacksquare$

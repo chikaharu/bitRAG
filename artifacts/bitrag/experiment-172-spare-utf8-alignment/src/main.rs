@@ -192,6 +192,17 @@ fn analyse(label: &str, files: &[PathBuf]) {
         prec / 100, prec % 100,
         rec / 100, rec % 100
     );
+    // 明示的な内訳: ラベル位置別の Spare 立ち本数
+    println!("  ▼ slot 3 = Spare の byte ラベル別カウント (期待: lead2/3/4 のみ非ゼロ):");
+    for lab in 0..N_LABELS {
+        let cnt = tab[lab][3][3];
+        println!("    {}: {}", LABEL_NAMES[lab], cnt);
+    }
+    println!("  ▼ slot 3 ≠ Spare (= ASCII or cont) の byte ラベル別カウント (期待: ASCII と cont が大半):");
+    for lab in 0..N_LABELS {
+        let cnt = tab[lab][3][0] + tab[lab][3][1] + tab[lab][3][2];
+        println!("    {}: {}", LABEL_NAMES[lab], cnt);
+    }
 
     // タグ byte の slot 分布も表示 (中間ブロックは tag=used で常に上位 bit 0、終端は 0x80|used)
     println!("  ▼ タグ byte (byte 127) の slot 分布 ({} blocks):", tag_byte_total);

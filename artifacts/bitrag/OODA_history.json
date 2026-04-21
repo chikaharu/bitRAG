@@ -280,37 +280,43 @@
   {
     "cycle_id": "e173-c01",
     "experiment": "experiment-173-block1024-codec",
-    "job_id": 9,
+    "job_id": 11,
     "observe": {
-      "purpose": "1024bit ブロックを (final+used 8bit ヘッダ) + (all-ASCII フラグ 1bit) + (7bit/8bit payload) の 3 段で可逆符号化し round-trip と圧縮率を測定",
-      "self_tests": "4/4 PASS (空 / ASCII フル / UTF-8 多バイト混在 / 0xFF dense)",
+      "purpose": "1024bit ブロックを 3 段 (Stage A 位置マスク剥離 / Stage B digram 残差 RLE / Stage C Spare サイドチャネル) で可逆符号化し、ブロック単位でモード自動選択 (M0 raw / M1 7bit packed / M2 RLE) を行う",
+      "self_tests": "5/5 PASS (空 / 'a'x127→M2/40bit / UTF-8混在 / 0xFF dense / 多様 ASCII→M1)",
       "round_trip": { "corpora": "5513/5513", "github": "251/251", "rust_ui": "280/280", "total": "6044/6044" },
-      "compression_pct": {
-        "corpora": 7.4,
-        "github":  12.3,
-        "rust_ui": 20.4,
-        "total":   8.2
+      "compression_pct": { "corpora": 7.4, "github": 12.2, "rust_ui": 20.7, "total": 8.2 },
+      "mode_selection_pct": {
+        "corpora": { "M0": 39.52, "M1": 60.13, "M2": 0.34 },
+        "github":  { "M0": 1.99,  "M1": 98.00, "M2": 0.00 },
+        "rust_ui": { "M0": 0.71,  "M1": 92.14, "M2": 7.14 },
+        "total":   { "M0": 36,    "M1": 63,    "M2": 0 }
       },
-      "ascii_block_share_pct": { "corpora": 60.47, "github": 98.00, "rust_ui": 99.28 },
+      "stage_c_spare_runlength_pct": {
+        "corpora": { "1": 87.92, "2": 10.55, "3": 1.51 },
+        "github":  { "1": 82.81, "2": 15.80, "3": 1.36, "4": 0.00 },
+        "rust_ui": { "1": 79.31, "2": 19.44, "3": 1.23 }
+      },
       "key_findings": [
-        "全コーパスで round-trip 100% 成功 — 整数 / bit 演算のみで完全可逆",
-        "合算 8.2% 圧縮で E169 ペア相互情報量上限 5.6% を約 1.5x 超過 — 構造的不変条件 (上位 bit=0) が digram 統計より強い情報源",
-        "Rust UI コーパスで 20.4% — 終端ブロック比率 20% × ASCII 99% の 2 段相乗",
-        "corpora が 7.4% にとどまるのは ASCII ブロック率 60% (テキスト中の UTF-8 lead/cont で混在ブロックが増加) が原因"
+        "全 6044 ブロック round-trip 100% 成功 — 整数 / bit 演算のみで完全可逆",
+        "合算 8.2% 圧縮で E169 digram 相互情報量上限 5.6% を +2.6 pt 超過",
+        "Rust UI で 20.7% (前版 +0.3 pt) — M2 RLE が 7.14% のブロックで採択され、インデント反復を吸収",
+        "corpora の M0 採択率 39% は UTF-8 lead/cont 混在ブロックが多いことを示す (E172 の 1.86% lead/cont 比率と整合)",
+        "Stage C: Spare run-length は E171 と一致、サイドチャネル冗長性 (圧縮余地ゼロ) を再確認 — E172 の precision=1.000 と整合"
       ]
     },
     "orient": {
-      "axiom_alignment": { "ascii_invariant": "exploitable", "huffman_free_compression": "feasible" },
+      "axiom_alignment": { "ascii_invariant": "exploitable", "digram_residual_via_rle": "marginal_gain", "huffman_free_compression": "established" },
       "regression": false,
-      "comment": "『Huffman/算術符号を使わずに digram 上限を超える圧縮』が成立。E172 で証明された構造的不変条件 (slot3=Spare ⇔ lead) が次段で 0.5-1bit/byte の追加節約を許す可能性 (ASCII 比率 100% のブロックで slot3=1bit/byte → 7→6bit packing)。"
+      "comment": "3 段アーキテクチャ完成: Stage A (位置マスク剥離) で +7-12%、Stage B (RLE 残差) で Rust UI に +0.3 pt 追加、Stage C (Spare サイドチャネル) は冗長性確認のみ。M2 採択 0.34-7.14% から、RLE は典型データではモード選択時の保険として機能する。次は M2 の prefix を 1bit ではなく 2bit (no-RLE 候補) にして literal オーバヘッドゼロ化、または digram-pair 辞書 (上位 4 ペア) の検討。"
     },
     "decide": {
-      "factors": ["compression_stage"],
-      "levels": [["stage1_ascii_flag", "stage2_lead_aware", "stage3_spare_sidechannel"]],
-      "futures": ["lead-aware 6bit packing (期待 +6%)", "終端ブロック used トリミング自動化", "ブロック間 ASCII 連続フラグの run-length 化"],
-      "selected": "stage1 完成、次は stage2"
+      "factors": ["stage"],
+      "levels": [["A_position_mask", "B_digram_rle", "C_spare_sidechannel"]],
+      "futures": ["M2 prefix の switching gating (リテラル時オーバヘッドゼロ)", "ブロック間 ASCII 連続 run-length", "Spare サイドチャネルへの付帯メタ書込実験"],
+      "selected": "3 段完成、E174 で M2 改良"
     },
-    "act": { "command": "qsub bash run.sh (JOB 9)", "next_observe": "lead-aware stage で 12-15% 圏に届くか" },
+    "act": { "command": "qsub bash run.sh (JOB 11)", "next_observe": "M2 改良で M2 採択率と総圧縮率が伸びるか" },
     "next_cycle_id": "e174-c01"
   }
 ]
