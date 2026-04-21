@@ -38,6 +38,9 @@ for i in 1 2 3 4 5 6; do
     echo "  停止:        ./stop.sh"
     echo ""
     echo "  (PATH=$SCRIPT_DIR/target/release:\$PATH)"
+    echo ""
+    echo "  実験スクリプトから PATH を設定するには:"
+    echo "    source $SCRIPT_DIR/env.sh"
     exit 0
   fi
 done

@@ -388,6 +388,36 @@ qrun --parallel --owner expA --after 1 node a.mjs ::: --owner expB node b.mjs
 
 ---
 
+### 2.10 `env.sh` — 実験スクリプト用 PATH セットアップヘルパー
+
+**ファイル**: `artifacts/bitrag/scheduler/env.sh`
+
+**概要**: 実験スクリプトの先頭で `source` するだけで `qrun` / `qsub` / `qstat` / `qlog` / `qwait` / `qwait-mark` をフルパスなしで呼び出せるようにする Bash ヘルパー。`SCHEDULER_DIR` と `PATH` を自動設定する。
+
+```bash
+# 実験スクリプト (run.sh) の典型的な使い方
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+
+SCHEDULER_DIR="$(cd "../scheduler" && pwd)"
+source "$SCHEDULER_DIR/env.sh"
+
+# 以降は qrun をフルパスなしで使用できる
+qrun node experiment.mjs
+```
+
+**設定される環境変数**:
+
+| 変数 | 内容 |
+|------|------|
+| `SCHEDULER_DIR` | `env.sh` が置かれているディレクトリの絶対パス |
+| `PATH` | `$SCHEDULER_DIR/target/release` を先頭に追加した PATH |
+
+**主な用途**: 実験スクリプトの可読性・移植性向上。`./target/release/qrun` のようなフルパス記述を `qrun` の 1 語に置き換える。
+
+---
+
 ## 3. lib/（TypeScript 共有ライブラリ）
 
 **場所**: `lib/`
