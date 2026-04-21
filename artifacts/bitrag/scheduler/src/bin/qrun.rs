@@ -67,7 +67,19 @@ fn encode_path(path: &str) -> String {
 }
 
 /// qwait バイナリのパスを解決する。
+/// 優先順位:
+///   1. 環境変数 QRUN_QWAIT_BIN（テスト用にモック qwait を差し込めるようにする）
+///   2. RELEASE_QWAIT 固定パス
+///   3. PATH 内の qwait（which qwait）
 fn resolve_qwait() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("QRUN_QWAIT_BIN") {
+        if !p.is_empty() {
+            let pb = PathBuf::from(p);
+            if pb.exists() {
+                return Some(pb);
+            }
+        }
+    }
     let release = PathBuf::from(RELEASE_QWAIT);
     if release.exists() {
         return Some(release);
