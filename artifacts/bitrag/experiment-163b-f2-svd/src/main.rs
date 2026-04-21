@@ -428,10 +428,52 @@ fn smith_self_test() {
         smith.dep_masks.iter().map(|m| format!("0x{:02x}", m)).collect::<Vec<_>>(),
         if dep_ok { "✓" } else { "✗" });
     println!("  検証 1 (U·leaves=basis, 零行 XOR=0): {}", if ok_left { "✓" } else { "✗" });
-    println!("  検証 2 (V を basis に適用 → 真の対角): {}", if ok_diag { "✓" } else { "✗" });
+    println!("  検証 2 (col_xor_ops 適用後 → 各行 k は pivot_cols[k] にのみ 1): {}",
+        if ok_diag { "✓" } else { "✗" });
+
+    // 検証 3: V = (列 XOR ops) → (P: pivot_cols[k] を列 k に並べ替え) を
+    // 順次適用すると、結果行列の [0..rank, 0..rank] 块が単位行列 I_rank に
+    // 一致し、それ以外の列はすべて 0 となる (= 真の Smith 対角 D = [I_rank | 0])。
+    let mut m: Vec<Bitmap> = smith.basis.clone();
+    for &(dst, src) in &smith.col_xor_ops {
+        for row in &mut m {
+            let s = (row[src >> 6] >> (src & 63)) & 1;
+            if s == 1 { row[dst >> 6] ^= 1u64 << (dst & 63); }
+        }
+    }
+    // 列順 swap: pivot_cols[k] ↔ k を順に適用
+    for k in 0..smith.rank {
+        let pc = smith.pivot_cols[k];
+        if pc != k {
+            for row in &mut m {
+                let bk = (row[k >> 6] >> (k & 63)) & 1;
+                let bp = (row[pc >> 6] >> (pc & 63)) & 1;
+                if bk != bp {
+                    row[k  >> 6] ^= 1u64 << (k  & 63);
+                    row[pc >> 6] ^= 1u64 << (pc & 63);
+                }
+            }
+            // pivot_cols 内で同じ列を指す entry を更新 (k 以降のみ)
+            // (検証用なので smith は変更せず、ローカル view のみ)
+        }
+    }
+    // 期待: m[k] が 1 を持つ列は k のみ (= D の対角)
+    let mut canonical_ok = true;
+    for k in 0..smith.rank {
+        for w in 0..WORDS {
+            let mask_k = if w == k / 64 { 1u64 << (k & 64.min(63)) } else { 0 };
+            // (上は w==k/64 のときに 1<<(k%64) と等価; 簡略のため再計算)
+            let expected = if w == k / 64 { 1u64 << (k & 63) } else { 0u64 };
+            let _ = mask_k;
+            if m[k][w] != expected { canonical_ok = false; }
+        }
+    }
+    println!("  検証 3 (col_xor_ops + 列順 swap 適用後 → D = [I_{} | 0]): {}",
+        smith.rank, if canonical_ok { "✓" } else { "✗" });
+
     assert_eq!(smith.rank, 3, "self-test rank ≠ 3");
     assert!(dep_ok, "self-test dep_mask に leaves{{0,1,2}} が無い");
-    assert!(ok_left && ok_diag, "self-test 検証失敗");
+    assert!(ok_left && ok_diag && canonical_ok, "self-test 検証失敗");
 }
 
 fn main() {

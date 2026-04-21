@@ -20,8 +20,12 @@ Layer 1→2 で必要となる **atomic 命令の独立基底 (rank 個の B_k)*
   - 各コーパスの `rank(A)`、Smith D の対角 (= rank 個の 1)
   - rank 個の atomic basis B_k (V-bit) と U_k (原 leaf 集合の XOR mask)
   - **U 側検証**: `U_basis · leaves == basis` および 零行 dep の `XOR == 0`
-  - **V 側検証**: 列操作 V (列順 swap + 列 XOR ops) を basis に適用すると
-    各行 k は唯一 `pivot_cols[k]` にのみ 1 を持つ ⇒ 真の対角 D
+  - **V 側検証 (per-corpus)**: `col_xor_ops` を basis に適用すると
+    各行 k は **元の列座標における** `pivot_cols[k]` にのみ 1 を持つ
+    (= pivot 集合上の対角構造) — `verify_diagonal_form` が直接確認
+  - **V 側検証 (self-test, 完全な D = [I_rank | 0])**: 上記に加えて
+    列順 swap (`pivot_cols[k] ↔ k`, k=0..rank-1) を順次適用し、結果が
+    厳密に `[I_rank | 0]` (rank×V 対角) に一致することを assert
   - 256 種の n-gram 列 signature (u8) の頻度上位 10
   - F2-dependency 例 ≥ 4 件 (同一 sig ペア + sig 三つ組)
 
@@ -65,9 +69,14 @@ V は 2 部構成:
 2. **列 XOR ops**: 各 pivot 列 `pivot_cols[k]` を、`basis[k]` 中で 1 が立つ
    非 pivot 列 `j` に対して `col_j ← col_j XOR col_pivot_cols[k]` を発行
 
-これらを順に適用すると、行 k は `pivot_cols[k]` 以外の列で全て 0 となり、
-`U·A·V = D` の D は対角 (rank 個の 1, 残り 0) となる。
-`verify_diagonal_form` がこれを直接コードで実行・検証する (✓)。
+これらを順に適用すると、行 k は `pivot_cols[k]` 以外の列で全て 0 となる。
+`verify_diagonal_form` は **col_xor_ops のみ** を replay して
+「各行 k が pivot_cols[k] にのみ 1 を持つ」(= 元座標での pivot 集合上の対角)
+を per-corpus で確認する。
+**完全な canonical form D = [I_rank | 0]** (列を 0..rank-1 に並び替えた後の
+rank×V 対角) は、self-test (`smith_self_test` 内 検証 3) で
+`col_xor_ops` → 列順 swap (`pivot_cols[k] ↔ k`) を順次 replay し
+assert! で保証する。
 
 V を `V × V` 密行列として materialize するとサイズ V² = 4 GiB のため、
 **列 XOR ops の列挙** (法律 194,846 個 / Rust 57,442 個 / 混合 217,121 個) と
