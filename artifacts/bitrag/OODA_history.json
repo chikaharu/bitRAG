@@ -33,6 +33,40 @@
       "artifacts": ["results/result.txt"],
       "next_observe": "F2/F3 を回した時の A7 verdict 変化"
     },
-    "next_cycle_id": "e165-c02"
+    "next_cycle_id": "e166-c01"
+  },
+  {
+    "cycle_id": "e166-c01",
+    "task_ref": "experiment-166-nibble4-tokenizer",
+    "origin_task": 121,
+    "started_at": "2026-04-21T00:30:00Z",
+    "ended_at": "2026-04-21T00:35:00Z",
+    "scheduler": { "job_id": 1, "verdict": "DONE(0)" },
+    "observe": {
+      "input": "bitrag_core::nibble4_tokenizer の encode/decode を 3 コーパス源 58 ファイルに適用",
+      "output_path": "artifacts/bitrag/experiment-166-nibble4-tokenizer/results/result.txt",
+      "rustc_verdict": "n/a",
+      "roundtrip_ok": "58/58",
+      "roundtrip_rate_pct": 100,
+      "anomaly": false
+    },
+    "orient": {
+      "axiom_alignment": { "A0": "supported_by_constructive_example" },
+      "regression": false,
+      "comment": "可逆性 100%。bytes→nibble→[u64;16] の構成は論理演算のみで完結し、A0 の最小実例として #114 本文 L2/L6 章で引用可。"
+    },
+    "decide": {
+      "factors": ["corpus_source"],
+      "levels": [["corpora", "github_corpus", "rust_ui_dataset"]],
+      "array": "full_3",
+      "futures": ["F1: 規定3コーパスで全数検証", "F2: ニブル頻度分布採取", "F3: ストリーム圧縮率計測"],
+      "selected": "F1"
+    },
+    "act": {
+      "command": "qsub \"cd .../experiment-166-nibble4-tokenizer && bash run.sh\"",
+      "artifacts": ["results/result.txt"],
+      "next_observe": "より大規模コーパス (Task #122 候補) での一致率維持"
+    },
+    "next_cycle_id": "e167-c01"
   }
 ]
