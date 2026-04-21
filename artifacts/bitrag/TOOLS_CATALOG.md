@@ -309,6 +309,10 @@ qrun --parallel node exp_a.mjs ::: node exp_b.mjs --marker /tmp/done
 # --parallel + ブロックごとの --after / --owner: 各ジョブに独立した依存・スコープを設定
 qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs
 qrun --parallel --owner expA --after 1 node a.mjs ::: --owner expB node b.mjs
+
+# --per-block-marker: ブロックごとに "<値>:<job_id>" 形式で個別にマーカーを書く
+qrun --parallel --per-block-marker node a.mjs ::: node b.mjs ::: node c.mjs
+# → ./processed に 3 行追記例: "1:42\n-1:43\n1:44\n"（ジョブ 43 が失敗した場合）
 ```
 
 **オプション**:
@@ -317,28 +321,44 @@ qrun --parallel --owner expA --after 1 node a.mjs ::: --owner expB node b.mjs
 |--------|------|
 | `--marker <path>` | マーカーファイルのパス（省略時: `./processed`）コマンドの前後どちらでも可 |
 | `--any` | `qwait --any` モードで待機（いずれか 1 つ完了で進む）コマンドの前後どちらでも可 |
-| `--parallel` | `::: ` 区切りで複数コマンドを並列投入し、全ジョブ完了後にマーカーを 1 回書く |
+| `--parallel` | `::: ` 区切りで複数コマンドを並列投入し、全ジョブ完了後にマーカーを書く |
+| `--per-block-marker` | `--parallel` 専用: ブロックごとに `"<値>:<job_id>"` 形式で個別追記（省略時は全体で 1 行） |
 | `--owner <scope>` / `--after <id>...` | `qsub` 互換フラグ（コマンドの一部としてデーモンに転送）|
 | `--` | 以降の引数を qrun が解釈せずそのままコマンドへ転送（コマンド自身が `--marker` などを取る場合に使用）|
 
-> **フラグ解釈の範囲**: `--marker` / `--any` / `--parallel` は `--` 区切りより前であればどこに現れても qrun が解釈し、コマンドへの転送から除外する。`--` 以降の引数はフラグ解釈せずすべてコマンドに転送する。
+> **フラグ解釈の範囲**: `--marker` / `--any` / `--parallel` / `--per-block-marker` は `--` 区切りより前であればどこに現れても qrun が解釈し、コマンドへの転送から除外する。`--` 以降の引数はフラグ解釈せずすべてコマンドに転送する。
 
-> **`--parallel` モードの動作**: `::: ` でコマンドを区切ると、それぞれを独立したジョブとして即時投入し、全ジョブ ID をまとめて `qwait` に渡す。全ジョブ完了後にマーカーへ 1 行だけ追記する（全 DONE → `1`、いずれか FAILED → `-1`）。グリッドサーチや独立した複数実験の一括投入に便利。
+> **`--parallel` モードの動作**: `::: ` でコマンドを区切ると、それぞれを独立したジョブとして即時投入し、全ジョブ ID をまとめて `qwait` に渡す。全ジョブ完了後にマーカーを追記する。デフォルト（`--per-block-marker` なし）は全 DONE → `1`、いずれか FAILED → `-1` の 1 行。`--per-block-marker` を指定すると各ジョブの成否を `"<値>:<job_id>"` 形式で 1 ブロック 1 行ずつ追記する。グリッドサーチや独立した複数実験の一括投入に便利。
 
 > **ブロックごとの `--owner` / `--after`**: `--parallel` モードでは、各 `:::` ブロックの先頭に `--owner` や `--after` を置くと、そのブロックのジョブにだけ独立して適用される。ブロック内のフラグはコマンド部より前に記述する必要がある。コマンド部が見つかった時点でそのブロック内のフラグ解釈は終了し、残りはすべてコマンド引数として転送される。
 
-> **制約**: `--parallel` と `--any` は同時に指定できません（意味的に矛盾するため）。`--parallel` は全ジョブ完了を保証しますが、`--any` はいずれか 1 つで処理を進めるため相互排他です。
+> **制約**: `--parallel` と `--any` は同時に指定できません（意味的に矛盾するため）。`--per-block-marker` は `--parallel` なしでは指定できません。
 
 **processed ファイル規約**:
 
-| 追記値 | 意味 |
-|--------|------|
-| `1` | ジョブが `DONE(0)` で正常完了 |
-| `-1` | ジョブが `FAILED` または `DONE(N>0)` で失敗 |
+| 追記値 | 意味 | モード |
+|--------|------|--------|
+| `1` | 全ジョブが `DONE(0)` で正常完了 | 通常・`--parallel`（デフォルト） |
+| `-1` | いずれかのジョブが `FAILED` または `DONE(N>0)` で失敗 | 通常・`--parallel`（デフォルト） |
+| `1:<job_id>` | そのブロックのジョブが `DONE(0)` で正常完了 | `--parallel --per-block-marker` |
+| `-1:<job_id>` | そのブロックのジョブが `FAILED` または `DONE(N>0)` で失敗 | `--parallel --per-block-marker` |
+
+**--per-block-marker の活用例**:
+
+```bash
+# グリッドサーチで失敗したジョブ ID を特定する
+qrun --parallel --per-block-marker node run.mjs --lr 0.1 ::: node run.mjs --lr 0.01 ::: node run.mjs --lr 0.001
+
+# 失敗したジョブ ID の一覧を取得
+grep '^-1:' ./processed | cut -d: -f2
+
+# 特定のジョブが成功したか確認
+grep '^1:42$' ./processed
+```
 
 **終了コード**: `qwait` の終了コードをそのまま伝搬。失敗検出時は `1` で上書き。
 
-**主な用途**: 実験スクリプトのボイラープレート削減。`qsub → qwait-mark` の 2〜3 行を 1 行に置き換える。
+**主な用途**: 実験スクリプトのボイラープレート削減。`qsub → qwait-mark` の 2〜3 行を 1 行に置き換える。`--per-block-marker` でグリッドサーチ等の個別ジョブ成否を追跡できる。
 
 ---
 

@@ -150,6 +150,43 @@ qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs --marker /tmp/done
 > **マーカー規約**: 全ジョブ `DONE` → `1`、いずれかのジョブ `FAILED` → `-1` を追記。  
 > **制約**: `--parallel` と `--any` は同時に指定できません。`--parallel` は全ジョブ完了を保証しますが、`--any` はいずれか 1 つで処理を進めるため意味的に矛盾します（指定するとエラーで終了します）。
 
+##### --per-block-marker — ブロックごとに個別マーカーを記録する
+
+`--per-block-marker` を追加すると、全体での 1 行まとめ書きの代わりに、ブロックごとに `"<値>:<job_id>"` 形式で個別に追記します。グリッドサーチで**どのパラメータセットが失敗したか**を特定したい場合に便利です。
+
+```bash
+# グリッドサーチ: 3 条件を並列実行し、各ジョブの成否を個別に記録する
+qrun --parallel --per-block-marker \
+  node run.mjs --lr 0.1   ::: \
+  node run.mjs --lr 0.01  ::: \
+  node run.mjs --lr 0.001
+
+# ./processed の記録例（ジョブ 43 が失敗した場合）:
+#   1:42
+#   -1:43
+#   1:44
+
+# 失敗したジョブ ID を取得する
+grep '^-1:' ./processed | cut -d: -f2
+
+# 特定のジョブが成功したか確認する
+grep '^1:42$' ./processed && echo "JOB 42 succeeded"
+
+# --per-block-marker は --parallel と組み合わせて使う（単体では使用不可）
+# 他のオプション（--marker, --after, --owner）とも組み合わせ可能
+qrun --parallel --per-block-marker --marker /tmp/results \
+  --owner expA node a.mjs ::: --owner expB node b.mjs
+```
+
+**--per-block-marker のマーカー規約**:
+
+| 追記値 | 意味 |
+|--------|------|
+| `1:<job_id>` | そのブロックのジョブが `DONE(0)` で正常完了 |
+| `-1:<job_id>` | そのブロックのジョブが `FAILED` または `DONE(N>0)` で失敗 |
+
+> **従来の動作との違い**: `--per-block-marker` なしでは全ジョブのまとめ結果を 1 行（`1` または `-1`）だけ書きます。`--per-block-marker` ありではブロック数と同じ行数が追記されます。
+
 ### qwait-mark — ID 取得済みの場合に使う
 
 ジョブ ID を先に取得しておく必要がある場合（複数ジョブの並列投入など）は `qwait-mark` を使う。

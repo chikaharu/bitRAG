@@ -7,9 +7,10 @@
 //   qrun --owner myexp --after 1 2 node foo.mjs
 //   qrun --parallel cmd1 ::: cmd2 ::: cmd3
 //   qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs
+//   qrun --parallel --per-block-marker node a.mjs ::: node b.mjs
 //
 // qsub で受け付けられる --owner / --after もそのまま SUBMIT に転送される。
-// qrun 固有のフラグ（--marker / --any / --parallel）だけを事前に取り出す。
+// qrun 固有のフラグ（--marker / --any / --parallel / --per-block-marker）だけを事前に取り出す。
 //
 // --parallel モードでは各 ::: ブロックの先頭に独立した --owner / --after を
 // 指定できる。ブロック内の --owner / --after は qsub フラグとしてデーモンに転送
@@ -25,7 +26,12 @@
 //   2. 各ブロックの --owner / --after を解析し、コマンド部を分離
 //   3. 各コマンドを順次 SUBMIT し、全ジョブ ID を収集
 //   4. qwait <id1> <id2> ... で全ジョブ完了を一括待機
-//   5. 全ジョブの成否をまとめてマーカーファイルに追記する
+//   5a. (--per-block-marker なし) 全ジョブの成否をまとめてマーカーファイルに追記する
+//   5b. (--per-block-marker あり) ブロックごとに "<値>:<job_id>" 形式で個別に追記する
+//
+// --per-block-marker 形式の規約（--parallel 専用）:
+//   1:<job_id>   … そのブロックが DONE(0) で正常完了
+//   -1:<job_id>  … そのブロックが FAILED または DONE(N>0) で失敗
 //
 // SCHED_SOCKET 環境変数でソケットパスを上書き可能。
 //
@@ -273,14 +279,17 @@ fn print_usage() {
     eprintln!("使い方: qrun [--marker <path>] [--any] <コマンド> [引数...] [--marker <path>]");
     eprintln!("       qrun --parallel <cmd1> ::: <cmd2> ::: <cmd3> [--marker <path>]");
     eprintln!("       qrun --parallel [--owner O] [--after ID...] <cmd1> ::: [--owner O] [--after ID...] <cmd2>");
+    eprintln!("       qrun --parallel --per-block-marker <cmd1> ::: <cmd2>   # ブロックごとに個別記録");
     eprintln!();
     eprintln!("  ジョブをキューに投入し、完了を待ち、マーカーに結果を書く。");
     eprintln!("  qsub → qwait-mark を 1 行で実行するショートハンド。");
     eprintln!();
     eprintln!("  qrun 固有オプション（コマンドの前後どちらでも指定可能）:");
-    eprintln!("    --marker <path>  マーカーファイルのパス (省略時: ./processed)");
-    eprintln!("    --any            qwait を --any モードで実行する");
-    eprintln!("    --parallel       ::: 区切りで複数コマンドを並列投入し、全完了を待つ");
+    eprintln!("    --marker <path>       マーカーファイルのパス (省略時: ./processed)");
+    eprintln!("    --any                 qwait を --any モードで実行する");
+    eprintln!("    --parallel            ::: 区切りで複数コマンドを並列投入し、全完了を待つ");
+    eprintln!("    --per-block-marker    --parallel 専用: ブロックごとに \"<値>:<job_id>\" 形式で個別追記");
+    eprintln!("                          省略時は全ジョブまとめて 1 または -1 の 1 行を追記（従来の動作）");
     eprintln!();
     eprintln!("  qsub 互換フラグ（コマンドの一部として転送される）:");
     eprintln!("    --owner <scope>  ジョブをオーナースコープに紐づける");
@@ -307,8 +316,11 @@ fn print_usage() {
     eprintln!("    qrun --parallel node exp_a.mjs ::: node exp_b.mjs --marker /tmp/done");
     eprintln!("    qrun --parallel --after 1 node a.mjs ::: --after 2 node b.mjs");
     eprintln!("    qrun --parallel --owner A --after 1 node a.mjs ::: --owner B node b.mjs");
+    eprintln!("    qrun --parallel --per-block-marker node a.mjs ::: node b.mjs  # 個別マーカー");
     eprintln!();
-    eprintln!("  マーカー規約: 成功=1, 失敗=-1 を追記");
+    eprintln!("  マーカー規約:");
+    eprintln!("    通常モード: 成功=1, 失敗=-1 を追記");
+    eprintln!("    --per-block-marker: 成功=\"1:<job_id>\", 失敗=\"-1:<job_id>\" をブロックごとに追記");
 }
 
 fn main() {
@@ -344,6 +356,7 @@ fn main() {
     let mut marker_path = PathBuf::from("processed");
     let mut any_mode = false;
     let mut parallel_mode = false;
+    let mut per_block_marker = false;
     let mut command_args: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -362,6 +375,9 @@ fn main() {
             }
             "--parallel" => {
                 parallel_mode = true;
+            }
+            "--per-block-marker" => {
+                per_block_marker = true;
             }
             "-h" | "--help" if command_args.is_empty() => {
                 // コマンド部分がまだ空の場合のみ qrun のヘルプを表示する
@@ -383,6 +399,12 @@ fn main() {
     if command_args.is_empty() {
         eprintln!("エラー: 実行するコマンドが指定されていません");
         print_usage();
+        std::process::exit(1);
+    }
+
+    if per_block_marker && !parallel_mode {
+        eprintln!("エラー: --per-block-marker は --parallel と組み合わせて使用する必要があります。");
+        eprintln!("  例: qrun --parallel --per-block-marker node a.mjs ::: node b.mjs");
         std::process::exit(1);
     }
 
@@ -487,6 +509,17 @@ fn main() {
         // 全ジョブの状態を確認してまとめて成否を判定
         let jobs = fetch_status();
 
+        // ジョブ別成否を計算する（job_ids と blocks は同じ順序）
+        let block_results: Vec<bool> = job_ids
+            .iter()
+            .map(|id| {
+                match jobs.iter().find(|(jid, _)| jid == id) {
+                    Some((_, state)) => is_success_state(state),
+                    None => true, // キューから消えた = 完了扱い
+                }
+            })
+            .collect();
+
         // ジョブ別結果サマリーを stderr に表示
         {
             fn wrap_cmd(s: &str, col_width: usize) -> Vec<String> {
@@ -514,18 +547,9 @@ fn main() {
             let mut done_count = 0usize;
             let mut failed_count = 0usize;
             let mut failed_ids: Vec<u64> = Vec::new();
-            for (id, block) in job_ids.iter().zip(blocks.iter()) {
-                let state_label = match jobs.iter().find(|(jid, _)| jid == id) {
-                    Some((_, state)) => {
-                        if is_success_state(state) {
-                            "DONE"
-                        } else {
-                            "FAILED"
-                        }
-                    }
-                    None => "DONE",
-                };
-                if state_label == "DONE" {
+            for ((id, block), &ok) in job_ids.iter().zip(blocks.iter()).zip(block_results.iter()) {
+                let state_label = if ok { "DONE" } else { "FAILED" };
+                if ok {
                     done_count += 1;
                 } else {
                     failed_count += 1;
@@ -568,25 +592,13 @@ fn main() {
             false
         } else if any_mode {
             // --any モード: いずれか 1 つが成功で完了していれば OK
-            job_ids.iter().any(|id| {
-                match jobs.iter().find(|(jid, _)| jid == id) {
-                    Some((_, state)) => is_finished_state(state) && is_success_state(state),
-                    None => true, // キューから消えた = 完了
-                }
-            })
+            block_results.iter().any(|&ok| ok)
         } else {
             // 通常モード: 全ジョブ DONE であれば OK
-            job_ids.iter().all(|id| {
-                match jobs.iter().find(|(jid, _)| jid == id) {
-                    Some((_, state)) => is_success_state(state),
-                    None => true, // キューから消えた = 完了
-                }
-            })
+            block_results.iter().all(|&ok| ok)
         };
 
         // マーカー書き込み
-        let marker_value = if success { "1\n" } else { "-1\n" };
-
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -600,22 +612,48 @@ fn main() {
                 std::process::exit(1);
             });
 
-        file.write_all(marker_value.as_bytes()).unwrap_or_else(|e| {
+        if per_block_marker {
+            // --per-block-marker: ブロックごとに "<値>:<job_id>" 形式で個別追記
+            for (id, &ok) in job_ids.iter().zip(block_results.iter()) {
+                let line = if ok {
+                    format!("1:{}\n", id)
+                } else {
+                    format!("-1:{}\n", id)
+                };
+                file.write_all(line.as_bytes()).unwrap_or_else(|e| {
+                    eprintln!(
+                        "エラー: マーカーファイルへの書き込みに失敗しました ({}): {}",
+                        marker_path.display(),
+                        e
+                    );
+                    std::process::exit(1);
+                });
+            }
             eprintln!(
-                "エラー: マーカーファイルへの書き込みに失敗しました ({}): {}",
+                "[qrun] 完了: JOBs {:?}  マーカー={} → per-block  (qwait_exit={})",
+                job_ids,
                 marker_path.display(),
-                e
+                qwait_exit
             );
-            std::process::exit(1);
-        });
-
-        eprintln!(
-            "[qrun] 完了: JOBs {:?}  マーカー={} → {}  (qwait_exit={})",
-            job_ids,
-            marker_path.display(),
-            marker_value.trim(),
-            qwait_exit
-        );
+        } else {
+            // 従来動作: 全体の成否を 1 行で追記
+            let marker_value = if success { "1\n" } else { "-1\n" };
+            file.write_all(marker_value.as_bytes()).unwrap_or_else(|e| {
+                eprintln!(
+                    "エラー: マーカーファイルへの書き込みに失敗しました ({}): {}",
+                    marker_path.display(),
+                    e
+                );
+                std::process::exit(1);
+            });
+            eprintln!(
+                "[qrun] 完了: JOBs {:?}  マーカー={} → {}  (qwait_exit={})",
+                job_ids,
+                marker_path.display(),
+                marker_value.trim(),
+                qwait_exit
+            );
+        }
 
         let final_exit = if qwait_exit != 0 {
             qwait_exit
