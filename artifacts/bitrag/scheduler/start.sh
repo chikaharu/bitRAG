@@ -4,7 +4,7 @@
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
-SOCKET_PATH="/tmp/bitrag-scheduler.sock"
+SOCKET_PATH="${SCHED_SOCKET:-${SCRIPT_DIR}/scheduler.sock}"
 LOG_PATH="/tmp/bitrag-sched.log"
 
 if [ -S "$SOCKET_PATH" ]; then
@@ -41,6 +41,33 @@ for i in 1 2 3 4 5 6; do
     echo ""
     echo "  実験スクリプトから PATH を設定するには:"
     echo "    source $SCRIPT_DIR/env.sh"
+
+    # ---------------------------------------------------------------- #
+    # CI 自動化: lint-poll を初回チェック + 定期実行ジョブとして投入する
+    # ---------------------------------------------------------------- #
+    CI_LINT_PIPELINE="${SCRIPT_DIR}/ci/lint-pipeline.sh"
+    CI_LINT_PERIODIC="${SCRIPT_DIR}/ci/lint-periodic.sh"
+
+    if [[ -x "${CI_LINT_PIPELINE}" ]]; then
+      echo ""
+      echo "[start.sh] CI lint ジョブを自動投入中..."
+      LINT_JOB_ID=$(bash "${CI_LINT_PIPELINE}" 2>/dev/null) || true
+      if [[ -n "${LINT_JOB_ID}" ]]; then
+        echo "[start.sh] lint ジョブ投入完了: JOB ${LINT_JOB_ID}"
+        echo "[start.sh] ログ確認: qlog ${LINT_JOB_ID}"
+      else
+        echo "[start.sh] lint ジョブの投入に失敗しました（ログを確認してください）" >&2
+      fi
+    fi
+
+    if [[ -x "${CI_LINT_PERIODIC}" ]]; then
+      PERIODIC_OUT=$(qsub --owner ci bash "${CI_LINT_PERIODIC}" 2>&1) || true
+      PERIODIC_ID=$(echo "${PERIODIC_OUT}" | grep -oP '(?<=JOB )\d+' || true)
+      if [[ -n "${PERIODIC_ID}" ]]; then
+        echo "[start.sh] 定期 lint ジョブ投入完了: JOB ${PERIODIC_ID}  (間隔=${LINT_INTERVAL_SEC:-3600}s)"
+      fi
+    fi
+
     exit 0
   fi
 done

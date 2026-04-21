@@ -45,6 +45,11 @@ fn is_finished(state: &str) -> bool {
     state.starts_with("DONE") || state.starts_with("FAILED")
 }
 
+/// DONE(0) 以外は失敗とみなす（DONE(N>0) / FAILED(...)）
+fn is_failed_state(state: &str) -> bool {
+    state.starts_with("FAILED") || (state.starts_with("DONE(") && state != "DONE(0)")
+}
+
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if raw.is_empty() {
@@ -80,7 +85,7 @@ fn main() {
             if let Some((_, state)) = jobs.iter().find(|(id, _)| *id == tid) {
                 if is_finished(state) {
                     done_count += 1;
-                    if state.starts_with("FAILED") { any_failed = true; }
+                    if is_failed_state(state) { any_failed = true; }
                     print!("  JOB {:04}: {}", tid, state);
                 } else {
                     print!("  JOB {:04}: {}", tid, state);

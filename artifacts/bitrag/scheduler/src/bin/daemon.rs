@@ -27,8 +27,8 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::{Child, Command, Stdio};
-use std::sync::{mpsc, Arc, AtomicBool, Mutex, OnceLock};
-use std::sync::atomic::Ordering;
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -71,8 +71,13 @@ impl JobState {
             JobState::Failed(e) => format!("FAILED({})", e),
         }
     }
+    /// 終了済み（成否問わず）かどうか。依存解決ループで使用。
     fn is_done(&self) -> bool {
-        matches!(self, JobState::Done(_))
+        matches!(self, JobState::Done(_) | JobState::Failed(_))
+    }
+    /// 正常終了（exit 0）かどうか。依存成功チェックで使用。
+    fn is_success(&self) -> bool {
+        matches!(self, JobState::Done(0))
     }
 }
 
@@ -197,19 +202,38 @@ fn main() {
     let q_worker = Arc::clone(&queue);
     let o_worker = Arc::clone(&owners);
     thread::spawn(move || loop {
-        // ① 依存解決: Waiting → Pending への昇格
+        // ① 依存解決: Waiting → Pending への昇格（失敗依存があれば FAILED に遷移）
         {
             let mut q = q_worker.lock().unwrap();
-            let done_ids: Vec<u64> = q.iter()
-                .filter(|j| j.state.is_done())
+            // 正常終了した JOB ID セット（exit 0）
+            let success_ids: Vec<u64> = q.iter()
+                .filter(|j| j.state.is_success())
+                .map(|j| j.id)
+                .collect();
+            // 失敗・強制終了済み JOB ID セット（Done(≠0) or Failed）
+            let failed_ids: Vec<u64> = q.iter()
+                .filter(|j| j.state.is_done() && !j.state.is_success())
                 .map(|j| j.id)
                 .collect();
             for job in q.iter_mut() {
                 if job.state == JobState::Waiting {
-                    let all_done = job.depends_on.iter().all(|dep| done_ids.contains(dep));
-                    if all_done {
-                        job.state = JobState::Pending;
-                        eprintln!("[bitrag-sched] JOB {:04} 依存解決 → PENDING", job.id);
+                    // いずれかの依存ジョブが失敗 → このジョブも失敗としてスキップ
+                    let any_failed = job.depends_on.iter().any(|dep| failed_ids.contains(dep));
+                    if any_failed {
+                        let failed_deps: Vec<String> = job.depends_on.iter()
+                            .filter(|dep| failed_ids.contains(dep))
+                            .map(|dep| dep.to_string())
+                            .collect();
+                        let reason = format!("依存ジョブが失敗: [{}]", failed_deps.join(", "));
+                        eprintln!("[bitrag-sched] JOB {:04} 依存失敗でスキップ → FAILED ({})", job.id, reason);
+                        job.state = JobState::Failed(reason);
+                    } else {
+                        // 全依存ジョブが正常終了 → PENDING に昇格
+                        let all_success = job.depends_on.iter().all(|dep| success_ids.contains(dep));
+                        if all_success {
+                            job.state = JobState::Pending;
+                            eprintln!("[bitrag-sched] JOB {:04} 依存解決 → PENDING", job.id);
+                        }
                     }
                 }
             }
@@ -456,10 +480,30 @@ fn handle_client(
 
             let init_state = {
                 let q = queue.lock().unwrap();
-                let all_done = deps.iter().all(|dep| {
-                    q.iter().find(|j| j.id == *dep).map_or(true, |j| j.state.is_done())
+                // いずれかの依存ジョブが既に失敗済みなら即 Failed でブロック
+                let any_dep_failed = deps.iter().any(|dep| {
+                    q.iter().find(|j| j.id == *dep)
+                        .map_or(false, |j| j.state.is_done() && !j.state.is_success())
                 });
-                if deps.is_empty() || all_done { JobState::Pending } else { JobState::Waiting }
+                // 全依存ジョブが正常完了済みなら即 Pending に昇格
+                let all_dep_success = deps.iter().all(|dep| {
+                    q.iter().find(|j| j.id == *dep)
+                        .map_or(true, |j| j.state.is_success())
+                });
+                if any_dep_failed {
+                    let failed_list: Vec<String> = deps.iter()
+                        .filter(|dep| q.iter().find(|j| j.id == **dep)
+                            .map_or(false, |j| j.state.is_done() && !j.state.is_success()))
+                        .map(|dep| dep.to_string())
+                        .collect();
+                    let reason = format!("依存ジョブが失敗: [{}]", failed_list.join(", "));
+                    eprintln!("[bitrag-sched] JOB {:04} 投入時に依存失敗を検出 → FAILED ({})", id, reason);
+                    JobState::Failed(reason)
+                } else if deps.is_empty() || all_dep_success {
+                    JobState::Pending
+                } else {
+                    JobState::Waiting
+                }
             };
 
             queue.lock().unwrap().push(Job {
