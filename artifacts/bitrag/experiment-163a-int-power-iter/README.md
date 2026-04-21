@@ -91,6 +91,11 @@ G_ngram (V×V) の非ゼロスペクトルは G_doc と一致 (代数恒等式 �
 
 ## G_ngram (V×V=65536) の明示展開
 
+注: G_ngram の上位 K 固有ペアは V×V (= 65536²) 行列上で独立に Power Iteration を
+回すのではなく、`σ(B^T B) = σ(B B^T)` の代数恒等式に基づき、G_doc の固有ベクトル
+v_i から `u_i = B^T v_i` を構築して導出する。これは数学的に等価かつ V 次元行列を
+materialize しないため計算量・メモリの両面で支配的な方式。
+
 G_ngram = B^T B の上位 K=4 固有ペアを `u_i = B^T v_i` (V 次元 i128 ベクトル) として
 具体化し、algebraic identity `λ_i(G_ngram) = λ_i(G_doc) = ‖u_i‖²/‖v_i‖²` を全 12 ケース
 (3 corpora × 4 eigvec) で **整数同一値** として検証 (`一致: ✓` × 12)。
