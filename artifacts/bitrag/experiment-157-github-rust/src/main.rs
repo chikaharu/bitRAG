@@ -236,12 +236,5 @@ fn main() {
     println!("  OR-route  : {}/{} = {:.1}%", or_hit,  total, 100.0 * or_hit  as f64 / total as f64);
     println!("  AND-route : {}/{} = {:.1}%", and_hit, total, 100.0 * and_hit as f64 / total as f64);
 
-    println!("\n─── 比較: E152 線形多数決 / E154 環状 dyadic 多数決 / E157 環状木 ───");
-    println!("  E152 線形多数決      OR=100.0%  AND=100.0%");
-    println!("  E154 環状 dyadic    OR=100.0%  AND=100.0%");
-    println!("  E157 環状木          OR={:>5.1}%  AND={:>5.1}%",
-        100.0 * or_hit as f64 / total as f64,
-        100.0 * and_hit as f64 / total as f64);
-
     println!("\n=== E157-GitHubRust-OUT-END ===");
 }
