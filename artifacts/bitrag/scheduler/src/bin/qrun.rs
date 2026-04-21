@@ -353,6 +353,59 @@ fn main() {
 
         // 全ジョブの状態を確認してまとめて成否を判定
         let jobs = fetch_status();
+
+        // ジョブ別結果サマリーを stderr に表示
+        {
+            eprintln!();
+            eprintln!("┌─────────────────────────────────────────────────┐");
+            eprintln!("│           --parallel ジョブ結果サマリー          │");
+            eprintln!("├────────┬──────────┬──────────────────────────────┤");
+            eprintln!("│ JOB ID │  結果    │ コマンド                     │");
+            eprintln!("├────────┼──────────┼──────────────────────────────┤");
+            let mut done_count = 0usize;
+            let mut failed_count = 0usize;
+            for (id, cmd_parts) in job_ids.iter().zip(commands.iter()) {
+                let state_label = match jobs.iter().find(|(jid, _)| jid == id) {
+                    Some((_, state)) => {
+                        if is_success_state(state) {
+                            "DONE"
+                        } else {
+                            "FAILED"
+                        }
+                    }
+                    None => "DONE",
+                };
+                if state_label == "DONE" {
+                    done_count += 1;
+                } else {
+                    failed_count += 1;
+                }
+                let cmd_display = cmd_parts.join(" ");
+                let char_count = cmd_display.chars().count();
+                let cmd_short = if char_count > 28 {
+                    let truncated: String = cmd_display.chars().take(27).collect();
+                    format!("{}…", truncated)
+                } else {
+                    cmd_display.clone()
+                };
+                eprintln!("│ {:>6} │ {:^8} │ {:<28} │", id, state_label, cmd_short);
+            }
+            eprintln!("├────────┴──────────┴──────────────────────────────┤");
+            eprintln!(
+                "│  合計 {}件: 成功 {}件 / 失敗 {}件{}│",
+                job_ids.len(),
+                done_count,
+                failed_count,
+                " ".repeat(
+                    49usize.saturating_sub(
+                        format!("  合計 {}件: 成功 {}件 / 失敗 {}件", job_ids.len(), done_count, failed_count).len()
+                    )
+                )
+            );
+            eprintln!("└─────────────────────────────────────────────────┘");
+            eprintln!();
+        }
+
         let success = if qwait_exit != 0 {
             false
         } else if any_mode {
