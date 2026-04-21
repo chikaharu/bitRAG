@@ -61,10 +61,23 @@ for i in 1 2 3 4 5 6; do
     fi
 
     if [[ -x "${CI_LINT_PERIODIC}" ]]; then
-      PERIODIC_OUT=$(qsub --owner ci bash "${CI_LINT_PERIODIC}" 2>&1) || true
+      # "ci" オーナースコープを作成しておく（lint の子ジョブが使用する）
+      # max-parallel 1 で同時実行 lint を 1 件に制限する
+      # 注意: コントローラ自体は ci スコープに入れず、子ジョブのみ ci を使用する
+      QOWNER="${SCRIPT_DIR}/target/release/qowner"
+      if [[ -x "${QOWNER}" ]]; then
+        "${QOWNER}" create ci --max-parallel 1 >/dev/null 2>&1 || true
+      fi
+
+      # コントローラは --owner なしで投入する（ci スロットを占有しないため）
+      PERIODIC_OUT=$(qsub bash "${CI_LINT_PERIODIC}" 2>&1) || true
       PERIODIC_ID=$(echo "${PERIODIC_OUT}" | grep -oP '(?<=JOB )\d+' || true)
       if [[ -n "${PERIODIC_ID}" ]]; then
         echo "[start.sh] 定期 lint ジョブ投入完了: JOB ${PERIODIC_ID}  (間隔=${LINT_INTERVAL_SEC:-3600}s)"
+      else
+        echo "[start.sh] WARN: 定期 lint ジョブの投入に失敗しました。" >&2
+        echo "[start.sh] WARN: 詳細: ${PERIODIC_OUT}" >&2
+        echo "[start.sh] WARN: 手動投入: bash ${CI_LINT_PERIODIC}" >&2
       fi
     fi
 

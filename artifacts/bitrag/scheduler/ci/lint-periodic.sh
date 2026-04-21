@@ -5,7 +5,12 @@
 # cron 相当の定期実行を実現する。
 #
 # 使い方（スケジューラ経由で定期実行を開始する場合）:
-#   qsub --owner ci bash artifacts/bitrag/scheduler/ci/lint-periodic.sh
+#   qsub bash artifacts/bitrag/scheduler/ci/lint-periodic.sh
+#
+# 注意: このコントローラ自体は --owner なしで投入すること。
+#   "ci" スコープ (max-parallel 1) は子ジョブ (ci-lint-poll.sh) が使用する。
+#   コントローラに --owner ci を指定すると ci スロットが埋まり
+#   子ジョブが実行されずデッドロックが発生する。
 #
 # 使い方（直接起動する場合）:
 #   bash artifacts/bitrag/scheduler/ci/lint-periodic.sh
@@ -31,6 +36,7 @@ SCHED_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 QSUB="${SCHED_DIR}/target/release/qsub"
 QWAIT="${SCHED_DIR}/target/release/qwait"
+QOWNER="${SCHED_DIR}/target/release/qowner"
 CI_LINT="${SCHED_DIR}/ci-lint-poll.sh"
 LOG_DIR="${SCHED_DIR}/logs"
 SUMMARY_LOG="${LOG_DIR}/lint-periodic.log"
@@ -41,12 +47,15 @@ LINT_MAX_RUNS="${LINT_MAX_RUNS:-0}"
 # ------------------------------------------------------------------ #
 # 前提チェック
 # ------------------------------------------------------------------ #
-for bin in "${QSUB}" "${QWAIT}"; do
+for bin in "${QSUB}" "${QWAIT}" "${QOWNER}"; do
   if [[ ! -x "${bin}" ]]; then
     echo "[lint-periodic] ERROR: バイナリが見つかりません: ${bin}" >&2
     exit 1
   fi
 done
+
+# "ci" オーナースコープが存在しない場合は作成する（冪等）
+"${QOWNER}" create ci --max-parallel 1 >/dev/null 2>&1 || true
 
 if [[ ! -f "${CI_LINT}" ]]; then
   echo "[lint-periodic] ERROR: ci-lint-poll.sh が見つかりません: ${CI_LINT}" >&2
