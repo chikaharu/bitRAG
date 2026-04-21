@@ -67,3 +67,6 @@ artifacts/bitrag/e48/target/
 /verbose_*
 /libverbose*
 artifacts/bitrag/experiment-115/srctarget/
+
+# transient root-level qsub/runtime output
+/results/
