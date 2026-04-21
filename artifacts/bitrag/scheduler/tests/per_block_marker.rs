@@ -248,3 +248,85 @@ fn per_block_marker_appends_across_repeated_runs() {
         "processed.1 should contain one line per run (append semantics)"
     );
 }
+
+#[test]
+fn per_block_marker_reports_missing_marker_directory() {
+    let tmp = unique_tmpdir("missing-dir");
+    let socket = tmp.join("sched.sock");
+    let qwait = write_mock_qwait(&tmp, 0);
+    // marker points into a subdirectory that intentionally does NOT exist.
+    let missing_dir = tmp.join("does-not-exist");
+    let marker = missing_dir.join("processed");
+    assert!(
+        !missing_dir.exists(),
+        "precondition: marker parent dir must not exist"
+    );
+
+    spawn_mock_daemon(&socket, vec!["DONE".into(), "DONE".into()]);
+    wait_for_socket(&socket);
+
+    let out = run_qrun_parallel_two(&socket, &qwait, &marker);
+
+    // 1) qrun must exit non-zero when the marker directory does not exist.
+    assert!(
+        !out.status.success(),
+        "qrun should fail when marker parent dir is missing; stderr=\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // 2) stderr must clearly identify which marker file path failed to open.
+    //    The error message includes the marker path so the user can see
+    //    which directory is missing.
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("マーカーファイル") || stderr.contains("ブロックマーカーファイル"),
+        "stderr should mention the marker file in the error; got:\n{}",
+        stderr
+    );
+    assert!(
+        stderr.contains(marker.to_str().unwrap()),
+        "stderr should include the marker path '{}'; got:\n{}",
+        marker.display(),
+        stderr
+    );
+    // Lock in that the underlying OS error class is surfaced so the user
+    // can tell the failure was caused by the missing directory.
+    let stderr_lower = stderr.to_lowercase();
+    assert!(
+        stderr_lower.contains("no such file or directory")
+            || stderr_lower.contains("not found"),
+        "stderr should surface the underlying OS error (missing directory); got:\n{}",
+        stderr
+    );
+<<<<<<< HEAD
+=======
+    // Note: today qrun opens the aggregate marker file before any per-block
+    // file, so the failing path reported here is the aggregate marker
+    // (`processed`), not a concrete per-block path (`processed.0`). If qrun
+    // is later changed to skip the aggregate open under --per-block-marker,
+    // the assertion above will still hold (the per-block path also starts
+    // with the marker base path).
+>>>>>>> 8f9e4e6e (Add test for missing marker directory error reporting)
+
+    // 3) No partial marker files should be left behind. Since the parent dir
+    //    does not exist, neither the aggregate marker nor any per-block file
+    //    (processed.0, processed.1) should exist.
+    assert!(
+        !missing_dir.exists(),
+        "missing marker parent dir should not have been created by qrun: {}",
+        missing_dir.display()
+    );
+    assert!(
+        !marker.exists(),
+        "aggregate marker file should not exist: {}",
+        marker.display()
+    );
+    assert!(
+        !marker.with_extension("0").exists(),
+        "per-block marker file processed.0 should not exist"
+    );
+    assert!(
+        !marker.with_extension("1").exists(),
+        "per-block marker file processed.1 should not exist"
+    );
+}
