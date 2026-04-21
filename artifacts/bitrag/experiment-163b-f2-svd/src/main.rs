@@ -82,10 +82,15 @@ fn build_leaves(chars: &[char]) -> Vec<Bitmap> {
 //   pivot_cols, dep_masks (零行を生んだ U の行 = leaf F2-dependency)
 struct SmithF2 {
     rank: usize,
-    basis: Vec<Bitmap>,
-    u_basis: Vec<u8>,
-    pivot_cols: Vec<usize>,
-    dep_masks: Vec<u8>, // XOR(leaves in mask) = 0 な原 leaf 部分集合
+    basis: Vec<Bitmap>,             // 行 RREF (rank 行, V bit) — 行操作後
+    u_basis: Vec<u8>,               // U の rank 行に対応 (NSEG=8 → u8)
+    pivot_cols: Vec<usize>,         // basis[k] の先頭 1 が立つ原列 index
+    dep_masks: Vec<u8>,             // XOR(leaves in mask) = 0 な原 leaf 部分集合
+    // ── V 側 (列操作) を明示的に追跡 ──────────────────────────────
+    // V = Permutation P  ・ (col_xor_ops を順に適用した GF(2) 上の上三角行列)
+    // P: pivot_cols[k] ↔ k のスワップ列 (k = 0 .. rank-1)
+    // col_xor_ops[i] = (dst, src): 「列 dst ← 列 dst XOR 列 src」 (dst > src のみ)
+    col_xor_ops: Vec<(usize, usize)>,
 }
 
 fn smith_f2(leaves: &[Bitmap]) -> SmithF2 {
@@ -119,10 +124,81 @@ fn smith_f2(leaves: &[Bitmap]) -> SmithF2 {
             }
         }
     }
-    SmithF2 {
-        rank: basis.len(),
-        basis, u_basis, pivot_cols, dep_masks,
+
+    let rank = basis.len();
+
+    // ── 行側 back-substitution: 完全 RREF にする ──────────────
+    // basis[prev] の pivot_cols[k] (k > prev) のビットを消す
+    for k in (0..rank).rev() {
+        let bk = basis[k];
+        let uk = u_basis[k];
+        let pc = pivot_cols[k];
+        for prev in 0..k {
+            if test_bit(&basis[prev], pc) {
+                xor_into(&mut basis[prev], &bk);
+                u_basis[prev] ^= uk;
+            }
+        }
     }
+    // この時点で basis[k] は pivot_cols[k] にのみ 1 を持ち、他 pivot_cols[j]
+    // (j ≠ k) では 0。pivot 集合外の列には自由に 1 が立っている。
+
+    // ── 列側 V を構成: pivot_cols[k] を列 k に並べ替え (P) →
+    //                  非 pivot 列の 1 を XOR で消す (上三角列演算) ──
+    // P は pivot_cols 自体が記述。col_xor_ops は dst=非pivot, src=pivot k:
+    //   "col_dst ← col_dst XOR col_pivot_cols[k]" を行うと dst の k 行目が消える
+    let mut col_xor_ops: Vec<(usize, usize)> = Vec::new();
+    let pivot_set: std::collections::BTreeSet<usize> =
+        pivot_cols.iter().copied().collect();
+    for k in 0..rank {
+        let bk = &basis[k]; // 行 k は pivot_cols[k] 以外の pivot 列ではすでに 0
+        let pc_k = pivot_cols[k];
+        for w in 0..WORDS {
+            let mut word = bk[w];
+            while word != 0 {
+                let bit = word.trailing_zeros() as usize;
+                let col = w * 64 + bit;
+                word &= word - 1;
+                if col != pc_k && !pivot_set.contains(&col) {
+                    col_xor_ops.push((col, pc_k));
+                }
+            }
+        }
+    }
+
+    SmithF2 {
+        rank,
+        basis, u_basis, pivot_cols, dep_masks,
+        col_xor_ops,
+    }
+}
+
+// 列操作 V を basis 行列に適用して、結果が真の対角形 D = [I_rank | 0] と
+// なることを直接確認する。
+//   入力: basis (rank 行, V bit) — RREF 済み
+//          pivot_cols, col_xor_ops
+//   出力: 全ての行 k で、列 pivot_cols[k] に 1 のみが立っていれば true
+fn verify_diagonal_form(smith: &SmithF2) -> bool {
+    let mut m: Vec<Bitmap> = smith.basis.clone();
+    // 列 XOR を適用 (basis 行に対して "列 dst ← 列 dst XOR 列 src" は
+    // 各行で bit_dst ^= bit_src を意味する)
+    for &(dst, src) in &smith.col_xor_ops {
+        for row in &mut m {
+            let s = (row[src >> 6] >> (src & 63)) & 1;
+            if s == 1 {
+                row[dst >> 6] ^= 1u64 << (dst & 63);
+            }
+        }
+    }
+    // 各行 k は pivot_cols[k] にのみ 1 (= 列順 swap 後 D の k 番目対角)
+    for k in 0..smith.rank {
+        let pc = smith.pivot_cols[k];
+        for w in 0..WORDS {
+            let mask_pc = if w == pc / 64 { 1u64 << (pc & 63) } else { 0u64 };
+            if m[k][w] != mask_pc { return false; }
+        }
+    }
+    true
 }
 
 // ── 検証: U·A = D·V^T のうち、ここでは U_basis · A == basis を確認 ─────
@@ -221,13 +297,18 @@ fn run_corpus(label: &str, text: &str) {
     println!("  leaves popcount = {:?}", pop);
 
     let smith = smith_f2(&leaves);
-    let ok = verify_smith(&leaves, &smith);
-    println!("\n─── F2 row reduction (word-parallel u64 XOR) ───");
+    let ok_left = verify_smith(&leaves, &smith);
+    let ok_diag = verify_diagonal_form(&smith);
+    println!("\n─── F2 row reduction (word-parallel u64 XOR) + 列操作 V ───");
     println!("  rank(A) = {}   (NSEG = {})", smith.rank, NSEG);
     println!("  Smith D 対角: rank 個の 1 + {} 個の 0  →  pop(D) = {} = rank(A) ✓",
         NSEG - smith.rank, smith.rank);
-    println!("  検証: U_basis · leaves == basis  かつ  零行 dep の XOR == 0  →  {}",
-        if ok { "✓" } else { "✗" });
+    println!("  V = (列順 swap pivot_cols → 0..rank) ・ ({} 個の 列 XOR op)",
+        smith.col_xor_ops.len());
+    println!("  検証 1 (左側 U): U_basis · leaves == basis  かつ  零行 dep の XOR == 0  →  {}",
+        if ok_left { "✓" } else { "✗" });
+    println!("  検証 2 (右側 V): V を basis に適用 → 各行 k は pivot_cols[k] にのみ 1  →  {}",
+        if ok_diag { "✓" } else { "✗" });
 
     println!("\n─── Atomic basis B_k (rank={} 個, V={}-bit) ───", smith.rank, V);
     println!("    {:>3} │ {:>9} │ {:>13} │ {:>10} │ U_k (XOR mask over original leaves)",
@@ -317,8 +398,45 @@ fn run_corpus(label: &str, text: &str) {
     }
 }
 
+// ── 小さな手作り行列で Smith 標準形の不変量を確認 ─────────────────
+// テスト行列 (NSEG=8 の枠を流用、列はビット 0..15 のみ使用):
+//   leaf0 = 0b0000_0000_0000_1111   (cols 0..3)
+//   leaf1 = 0b0000_0000_0011_0000   (cols 4..5)
+//   leaf2 = leaf0 XOR leaf1 = 0b0000_0000_0011_1111   (rank-deficient!)
+//   leaf3 = 0b0000_0001_0000_0000   (col 8)
+//   leaf4..7 = 0   (空)
+// 期待: rank=3, dep_masks に 0b0000_0111 (= leaves {0,1,2}) を含む
+fn smith_self_test() {
+    let mut leaves: Vec<Bitmap> = vec![[0u64; WORDS]; NSEG];
+    leaves[0][0] = 0b0000_1111;
+    leaves[1][0] = 0b0011_0000;
+    leaves[2][0] = leaves[0][0] ^ leaves[1][0];
+    leaves[3][0] = 1u64 << 8;
+
+    let smith = smith_f2(&leaves);
+    let ok_left = verify_smith(&leaves, &smith);
+    let ok_diag = verify_diagonal_form(&smith);
+
+    println!("\n─── Smith 標準形 self-test (手作り 8×V 行列, 既知 rank=3, dep=leaves{{0,1,2}}) ───");
+    println!("  rank = {} (期待 3)  →  {}", smith.rank,
+        if smith.rank == 3 { "✓" } else { "✗" });
+    println!("  pivot_cols = {:?}", smith.pivot_cols);
+    println!("  u_basis (各 basis を作る原 leaf XOR mask) = {:?}",
+        smith.u_basis.iter().map(|m| format!("0x{:02x}", m)).collect::<Vec<_>>());
+    let dep_ok = smith.dep_masks.iter().any(|&m| m == 0b0000_0111);
+    println!("  dep_masks = {:?}  → leaves{{0,1,2}} 含む: {}",
+        smith.dep_masks.iter().map(|m| format!("0x{:02x}", m)).collect::<Vec<_>>(),
+        if dep_ok { "✓" } else { "✗" });
+    println!("  検証 1 (U·leaves=basis, 零行 XOR=0): {}", if ok_left { "✓" } else { "✗" });
+    println!("  検証 2 (V を basis に適用 → 真の対角): {}", if ok_diag { "✓" } else { "✗" });
+    assert_eq!(smith.rank, 3, "self-test rank ≠ 3");
+    assert!(dep_ok, "self-test dep_mask に leaves{{0,1,2}} が無い");
+    assert!(ok_left && ok_diag, "self-test 検証失敗");
+}
+
 fn main() {
     println!("=== E163b-OUT-START F2 Smith Normal Form (GF(2) 上 SVD) ===\n");
+    smith_self_test();
     println!("  Config: N={} WORDS={} V={} NSEG={}", N, WORDS, V, NSEG);
     println!("  全演算: u64 word-parallel XOR/AND, u8 mask, usize index (整数のみ)");
     println!("  Smith 形式: A = U·D·V^T, D は対角 (rank 個の 1)");
