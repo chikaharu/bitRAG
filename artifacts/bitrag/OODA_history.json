@@ -1,1 +1,38 @@
-[]
+[
+  {
+    "cycle_id": "e165-c01",
+    "task_ref": "experiment-165-ooda-bootstrap",
+    "origin_task": 113,
+    "started_at": "2026-04-21T00:00:00Z",
+    "ended_at": "2026-04-21T00:05:00Z",
+    "scheduler": { "job_id": 1, "verdict": "DONE(0)" },
+    "observe": {
+      "input": "experiment-164 のクローン再走 (corpora/english_pride_prejudice.txt)",
+      "output_path": "artifacts/bitrag/experiment-165-ooda-bootstrap/results/result.txt",
+      "rustc_verdict": "n/a",
+      "anomaly": false
+    },
+    "orient": {
+      "axiom_alignment": { "A6": "PASS", "A7": "FAIL", "A8": "PASS" },
+      "regression": false,
+      "comment": "Task#113 と一致。再現性確認。"
+    },
+    "decide": {
+      "factors": ["corpus_domain", "NSEG", "d"],
+      "levels": [
+        ["rust", "law", "mixture", "english_lit"],
+        [4, 8, 16],
+        [256, 512, 1024]
+      ],
+      "array": "L4_orthogonal",
+      "futures": ["F1: bootstrap 再走のみ", "F2: NSEG=16 で A7 を再評価", "F3: 第5コーパス追加"],
+      "selected": "F1"
+    },
+    "act": {
+      "command": "qsub \"cd .../experiment-165-ooda-bootstrap && bash run.sh\"",
+      "artifacts": ["results/result.txt"],
+      "next_observe": "F2/F3 を回した時の A7 verdict 変化"
+    },
+    "next_cycle_id": "e165-c02"
+  }
+]
