@@ -24,3 +24,15 @@ id = "6fxhJ5iKz4A2nOasQlDQk"
 uri = "file://artifacts/bitrag/研究中途報告.md"
 type = "text"
 title = "研究中途報告 (Markdown)"
+
+[[outputs]]
+id = "I-SmjwVja-0v_fA9iJQ8t"
+uri = "file://artifacts/bitrag/成果物参照ランキング.md"
+type = "text"
+title = "成果物 参照回数ランキング"
+
+[[outputs]]
+id = "zD2PrTNSrEeSBXnvlHOxQ"
+uri = "file://artifacts/bitrag/研究的インパクトとブレイクスルー.md"
+type = "text"
+title = "研究的インパクトとブレイクスルー"
