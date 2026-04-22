@@ -1,4 +1,4 @@
-// E200 main.rs — SWE-bench × 6 条件コーパス driver
+// E200 main.rs — SWE-bench × 6 条件 × クエリ augment driver
 // 公理 A0: f32/f64 禁止。
 
 mod corpus;
@@ -11,7 +11,7 @@ use std::fs::{create_dir_all, File};
 use std::io::Write;
 use std::path::Path;
 
-use corpus::{build_corpus, CorpusMode, Sample};
+use corpus::{build_corpus, CorpusMode, QueryAugment, Sample};
 use eval::ConditionStats;
 use retrieval::nibble_retrieve;
 
@@ -38,11 +38,12 @@ fn run_condition(
     samples: &[Sample],
     mode: CorpusMode,
     with_query: bool,
+    aug: QueryAugment,
     out: &mut dyn Write,
 ) -> std::io::Result<ConditionStats> {
     let mut stats = ConditionStats::new();
     for q in samples {
-        let corpus = build_corpus(samples, mode, with_query, &q.id);
+        let corpus = build_corpus(samples, mode, with_query, &q.id, aug);
         if corpus.is_empty() { continue; }
         let top = nibble_retrieve(&corpus, &q.buggy, TOP_K);
         stats.update(&q.id, &top);
@@ -64,10 +65,7 @@ fn main() -> std::io::Result<()> {
                 dataset_kind = args[i + 1].clone();
                 i += 2;
             }
-            other => {
-                eprintln!("unknown arg: {}", other);
-                std::process::exit(2);
-            }
+            other => { eprintln!("unknown arg: {}", other); std::process::exit(2); }
         }
     }
 
@@ -75,29 +73,39 @@ fn main() -> std::io::Result<()> {
         "dummy" => (load_dummy_samples(), "dummy"),
         "swe_bench_lite" => {
             let path = Path::new("data/swe_bench_lite/instances.jsonl");
-            let samples = dataset::load_swe_bench_lite(path)?;
-            (samples, "swe_bench_lite")
+            (dataset::load_swe_bench_lite(path)?, "swe_bench_lite")
         }
-        other => {
-            eprintln!("unknown dataset: {}", other);
-            std::process::exit(2);
-        }
+        other => { eprintln!("unknown dataset: {}", other); std::process::exit(2); }
     };
 
     let results_dir = Path::new("results");
     create_dir_all(results_dir)?;
-    let out_path = results_dir.join(format!("{}_6conditions.tsv", label));
+    let out_path = results_dir.join(format!("{}_18conditions.tsv", label));
     let mut out = File::create(&out_path)?;
 
-    println!("# E200 6-condition retrieval (dataset={}, N={})", label, samples.len());
-    writeln!(out, "# E200 6-condition retrieval (dataset={}, N={})", label, samples.len())?;
+    println!("# E200 18-condition retrieval (dataset={}, N={})", label, samples.len());
+    writeln!(out, "# E200 18-condition retrieval (dataset={}, N={})", label, samples.len())?;
 
-    let _a0 = run_condition("A-0", &samples, CorpusMode::A, false, &mut out)?;
-    let _a1 = run_condition("A-1", &samples, CorpusMode::A, true,  &mut out)?;
-    let _b0 = run_condition("B-0", &samples, CorpusMode::B, false, &mut out)?;
-    let _b1 = run_condition("B-1", &samples, CorpusMode::B, true,  &mut out)?;
-    let _c0 = run_condition("C-0", &samples, CorpusMode::C, false, &mut out)?;
-    let _c1 = run_condition("C-1", &samples, CorpusMode::C, true,  &mut out)?;
+    // -0: query 未追加 → augment 適用に意味なし。Raw のみ 3 条件。
+    for (mode_label, mode) in [("A", CorpusMode::A), ("B", CorpusMode::B), ("C", CorpusMode::C)] {
+        let lab = format!("{}-0", mode_label);
+        let _ = run_condition(&lab, &samples, mode, false, QueryAugment::Raw, &mut out)?;
+    }
+
+    // -1: 各 mode × 5 augment = 15 条件。
+    let augs = [
+        QueryAugment::Raw,
+        QueryAugment::Not,
+        QueryAugment::Nor,
+        QueryAugment::Xnor,
+        QueryAugment::Xor,
+    ];
+    for (mode_label, mode) in [("A", CorpusMode::A), ("B", CorpusMode::B), ("C", CorpusMode::C)] {
+        for aug in augs.iter() {
+            let lab = format!("{}-1-{}", mode_label, aug.label());
+            let _ = run_condition(&lab, &samples, mode, true, *aug, &mut out)?;
+        }
+    }
 
     println!("# wrote {}", out_path.display());
     Ok(())
