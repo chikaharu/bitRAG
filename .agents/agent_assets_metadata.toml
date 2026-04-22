@@ -12,3 +12,15 @@ id = "aXZVKpxMpdizYutHH9Y7m"
 uri = "file://artifacts/bitrag/REPORT_ensemble29.md"
 type = "text"
 title = "LLM-less 勾配降下法実験レポート — ensemble29-v3 (51/56)"
+
+[[outputs]]
+id = "-hreoR5Cm-RA7By-zHQv6"
+uri = "file://.local/exports/bitrag-research-interim-report.zip"
+type = "unspecified"
+title = "bitRAG 研究中途報告 + 関連ファイル一式 (zip)"
+
+[[outputs]]
+id = "6fxhJ5iKz4A2nOasQlDQk"
+uri = "file://artifacts/bitrag/研究中途報告.md"
+type = "text"
+title = "研究中途報告 (Markdown)"
