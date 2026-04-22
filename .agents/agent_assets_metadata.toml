@@ -42,3 +42,15 @@ id = "hJ2Ll-040LYJLOSE6wxGS"
 uri = "file://artifacts/bitrag/全反証履歴.md"
 type = "text"
 title = "bitRAG 全反証履歴"
+
+[[outputs]]
+id = "TKnKp8QAfhgMOJgY-7_yJ"
+uri = "file://.local/exports/LLMless-rust-fix-proposal.zip"
+type = "unspecified"
+title = "LLMless Rust修正提案 一式 (概要+原理+実装+結果+ソース)"
+
+[[outputs]]
+id = "Zx1g58lQq1jo3vshkSyVQ"
+uri = "file://artifacts/bitrag/LLMless修正提案_概要原理実装結果.md"
+type = "text"
+title = "LLMless修正提案 サマリ・タスク対応表"
