@@ -36,3 +36,9 @@ id = "zD2PrTNSrEeSBXnvlHOxQ"
 uri = "file://artifacts/bitrag/研究的インパクトとブレイクスルー.md"
 type = "text"
 title = "研究的インパクトとブレイクスルー"
+
+[[outputs]]
+id = "hJ2Ll-040LYJLOSE6wxGS"
+uri = "file://artifacts/bitrag/全反証履歴.md"
+type = "text"
+title = "bitRAG 全反証履歴"
