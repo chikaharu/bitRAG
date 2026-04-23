@@ -225,7 +225,7 @@ fn run_case(label: &str, ndoc: usize, text: &str, out: &mut String) {
         chars.len()
     ));
 
-    let ks = [0usize, 4, 8, 12];
+    let ks: [usize; 11] = [0, 1, 2, 3, 4, 5, 7, 8, 11, 12, 15];
     let mut all: Vec<(usize, Vec<GRow>)> = Vec::new();
     for &k in &ks {
         let w = analyze_one(label, ndoc, &chars, k, out);
@@ -324,7 +324,7 @@ fn main() {
     let mut out = String::new();
     out.push_str("=== E203-OUT-START セグメント循環シフトでの『勝つ g』追跡 ===\n");
     out.push_str(&format!(
-        "設定: N_GRAM={}, V={} bit, rotate k ∈ {{0, 4, 8, 12}}, 公理 A0 遵守\n",
+        "設定: N_GRAM={}, V={} bit, rotate k ∈ {{0,1,2,3,4,5,7,8,11,12,15}} (非整数倍含む), 公理 A0 遵守\n",
         N_GRAM, V
     ));
     out.push_str(
