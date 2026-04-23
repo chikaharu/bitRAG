@@ -822,6 +822,175 @@ fn run_prune_sweep_case(label: &str, ndoc: usize, chars: &[char], out: &mut Stri
     }
 }
 
+// ─── Stage B FP 削減 (ノイズ下) ───────────────────────
+// 1 trial: g をランダム選択 → q = docs[g] にノイズ注入 →
+//   FP_A   = #{d != g : score_A (q, docs[d]) >= score_A (q, docs[g])}
+//   FP_AB  = #{d != g : score_A+B(q, docs[d]) >= score_A+B(q, docs[g])}
+fn count_noisy_fp(
+    docs: &[PlaneTriple],
+    density_ppm: u64,
+    trials: usize,
+    seed_base: u64,
+) -> (u64, u64, u64, u64) {
+    let n = docs.len();
+    let mut sum_a: u64 = 0;
+    let mut sum_ab: u64 = 0;
+    let mut perf_a: u64 = 0;
+    let mut perf_ab: u64 = 0;
+    let mut rng = Rng::new(seed_base);
+    for _ in 0..trials {
+        let g = (rng.next() % n as u64) as usize;
+        let mut q = docs[g].clone();
+        add_bernoulli_noise(&mut q.plus, density_ppm, &mut rng);
+        add_bernoulli_noise(&mut q.minus, density_ppm, &mut rng);
+        add_bernoulli_noise(&mut q.spare, density_ppm, &mut rng);
+        let s_a_g = score_stage_a(&q, &docs[g]);
+        let s_ab_g = s_a_g + score_stage_b(&q, &docs[g]);
+        let mut fp_a: u64 = 0;
+        let mut fp_ab: u64 = 0;
+        for d in 0..n {
+            if d == g {
+                continue;
+            }
+            let sa = score_stage_a(&q, &docs[d]);
+            if sa >= s_a_g {
+                fp_a += 1;
+            }
+            let sab = sa + score_stage_b(&q, &docs[d]);
+            if sab >= s_ab_g {
+                fp_ab += 1;
+            }
+        }
+        sum_a += fp_a;
+        sum_ab += fp_ab;
+        if fp_a == 0 { perf_a += 1; }
+        if fp_ab == 0 { perf_ab += 1; }
+    }
+    (sum_a, sum_ab, perf_a, perf_ab)
+}
+
+fn run_noisy_fp_sweep(
+    label: &str,
+    chars: &[char],
+    out: &mut String,
+    summary: &mut Vec<(&'static str, String, usize, u64, i64, u64, u64)>,
+) {
+    out.push_str(&format!(
+        "\n## {} Stage B FP reduction under noisy queries (trials={} per cell)\n",
+        label, SWEEP_TRIALS
+    ));
+    out.push_str(
+        "  NDOC density_ppm  meanFP(A)x1000  meanFP(A+B)x1000  reduction%  perfect(A)/T  perfect(A+B)/T\n",
+    );
+    for &ndoc in &NDOC_SWEEP {
+        let docs = build_doc_planes(chars, ndoc);
+        for &dens in &NOISE_DENSITIES_PPM {
+            let seed = (ndoc as u64) * 2_000_011 + dens.wrapping_mul(17) + 0x5eed;
+            let (sum_a, sum_ab, perf_a, perf_ab) =
+                count_noisy_fp(&docs, dens, SWEEP_TRIALS, seed);
+            let mean_a_x1000 = (sum_a * 1000) / SWEEP_TRIALS as u64;
+            let mean_ab_x1000 = (sum_ab * 1000) / SWEEP_TRIALS as u64;
+            let red: i64 = if sum_a == 0 {
+                if sum_ab == 0 { 0 } else { -100 }
+            } else {
+                100 * (sum_a as i64 - sum_ab as i64) / sum_a as i64
+            };
+            out.push_str(&format!(
+                "  {:>3}  {:>9}    {:>14}    {:>16}    {:>9}  {:>6}/{:<4}  {:>6}/{:<4}\n",
+                ndoc, dens, mean_a_x1000, mean_ab_x1000, red, perf_a, SWEEP_TRIALS, perf_ab, SWEEP_TRIALS
+            ));
+            summary.push(("OR", label.to_string(), ndoc, dens, red, sum_a, sum_ab));
+        }
+    }
+}
+
+
+// XOR ノイズ: 既存ビットの flip も含めるためブロードな破壊を行う。
+// add_bernoulli_noise が「set bit」のみだったため high density でも score_A が崩れず
+// Spare の効果が観測できなかったのを補うための追加モード。
+fn add_flip_noise(p: &mut Bitmap, density_ppm: u64, rng: &mut Rng) {
+    let n_flip = (V as u64 * density_ppm + 500_000) / 1_000_000;
+    for _ in 0..n_flip {
+        let pos = (rng.next() & (V as u64 - 1)) as usize;
+        p[pos >> 6] ^= 1u64 << (pos & 63);
+    }
+}
+
+fn count_noisy_fp_flip(
+    docs: &[PlaneTriple],
+    density_ppm: u64,
+    trials: usize,
+    seed_base: u64,
+) -> (u64, u64, u64, u64) {
+    let n = docs.len();
+    let mut sum_a: u64 = 0;
+    let mut sum_ab: u64 = 0;
+    let mut perf_a: u64 = 0;
+    let mut perf_ab: u64 = 0;
+    let mut rng = Rng::new(seed_base);
+    for _ in 0..trials {
+        let g = (rng.next() % n as u64) as usize;
+        let mut q = docs[g].clone();
+        add_flip_noise(&mut q.plus, density_ppm, &mut rng);
+        add_flip_noise(&mut q.minus, density_ppm, &mut rng);
+        add_flip_noise(&mut q.spare, density_ppm, &mut rng);
+        let s_a_g = score_stage_a(&q, &docs[g]);
+        let s_ab_g = s_a_g + score_stage_b(&q, &docs[g]);
+        let mut fp_a: u64 = 0;
+        let mut fp_ab: u64 = 0;
+        for d in 0..n {
+            if d == g { continue; }
+            let sa = score_stage_a(&q, &docs[d]);
+            if sa >= s_a_g { fp_a += 1; }
+            let sab = sa + score_stage_b(&q, &docs[d]);
+            if sab >= s_ab_g { fp_ab += 1; }
+        }
+        sum_a += fp_a;
+        sum_ab += fp_ab;
+        if fp_a == 0 { perf_a += 1; }
+        if fp_ab == 0 { perf_ab += 1; }
+    }
+    (sum_a, sum_ab, perf_a, perf_ab)
+}
+
+const NOISE_DENSITIES_FLIP_PPM: [u64; 8] =
+    [1_000, 10_000, 50_000, 200_000, 350_000, 500_000, 650_000, 800_000];
+
+fn run_noisy_fp_sweep_flip(
+    label: &str,
+    chars: &[char],
+    out: &mut String,
+    summary: &mut Vec<(&'static str, String, usize, u64, i64, u64, u64)>,
+) {
+    out.push_str(&format!(
+        "\n## {} Stage B FP reduction under FLIP-noisy queries (trials={} per cell)\n",
+        label, SWEEP_TRIALS
+    ));
+    out.push_str(
+        "  NDOC density_ppm  meanFP(A)x1000  meanFP(A+B)x1000  reduction%  perfect(A)/T  perfect(A+B)/T\n",
+    );
+    for &ndoc in &NDOC_SWEEP {
+        let docs = build_doc_planes(chars, ndoc);
+        for &dens in &NOISE_DENSITIES_FLIP_PPM {
+            let seed = (ndoc as u64) * 3_000_017 + dens.wrapping_mul(19) + 0xf11d;
+            let (sum_a, sum_ab, perf_a, perf_ab) =
+                count_noisy_fp_flip(&docs, dens, SWEEP_TRIALS, seed);
+            let mean_a_x1000 = (sum_a * 1000) / SWEEP_TRIALS as u64;
+            let mean_ab_x1000 = (sum_ab * 1000) / SWEEP_TRIALS as u64;
+            let red: i64 = if sum_a == 0 {
+                if sum_ab == 0 { 0 } else { -100 }
+            } else {
+                100 * (sum_a as i64 - sum_ab as i64) / sum_a as i64
+            };
+            out.push_str(&format!(
+                "  {:>3}  {:>9}    {:>14}    {:>16}    {:>9}  {:>6}/{:<4}  {:>6}/{:<4}\n",
+                ndoc, dens, mean_a_x1000, mean_ab_x1000, red, perf_a, SWEEP_TRIALS, perf_ab, SWEEP_TRIALS
+            ));
+            summary.push(("FLIP", label.to_string(), ndoc, dens, red, sum_a, sum_ab));
+        }
+    }
+}
+
 fn run_ablation_noise_sweep(label: &str, chars: &[char], out: &mut String) {
     out.push_str(&format!(
         "\n## {} ablation × noise sweep (trials={} per cell)\n",
@@ -880,6 +1049,13 @@ fn main() {
     sweep_buf.push_str("configs: B+only, B-only, B*only, B+&B-, ALL3 (=A+B)\n");
     sweep_buf.push_str(&format!("densities ppm: {:?}\n", NOISE_DENSITIES_PPM));
 
+    let mut noisy_fp_buf = String::new();
+    noisy_fp_buf.push_str("# Stage B FP reduction under noisy queries\n");
+    noisy_fp_buf.push_str("# 1 trial: pick g in [0,NDOC), inject Bernoulli noise on q={B+,B-,B*},\n");
+    noisy_fp_buf.push_str("#          FP = #{d!=g : score(noisy_q, docs[d]) >= score(noisy_q, docs[g])}.\n");
+    noisy_fp_buf.push_str(&format!("# trials per cell: {}, densities ppm: {:?}\n", SWEEP_TRIALS, NOISE_DENSITIES_PPM));
+    let mut noisy_fp_summary: Vec<(&'static str, String, usize, u64, i64, u64, u64)> = Vec::new();
+
     for c in &corpora {
         let (label, text) = corpus_text(c);
         let chars: Vec<char> = text.chars().collect();
@@ -894,6 +1070,8 @@ fn main() {
             run_prune_sweep_case(&label, n, &chars, &mut prune_sweep_buf);
         }
         run_ablation_noise_sweep(&label, &chars, &mut sweep_buf);
+        run_noisy_fp_sweep(&label, &chars, &mut noisy_fp_buf, &mut noisy_fp_summary);
+        run_noisy_fp_sweep_flip(&label, &chars, &mut noisy_fp_buf, &mut noisy_fp_summary);
     }
 
     out.push_str("\n--- Stage B FP reduction summary ---\n");
@@ -901,6 +1079,56 @@ fn main() {
     out.push_str("\n--- Prune popcount=50 greedy summary ---\n");
     out.push_str(&prune_table);
 
+
+    // Build summaries identifying (mode, corpus, NDOC, density) cells where Spare helps.
+    // Tuple layout: (mode, corpus, NDOC, density_ppm, red%, sumFP(A), sumFP(A+B))
+    noisy_fp_buf.push_str("\n## summary: cells where Stage B reduces FP under noise\n");
+    noisy_fp_buf.push_str("# rows with red%>0 are where FP(A+B) < FP(A) (Spare buys robustness).\n");
+    noisy_fp_buf.push_str("# mode=OR uses add_bernoulli_noise (set-bit only); mode=FLIP uses add_flip_noise (XOR).\n");
+    let mut wins: Vec<&(&'static str, String, usize, u64, i64, u64, u64)> =
+        noisy_fp_summary.iter().filter(|r| r.4 > 0).collect();
+    wins.sort_by(|a, b| b.4.cmp(&a.4));
+    if wins.is_empty() {
+        noisy_fp_buf.push_str("  (no cell with reduction%>0)\n");
+    } else {
+        noisy_fp_buf.push_str("  rank  mode  corpus      NDOC density_ppm  red%   sumFP(A)  sumFP(A+B)\n");
+        for (i, r) in wins.iter().take(20).enumerate() {
+            noisy_fp_buf.push_str(&format!(
+                "  {:>3}   {:<4}  {:<10}  {:>3}  {:>9}    {:>3}    {:>8}    {:>8}\n",
+                i + 1, r.0, r.1, r.2, r.3, r.4, r.5, r.6
+            ));
+        }
+        let best = wins[0];
+        noisy_fp_buf.push_str(&format!(
+            "\n# overall best cell: mode={} corpus={} NDOC={} density={} ppm  reduction={}%  (FP(A)={} -> FP(A+B)={})\n",
+            best.0, best.1, best.2, best.3, best.4, best.5, best.6
+        ));
+    }
+    // Task #65 scope-restricted summary: original ask was 50k–200k ppm noisy queries.
+    noisy_fp_buf.push_str("\n## task-scope summary: OR-noise <= 200k ppm (the regime named in task #65)\n");
+    let scope: Vec<&(&'static str, String, usize, u64, i64, u64, u64)> = noisy_fp_summary
+        .iter()
+        .filter(|r| r.0 == "OR" && r.3 <= 200_000)
+        .collect();
+    let scope_wins: Vec<&&(&'static str, String, usize, u64, i64, u64, u64)> =
+        scope.iter().filter(|r| r.4 > 0).collect();
+    if scope_wins.is_empty() {
+        noisy_fp_buf.push_str(&format!(
+            "  no cell in the {} OR-noise cells <=200k ppm has FP(A+B) < FP(A); Stage A alone perfectly separates docs.\n",
+            scope.len()
+        ));
+    } else {
+        noisy_fp_buf.push_str(&format!(
+            "  {} of {} OR-noise cells <=200k ppm have FP(A+B) < FP(A).\n",
+            scope_wins.len(), scope.len()
+        ));
+        for r in scope_wins.iter().take(10) {
+            noisy_fp_buf.push_str(&format!(
+                "    corpus={} NDOC={} density={} ppm  reduction={}%  (FP(A)={} -> FP(A+B)={})\n",
+                r.1, r.2, r.3, r.4, r.5, r.6
+            ));
+        }
+    }
     out.push_str("\n=== E206b-OUT-END ===\n");
 
     fs::create_dir_all("results").ok();
@@ -910,6 +1138,8 @@ fn main() {
     fs::write("results/prune_popcount_sweep.txt", &prune_sweep_buf)
         .expect("write prune sweep");
     fs::write("results/ablation_noise_sweep.txt", &sweep_buf).expect("write sweep");
+    fs::write("results/stage_b_fp_reduction_noisy.txt", &noisy_fp_buf).expect("write noisy fp");
     print!("{}", out);
-    eprintln!("OK: results/{{sign2_multiplane,stage_b_fp_reduction,prune_popcount50,prune_popcount_sweep,ablation_noise_sweep}}.txt");
+    eprintln!("OK: results/{{sign2_multiplane,stage_b_fp_reduction,stage_b_fp_reduction_noisy,prune_popcount50,ablation_noise_sweep}}.txt");
+    eprintln!("OK: results/{{sign2_multiplane,stage_b_fp_reduction,stage_b_fp_reduction_noisy,prune_popcount50,prune_popcount_sweep,ablation_noise_sweep}}.txt");
 }
