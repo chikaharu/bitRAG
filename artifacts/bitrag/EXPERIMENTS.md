@@ -40,8 +40,9 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E153 | dyadic アンサンブル (K=8) | 14/16 = **87.5%** | 15/16 = **93.8%** | `experiment-153-law/results/result.txt` |
 | E154 | 環状 dyadic (K=8) | 14/16 = **87.5%** | 15/16 = **93.8%** | `experiment-154-law/results/result.txt` |
 | E155 | 対蹠除外 dyadic (K=7, sw/2 除外) | 14/16 = **87.5%** | 16/16 = **100.0%** | README (比較表): `experiment-155-law/README.md` |
-| E155b | 対蹠置換 dyadic (K=8/9) | — *(未実行)* | — *(未実行)* | `results/` なし |
-| E156 | 相関行列解析 (診断のみ) | — *(診断実験)* | — *(診断実験)* | `results/` なし |
+| E155b-A | 対蹠置換 dyadic sw/3 (K=8) | 14/16 = **87.5%** | 16/16 = **100.0%** | `experiment-155b-law/results/result.txt` |
+| E155b-B | 対蹠置換 dyadic 2sw/5 (K=8) | 14/16 = **87.5%** | 16/16 = **100.0%** | `experiment-155b-law/results/result.txt` |
+| E156 | 相関行列解析 (k=7 独立性検証) | — *(診断のみ)* | — *(診断のみ)* | `experiment-156-law/results/result.txt` |
 | E157 | 環状木 w=2 | 15/16 = **93.8%** | 13/16 = **81.2%** | README (比較表): `experiment-157-law/README.md` |
 | E158 | ノイズ耐性評価 | — *(法律未実施)* | — *(法律未実施)* | — |
 | E159 | 環状木 w スイープ (最良: OR=w2, AND=w4) | 15/16 = **93.8%** | 14/16 = **87.5%** | README (比較表): `experiment-159-law/README.md` |
@@ -60,7 +61,8 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E153 | dyadic アンサンブル (K=8) | 16/16 = **100.0%** | 16/16 = **100.0%** | `experiment-153-github-rust/results/result.txt` |
 | E154 | 環状 dyadic (K=8) | 16/16 = **100.0%** | 16/16 = **100.0%** | `experiment-154-github-rust/results/result.txt` |
 | E155 | 対蹠除外 dyadic (K=7, sw/2 除外) | 16/16 = **100.0%** | 16/16 = **100.0%** | README (比較表): `experiment-155-github-rust/README.md` |
-| E155b | 対蹠置換 dyadic (K=8/9) | — *(未実行)* | — *(未実行)* | `results/` なし |
+| E155b-A | 対蹠置換 dyadic sw/3 (K=8) | 16/16 = **100.0%** | 16/16 = **100.0%** | `experiment-155b-github-rust/results/result.txt` |
+| E155b-B | 対蹠置換 dyadic 2sw/5 (K=8) | 16/16 = **100.0%** | 16/16 = **100.0%** | `experiment-155b-github-rust/results/result.txt` |
 | E156 | 相関行列解析 (診断のみ) | — *(診断実験)* | — *(診断実験)* | — |
 | E157 | 環状木 w=2 | 16/16 = **100.0%** | 14/16 = **87.5%** | README (比較表): `experiment-157-github-rust/README.md` |
 | E158 | ノイズ耐性評価 (1000クエリ, noise=0) | 959/1000 = **95.9%** | 975/1000 = **97.5%** | `experiment-158-github-rust/results/result.txt` ※1 |
@@ -85,7 +87,8 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E153 | dyadic アンサンブル (K=8) | 16/16 = **100.0%** | 16/16 = **100.0%** | `experiment-153-github-mixture/results/result.txt` |
 | E154 | 環状 dyadic (K=8) | 16/16 = **100.0%** | 16/16 = **100.0%** | `experiment-154-github-mixture/results/result.txt` |
 | E155 | 対蹠除外 dyadic (K=7, sw/2 除外) | 16/16 = **100.0%** | 16/16 = **100.0%** | README (比較表): `experiment-160-github-mixture/results/result.txt` 内比較欄 ※2 |
-| E155b | 対蹠置換 dyadic (K=8/9) | — *(未実行)* | — *(未実行)* | `results/` なし |
+| E155b-A | 対蹠置換 dyadic sw/3 (K=8) | 16/16 = **100.0%** | 16/16 = **100.0%** | `experiment-155b-github-mixture/results/result.txt` |
+| E155b-B | 対蹠置換 dyadic 2sw/5 (K=8) | 16/16 = **100.0%** | 16/16 = **100.0%** | `experiment-155b-github-mixture/results/result.txt` |
 | E156 | 相関行列解析 (診断のみ) | — *(Mixture 対象外)* | — *(Mixture 対象外)* | — |
 | E157 | 環状木 w=2 | 16/16 = **100.0%** | 16/16 = **100.0%** | README (比較表): `experiment-159-github-mixture/README.md` |
 | E158 | ノイズ耐性評価 | — *(Mixture 未実施)* | — *(Mixture 未実施)* | — |
