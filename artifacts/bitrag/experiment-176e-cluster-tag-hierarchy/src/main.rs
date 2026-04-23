@@ -512,7 +512,7 @@ struct NoiseRow {
 }
 
 fn eval_noise_sweep(label: &str, docs: &[Bitmap], assign: &[usize], k_clusters: usize,
-                    n_trials: usize, seed: u64) -> Vec<NoiseRow> {
+                    density_trials: &[(u64, usize)], seed: u64) -> Vec<NoiseRow> {
     let docs_ext = build_docs_ext(docs, assign, k_clusters);
     let clusters_ext = build_clusters_ext(docs, assign, k_clusters);
     let cluster_members: Vec<Vec<usize>> = (0..k_clusters)
@@ -528,14 +528,13 @@ fn eval_noise_sweep(label: &str, docs: &[Bitmap], assign: &[usize], k_clusters: 
         e[pos >> 6] |= 1u64 << (pos & 63);
         docs_flat.push(e);
     }
-    let densities_ppm: [u64; 6] = [0, 100, 1_000, 10_000, 50_000, 200_000];
     println!(
-        "  E176e × n-gram noise sweep ({}, NDOC={}, K={}, n_trials={}):",
-        label, NDOC, k_clusters, n_trials
+        "  E176e × n-gram noise sweep ({}, NDOC={}, K={}, density_trials={:?}):",
+        label, NDOC, k_clusters, density_trials
     );
-    println!("    density | added | hier-tag (s1@1 s2@1|h e2e@1 e2e@3) | hier-ng (s1@1 s2@1|h e2e@1 e2e@3) | hier-hy (s1@1 s2@1|h e2e@1 e2e@3) | flat-E176b (tag@1 ng@1 ng@3)");
-    let mut rows: Vec<NoiseRow> = Vec::with_capacity(densities_ppm.len());
-    for &dppm in &densities_ppm {
+    println!("    density | trials | added | hier-tag (s1@1 s2@1|h e2e@1 e2e@3) | hier-ng (s1@1 s2@1|h e2e@1 e2e@3) | hier-hy (s1@1 s2@1|h e2e@1 e2e@3) | flat-E176b (tag@1 ng@1 ng@3)");
+    let mut rows: Vec<NoiseRow> = Vec::with_capacity(density_trials.len());
+    for &(dppm, n_trials) in density_trials {
         let mut row = NoiseRow {
             density_ppm: dppm, added_avg: 0,
             ht_s1_at1: 0, ht_s2_at1_num: 0, ht_s2_at1_den: 0, ht_e2e_at1: 0, ht_e2e_at3: 0,
@@ -659,8 +658,8 @@ fn eval_noise_sweep(label: &str, docs: &[Bitmap], assign: &[usize], k_clusters: 
         let den_n = row.hn_s2_at1_den.max(1);
         let den_h = row.hh_s2_at1_den.max(1);
         println!(
-            "    {:>7} | {:>5} | ({:>3}/{} {:>3}/{:<3} {:>3}/{} {:>3}/{}) | ({:>3}/{} {:>3}/{:<3} {:>3}/{} {:>3}/{}) | ({:>3}/{} {:>3}/{:<3} {:>3}/{} {:>3}/{}) | ({:>3}/{} {:>3}/{} {:>3}/{})",
-            row.density_ppm, row.added_avg,
+            "    {:>7} | {:>6} | {:>5} | ({:>4}/{} {:>4}/{:<4} {:>4}/{} {:>4}/{}) | ({:>4}/{} {:>4}/{:<4} {:>4}/{} {:>4}/{}) | ({:>4}/{} {:>4}/{:<4} {:>4}/{} {:>4}/{}) | ({:>4}/{} {:>4}/{} {:>4}/{})",
+            row.density_ppm, nt, row.added_avg,
             row.ht_s1_at1, nt, row.ht_s2_at1_num, den_t, row.ht_e2e_at1, nt, row.ht_e2e_at3, nt,
             row.hn_s1_at1, nt, row.hn_s2_at1_num, den_n, row.hn_e2e_at1, nt, row.hn_e2e_at3, nt,
             row.hh_s1_at1, nt, row.hh_s2_at1_num, den_h, row.hh_e2e_at1, nt, row.hh_e2e_at3, nt,
@@ -969,9 +968,20 @@ fn run_corpus(label: &str, text: &str) {
     println!("    flat ngram-only top-3          : {}/{} ({}%)",
              flat_ng_t3, NDOC, flat_ng_t3 * 100 / NDOC as u64);
 
-    // 4.5 ノイズ耐性 sweep (新規, vs E176b 同 density)
-    println!("\n─── Stage E: n-gram noise sweep (vs E176b 同 density, n_trials=500) ───");
-    let noise_rows = eval_noise_sweep(label, &docs, &assign, k_clusters, 500, 0xa176_e_001);
+    // 4.5 ノイズ耐性 sweep (Task #54: 200k ppm までは 500 trial, 500k/1M ppm は 5000 trial で
+    //     hier-hybrid vs hier-ngram の数 trial 差を統計的に分離する)
+    println!("\n─── Stage E: n-gram noise sweep (Task #54 high-noise stress: 0..1M ppm, 500/5000 trials) ───");
+    let density_trials: [(u64, usize); 8] = [
+        (0,         500),
+        (100,       500),
+        (1_000,     500),
+        (10_000,    500),
+        (50_000,    500),
+        (200_000,   500),
+        (500_000,  5000),
+        (1_000_000, 5000),
+    ];
+    let noise_rows = eval_noise_sweep(label, &docs, &assign, k_clusters, &density_trials, 0xa176_e_001);
     let _ = noise_rows;
 
     // 4.6 Task 55: realistic upstream tag-classifier noise sweep

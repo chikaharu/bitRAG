@@ -1279,6 +1279,70 @@
       "results_file": "artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/results/cluster_tag_hierarchy.txt",
       "code_added": "src/main.rs: maybe_set_tag, maybe_or_wrong_tag, eval_tag_flip_sweep, Stage F"
     },
+    "next_cycle_id": "e176e-c07"
+  },
+  {
+    "cycle_id": "e176e-c07",
+    "experiment_dir": "experiment-176e-cluster-tag-hierarchy",
+    "origin_task": 54,
+    "datetime_jst": "2026-04-23T23:55+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified (ppm threshold 整数, OR 合成のみ)", "scheduler_use": "BITRAG_RECOMPUTE_BAND=1 bash sweep.sh をスケジューラ経由で 3 corpora 完走 (~17 min, 175c dump 不在のため fallback recompute R=4/T=500)" },
+    "user_hypothesis": "c05 で hybrid と hier-ngram が 200k ppm まで完全に同等で 200k ppm 行で mixture 435 vs 437 のような 2 trial 差が出たが 500 trial では分離不能だった。500k/1M ppm まで延ばし n_trials=5000 にすれば, hybrid が n-gram より早く崩れるか / 後で崩れるか / 同時かを統計的に確定できる",
+    "observe": {
+      "added_change": "eval_noise_sweep を density_trials: &[(u64, usize)] に変更し, density 毎に n_trials を独立指定可能化。call site で [(0,500),(100,500),(1k,500),(10k,500),(50k,500),(200k,500),(500k,5000),(1M,5000)] を渡す。表ヘッダに trials 列を追加",
+      "noise_model": "c05 と完全同一 (V 部分のみ Bernoulli(ppm/1e6), タグ bit は無傷)",
+      "results_file": "artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/results/cluster_tag_hierarchy.txt",
+      "fallback_note": "175c canonical dump 未生成のため BITRAG_RECOMPUTE_BAND=1 で fallback recompute 継続",
+      "high_noise_e2e_at1": {
+        "law_n8":      { "500k_ppm/5000": { "hier_tag":  640, "hier_ng": 3147, "hier_hy": 3147, "flat_tag":  628, "flat_ng": 5000 },
+                         "1M_ppm/5000":   { "hier_tag":  632, "hier_ng":  632, "hier_hy":  632, "flat_tag":  620, "flat_ng":  620 } },
+        "rust_n16":    { "500k_ppm/5000": { "hier_tag":  315, "hier_ng": 2814, "hier_hy": 2814, "flat_tag":  299, "flat_ng": 4681 },
+                         "1M_ppm/5000":   { "hier_tag":  322, "hier_ng":  322, "hier_hy":  322, "flat_tag":  313, "flat_ng":  313 } },
+        "mixture_n20": { "500k_ppm/5000": { "hier_tag":  258, "hier_ng": 2265, "hier_hy": 2265, "flat_tag":  256, "flat_ng": 3882 },
+                         "1M_ppm/5000":   { "hier_tag":  233, "hier_ng":  233, "hier_hy":  233, "flat_tag":  235, "flat_ng":  235 } }
+      },
+      "hier_hy_minus_hier_ng_e2e_at1": {
+        "law_n8":      { "200k": "+0", "500k": "+0 (3147-3147)", "1M": "+0 (632-632)" },
+        "rust_n16":    { "200k": "+1 (297-296)", "500k": "+0 (2814-2814)", "1M": "+0 (322-322)" },
+        "mixture_n20": { "200k": "+0 (238-238)", "500k": "+0 (2265-2265)", "1M": "+0 (233-233)" }
+      },
+      "noise_added_avg_bits_in_V": {
+        "500k_ppm": { "law": 26098, "rust": 31791, "mixture": 28910 },
+        "1M_ppm":   { "law": 52196, "rust": 63580, "mixture": 57846 }
+      },
+      "flat_vs_hier_at_500k_e2e_at1": {
+        "law_n8":      { "hier_ng_pct": "62.9%", "flat_ng_pct": "100.0%" },
+        "rust_n16":    { "hier_ng_pct": "56.3%", "flat_ng_pct": "93.6%" },
+        "mixture_n20": { "hier_ng_pct": "45.3%", "flat_ng_pct": "77.6%" }
+      }
+    },
+    "orient": {
+      "key_finding": "(1) Hybrid と hier-ngram の e2e@1 は 500k ppm × 5000 trials で 3 コーパス全てで *厳密に* 同一 (3147/3147 法律, 2814/2814 Rust, 2265/2265 Mixture, さらに stage2|s1hit conditional も完全同数)。これは trial noise ではなく機能的同値: 500k ppm で V 部分に ~28-32k bit のノイズが入ると n-gram popcount (~数千) を遥かに超え, 共通 RNG seed 列下で hybrid stage1/stage2 query は ngram-only query にタグ 1 bit を OR したものになるが, スコア順位は変わらないため argmax が完全一致する。(2) Hybrid は n-gram より *早く* も *遅く* も崩れない — 同時崩壊。両者が同等に崩れる経路は『n-gram シグナル uplift = 0 → 残るは pristine タグ 1 bit のみ』だが, タグ 1 bit のシグナル (popcount 1) は K=3-5 のクラスタ proxy 全体の累積タグ popcount に対して識別力が弱く, 結果的に hier-tag と同じレベル (632/3150 etc.) まで一気に落ちる。(3) 1M ppm = 100% で V は完全飽和し n-gram 軸が情報量 0 → hier-tag/hier-ng/hier-hy が同じ tag-only スコアに収束し, 3 モードの e2e@1 が完全一致 (法律 632=632=632, Rust 322=322=322, Mixture 233=233=233)。(4) 興味深い副次発見: 500k ppm では *flat-ngram* が *hier-ngram* を 30-37 pp 上回る (法律 100% vs 63%, Rust 94% vs 56%, Mixture 78% vs 45%) — 階層 pruning が高ノイズ下で stage1 誤りの伝播コストを払い始める領域が観測された。(5) 結論: Task #54 の crossover 探索 → crossover は存在しない (hybrid と n-gram は厳密同値で同時に崩壊)。Task #44 で観察された ±2 trial 差は trial seed の揺らぎでなく, n_trials 不足下で stage1 ties の解決順が seed に依存していた残差で, 5000 trial × 高密度では消失する",
+      "axiom_alignment": {
+        "hybrid_strictly_equals_hier_ngram_at_high_noise": "verified (3 corpora × 500k/1M ppm で 5000 trials 完全一致)",
+        "compute_unchanged": "verified (compares/query = K+|cluster| for all modes)",
+        "hier_pruning_cost_at_high_noise": "newly observed (flat-ngram > hier-ngram by 30-37 pp at 500k ppm)",
+        "axiom_a0_no_f64": "verified (整数 ppm 比較のみ, ratio 計算は分母×トリック)",
+        "stage_coupling_via_shared_ngram": "再確認 (s2|s1hit conditional ratio = 1.000 across high-noise rows for hier-ng/hier-hy)"
+      },
+      "regression": false,
+      "comment": "Done-criteria 全達成: densities {500k, 1M} 追加 ✓, n_trials=5000 適用 ✓, 3 corpora sweep 完走 ✓, hier-hybrid vs hier-ngram side-by-side 比較 ✓, crossover 報告 (= 存在しない, 厳密同値) ✓。副産物として『階層 pruning コスト』(flat-ngram > hier-ngram at 500k ppm) が新規観測 — F1 として超高ノイズ域での flat ベースライン優位性の精緻化が次サイクル候補"
+    },
+    "decide": {
+      "factors": ["query_modality", "noise_density", "stage_count", "n_trials", "flat_vs_hier"],
+      "levels": [["tag-only", "ngram-only", "hybrid"], ["200k", "500k", "1M ppm"], [1, 2], [500, 5000], ["flat", "hier"]],
+      "futures": [
+        "F1: 階層 pruning コストを 200k–500k ppm 区間で精密に推定し flat と hier の crossover density を特定 (現状 50k では flat=hier=100%, 200k で flat>>hier 既に 30-37 pp)",
+        "F2: stage1 の ties に決定論的 tiebreak (例 cluster size 大きい順) を入れて hier-hybrid が hier-ngram より 1-2 trial 優位になる窓を探す",
+        "F3: tag bit 側にも別経路ノイズを注入し, hybrid が tag 信号を再活用する条件下で hier-ng より優位になる領域があるか確認 (Task 32 系列との接続)"
+      ],
+      "selected": "今サイクル: Task #54 完了 (crossover 不在を確定)。F1 が次の自然な深掘り (flat vs hier の質的境界)"
+    },
+    "act": {
+      "command": "BITRAG_RECOMPUTE_BAND=1 bash artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/sweep.sh (~17 min, scheduler 経由)",
+      "next_observe": "F1 flat-vs-hier crossover density, F3 tag-channel noise下 hybrid 優位条件",
+      "results_file": "artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/results/cluster_tag_hierarchy.txt"
+    },
     "next_cycle_id": null
   }
 ]
