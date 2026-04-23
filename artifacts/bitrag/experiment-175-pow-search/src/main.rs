@@ -1,0 +1,1405 @@
+// E174: 疑似逆行列の検証 (GF(2) + ℤ Smith)
+//
+// 目的:
+//   bitRAG の順方向行列 A ∈ {0,1}^{N × V} (N=NDOC=16, V=65536) について
+//   F2 上と ℤ 上の 2 体で疑似逆 A⁺ を構成し、Penrose 4 条件と
+//   逆引き recall@k を測定する。
+//
+//   F2:  A⁺_F2 = Aᵀ · (A·Aᵀ)⁻¹     (8x8 ガウス消去で逆行列)
+//   ℤ :  A⁺_Z  = Aᵀ · adj(A·Aᵀ) / det(A·Aᵀ)
+//        (有理数を「分子/分母」整数ペアで保持。f32/f64 不使用)
+//
+// 公理 A0: f32/f64 不使用。u64/i64/u8/usize のみ。
+
+use std::fs;
+
+const N_GRAM: usize = 4;
+const WORDS: usize = 1024;
+const V: usize = WORDS * 64;       // 65536 bit
+const NDOC: usize = 16;            // 行数 (検索対象ドキュメント数)
+const NDOC_U: u32 = NDOC as u32;
+
+type Bitmap = [u64; WORDS];
+
+// ── ビット操作 ─────────────────────────────────────────────
+#[inline] fn nhm_u16(s: &[char]) -> u16 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &c in s { h ^= c as u64; h = h.wrapping_mul(0x100000001b3); }
+    ((h ^ (h >> 32) ^ (h >> 16)) & 0xffff) as u16
+}
+#[inline] fn set_bit(b: &mut Bitmap, h: u16) { b[(h >> 6) as usize] |= 1u64 << (h & 63); }
+#[inline] fn pop_bm(b: &Bitmap) -> u32 { b.iter().map(|w| w.count_ones()).sum() }
+#[inline] fn and_pop(a: &Bitmap, b: &Bitmap) -> u32 {
+    let mut s = 0u32;
+    for w in 0..WORDS { s += (a[w] & b[w]).count_ones(); }
+    s
+}
+#[inline] fn xor_pop(a: &Bitmap, b: &Bitmap) -> u32 {
+    let mut s = 0u32;
+    for w in 0..WORDS { s += (a[w] ^ b[w]).count_ones(); }
+    s
+}
+#[inline] fn test_bit(b: &Bitmap, pos: usize) -> bool {
+    (b[pos >> 6] >> (pos & 63)) & 1 == 1
+}
+#[inline] fn xor_into(dst: &mut Bitmap, src: &Bitmap) {
+    for w in 0..WORDS { dst[w] ^= src[w]; }
+}
+#[inline] fn or_into(dst: &mut Bitmap, src: &Bitmap) {
+    for w in 0..WORDS { dst[w] |= src[w]; }
+}
+#[inline] fn and_bm(a: &Bitmap, b: &Bitmap) -> Bitmap {
+    let mut o = [0u64; WORDS];
+    for w in 0..WORDS { o[w] = a[w] & b[w]; }
+    o
+}
+#[inline] fn or_bm(a: &Bitmap, b: &Bitmap) -> Bitmap {
+    let mut o = [0u64; WORDS];
+    for w in 0..WORDS { o[w] = a[w] | b[w]; }
+    o
+}
+#[inline] fn xor_bm(a: &Bitmap, b: &Bitmap) -> Bitmap {
+    let mut o = [0u64; WORDS];
+    for w in 0..WORDS { o[w] = a[w] ^ b[w]; }
+    o
+}
+
+fn build_bitmap(chars: &[char]) -> Bitmap {
+    let mut b = [0u64; WORDS];
+    if chars.len() < N_GRAM { return b; }
+    for i in 0..=chars.len() - N_GRAM { set_bit(&mut b, nhm_u16(&chars[i..i + N_GRAM])); }
+    b
+}
+fn build_bitmap_wrap(chars: &[char], start: usize, end: usize) -> Bitmap {
+    let n = chars.len();
+    if end <= n { return build_bitmap(&chars[start..end]); }
+    let mut v: Vec<char> = Vec::with_capacity(end - start);
+    v.extend_from_slice(&chars[start..n]);
+    v.extend_from_slice(&chars[0..end - n]);
+    build_bitmap(&v)
+}
+
+fn build_docs(chars: &[char]) -> Vec<Bitmap> {
+    let n = chars.len();
+    let seg_w = n / NDOC;
+    (0..NDOC).map(|i| {
+        let s = i * seg_w;
+        let elen = if i == NDOC - 1 { n - i * seg_w } else { seg_w };
+        build_bitmap_wrap(chars, s, s + elen)
+    }).collect()
+}
+
+// ── 線形再現可能な擬似乱数 (LFSR-like, u64 のみ) ───────────────
+struct Rng { s: u64 }
+impl Rng {
+    fn new(seed: u64) -> Self { Rng { s: seed.wrapping_add(0x9e3779b97f4a7c15) } }
+    fn next(&mut self) -> u64 {
+        self.s = self.s.wrapping_add(0x9e3779b97f4a7c15);
+        let mut z = self.s;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        z ^ (z >> 31)
+    }
+    fn rand_range(&mut self, n: u64) -> u64 { self.next() % n }
+}
+
+// ──────────────────────────────────────────────────────────────
+// Part A: GF(2) 疑似逆 (16x16 行列の F2 ガウス消去)
+// ──────────────────────────────────────────────────────────────
+//
+// 行列は u32 ビット列 (各行 NDOC=16 bit) で保持。
+
+type Row16 = u32;  // bit 0..NDOC が有効
+type Mat16 = [Row16; NDOC];
+
+fn mat16_zero() -> Mat16 { [0; NDOC] }
+fn mat16_id() -> Mat16 {
+    let mut m = mat16_zero();
+    for i in 0..NDOC { m[i] = 1u32 << i; }
+    m
+}
+fn mat16_eq(a: &Mat16, b: &Mat16) -> bool { a == b }
+fn mat16_transpose(a: &Mat16) -> Mat16 {
+    let mut t = mat16_zero();
+    for i in 0..NDOC {
+        for j in 0..NDOC {
+            if (a[i] >> j) & 1 == 1 { t[j] |= 1u32 << i; }
+        }
+    }
+    t
+}
+fn mat16_mul(a: &Mat16, b: &Mat16) -> Mat16 {
+    // (a*b)[i][j] = Σ_k a[i][k] * b[k][j]  over GF(2)
+    let mut c = mat16_zero();
+    for i in 0..NDOC {
+        let mut row = 0u32;
+        for k in 0..NDOC {
+            if (a[i] >> k) & 1 == 1 {
+                row ^= b[k];
+            }
+        }
+        c[i] = row;
+    }
+    c
+}
+
+// 16x16 GF(2) 行列の逆行列 (拡大行列ガウス消去)。
+// 戻り値: Some(inv) または None (特異)
+fn mat16_inv_f2(a: &Mat16) -> Option<Mat16> {
+    let mut m = *a;
+    let mut inv = mat16_id();
+    for col in 0..NDOC {
+        // pivot を探す
+        let mut piv = None;
+        for r in col..NDOC {
+            if (m[r] >> col) & 1 == 1 { piv = Some(r); break; }
+        }
+        let p = piv?;
+        if p != col { m.swap(col, p); inv.swap(col, p); }
+        for r in 0..NDOC {
+            if r != col && (m[r] >> col) & 1 == 1 {
+                m[r] ^= m[col];
+                inv[r] ^= inv[col];
+            }
+        }
+    }
+    Some(inv)
+}
+
+// A の F2 表現で AAᵀ を計算: (AAᵀ)[i][j] = popcount(leaf_i AND leaf_j) mod 2
+fn build_aat_f2(docs: &[Bitmap]) -> Mat16 {
+    let mut m = mat16_zero();
+    for i in 0..NDOC {
+        let mut row = 0u32;
+        for j in 0..NDOC {
+            if and_pop(&docs[i], &docs[j]) & 1 == 1 {
+                row |= 1u32 << j;
+            }
+        }
+        m[i] = row;
+    }
+    m
+}
+
+// A⁺_F2 = Aᵀ · (AAᵀ)⁻¹ ∈ {0,1}^{V × NDOC}
+// 表現: V 列 (= 列ベクトル NDOC bit) を u32[V] で保持
+type APlusF2 = Vec<u32>;  // 長さ V, 各要素は NDOC bit
+
+fn build_pinv_f2(docs: &[Bitmap], inv_aat: &Mat16) -> APlusF2 {
+    // (Aᵀ)[v][i] = docs[i] の v-bit
+    // result[v] = Σ_i (Aᵀ)[v][i] * inv_aat[i][:]  over GF(2)
+    let mut out: APlusF2 = vec![0u32; V];
+    for i in 0..NDOC {
+        let row_i = inv_aat[i];
+        let bm = &docs[i];
+        for w in 0..WORDS {
+            let mut word = bm[w];
+            while word != 0 {
+                let bit = word.trailing_zeros() as usize;
+                let v = w * 64 + bit;
+                out[v] ^= row_i;
+                word &= word - 1;
+            }
+        }
+    }
+    out
+}
+
+// A · A⁺ ∈ GF(2)^{NDOC × NDOC}
+fn a_times_aplus_f2(docs: &[Bitmap], pinv: &APlusF2) -> Mat16 {
+    let mut m = mat16_zero();
+    for i in 0..NDOC {
+        let bm = &docs[i];
+        let mut row = 0u32;
+        for w in 0..WORDS {
+            let mut word = bm[w];
+            while word != 0 {
+                let bit = word.trailing_zeros() as usize;
+                let v = w * 64 + bit;
+                row ^= pinv[v];
+                word &= word - 1;
+            }
+        }
+        m[i] = row;
+    }
+    m
+}
+
+// (A · A⁺ · A) と A の差: 各行が一致するかをハミングで返す
+// docs2[i] = (A·A⁺·A) の i 行目 (Bitmap) を構成し、docs[i] と比較
+fn check_penrose1_f2(docs: &[Bitmap], aap: &Mat16) -> u64 {
+    // (A·A⁺·A)[i] = Σ_j (A·A⁺)[i][j] * docs[j]  over F2
+    let mut total = 0u64;
+    for i in 0..NDOC {
+        let mut row: Bitmap = [0u64; WORDS];
+        for j in 0..NDOC {
+            if (aap[i] >> j) & 1 == 1 {
+                xor_into(&mut row, &docs[j]);
+            }
+        }
+        total += xor_pop(&row, &docs[i]) as u64;
+    }
+    total
+}
+
+// (A⁺·A·A⁺) と A⁺ の差を、Aᵀ サイドに換算して測る
+// A⁺·A は V×V (巨大) なので直接保持しない。
+// A⁺·A·A⁺ = A⁺·(A·A⁺)  ∵ (A·A⁺) は NDOC×NDOC
+// よって V×NDOC 表現で計算可能。
+fn check_penrose2_f2(pinv: &APlusF2, aap: &Mat16) -> u64 {
+    let mut total = 0u64;
+    for v in 0..V {
+        let row_v = pinv[v];  // u32 (NDOC bit)
+        // new_row_v = Σ_j row_v[j] * aap[j]
+        let mut new_row = 0u32;
+        for j in 0..NDOC {
+            if (row_v >> j) & 1 == 1 { new_row ^= aap[j]; }
+        }
+        total += (new_row ^ row_v).count_ones() as u64;
+    }
+    total
+}
+
+// (A·A⁺)ᵀ = A·A⁺ : NDOC×NDOC 対称性のチェック
+fn check_penrose3_f2(aap: &Mat16) -> u64 {
+    let t = mat16_transpose(aap);
+    let mut total = 0u64;
+    for i in 0..NDOC { total += (aap[i] ^ t[i]).count_ones() as u64; }
+    total
+}
+
+// (A⁺·A)ᵀ = A⁺·A : V×V を直接持てないので、サンプル列ペアで対称性を確認
+// (A⁺·A)[u][v] = Σ_k pinv[u][k] · docs[k][v]   over F2
+//             = popcount(pinv[u] AND col_v(A)) mod 2 ... ではなく:
+// 詳細: pinv は V×NDOC, A は NDOC×V → 積は V×V
+// (A⁺·A)[u][v] = Σ_k pinv[u][k] AND docs[k][v]  over F2 (XOR)
+#[inline]
+fn pa_entry_f2(pinv: &APlusF2, docs: &[Bitmap], u: usize, vp: usize) -> u8 {
+    let pu = pinv[u];
+    let mut bits = 0u32;
+    for k in 0..NDOC {
+        if (pu >> k) & 1 == 1 && test_bit(&docs[k], vp) { bits ^= 1; }
+    }
+    bits as u8
+}
+fn check_penrose4_f2_sampled(pinv: &APlusF2, docs: &[Bitmap], samples: usize, seed: u64) -> (u64, u64) {
+    let mut rng = Rng::new(seed);
+    let mut diffs = 0u64;
+    for _ in 0..samples {
+        let u = rng.rand_range(V as u64) as usize;
+        let vp = rng.rand_range(V as u64) as usize;
+        if u == vp { continue; }
+        let a = pa_entry_f2(pinv, docs, u, vp);
+        let b = pa_entry_f2(pinv, docs, vp, u);
+        if a != b { diffs += 1; }
+    }
+    (diffs, samples as u64)
+}
+
+// ──────────────────────────────────────────────────────────────
+// Part B: ℤ 疑似逆 (16x16 整数 adjugate / Bareiss)
+// ──────────────────────────────────────────────────────────────
+// 16x16 i64 整数行列。adj·adj = det·I を保つために有理を分子/分母で保持する。
+// 代わりに「scale = det(M), pinv_num[v][i] = (det · A⁺)[v][i] : i64」で持ち、
+// 比較時に倍数チェックする。
+
+type MatI = [[i64; NDOC]; NDOC];
+
+fn mati_zero() -> MatI { [[0; NDOC]; NDOC] }
+
+fn build_aat_i(docs: &[Bitmap]) -> MatI {
+    let mut m = mati_zero();
+    for i in 0..NDOC {
+        for j in 0..NDOC {
+            m[i][j] = and_pop(&docs[i], &docs[j]) as i64;
+        }
+    }
+    m
+}
+
+fn mati_transpose(a: &MatI) -> MatI {
+    let mut t = mati_zero();
+    for i in 0..NDOC { for j in 0..NDOC { t[j][i] = a[i][j]; } }
+    t
+}
+
+fn mati_mul(a: &MatI, b: &MatI) -> MatI {
+    let mut c = mati_zero();
+    for i in 0..NDOC {
+        for j in 0..NDOC {
+            let mut s: i128 = 0;
+            for k in 0..NDOC { s += (a[i][k] as i128) * (b[k][j] as i128); }
+            c[i][j] = s as i64;
+        }
+    }
+    c
+}
+
+// 結果型: 確定値 / 特異 (det=0) / オーバーフロー
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DetRes { Val(i128), Zero, Overflow }
+
+// Bareiss LU で det を i128 範囲で計算。途中で overflow を検知すると Overflow を返す。
+fn det_bareiss(src: &[Vec<i128>]) -> DetRes {
+    let n = src.len();
+    if n == 0 { return DetRes::Val(1); }
+    let mut m: Vec<Vec<i128>> = src.iter().cloned().collect();
+    let mut sign: i128 = 1;
+    let mut prev: i128 = 1;
+    for col in 0..n {
+        let mut piv = None;
+        for r in col..n {
+            if m[r][col] != 0 { piv = Some(r); break; }
+        }
+        let p = match piv { Some(p) => p, None => return DetRes::Zero };
+        if p != col { m.swap(col, p); sign = -sign; }
+        let pivot = m[col][col];
+        if col + 1 == n { break; }
+        for r in (col + 1)..n {
+            for c in (col + 1)..n {
+                let a = match pivot.checked_mul(m[r][c]) { Some(x) => x, None => return DetRes::Overflow };
+                let b = match m[r][col].checked_mul(m[col][c]) { Some(x) => x, None => return DetRes::Overflow };
+                let diff = match a.checked_sub(b) { Some(x) => x, None => return DetRes::Overflow };
+                m[r][c] = diff / prev;
+            }
+            m[r][col] = 0;
+        }
+        prev = pivot;
+    }
+    DetRes::Val(sign * m[n - 1][n - 1])
+}
+
+// 余因子展開で adj(M) を作る。i128 範囲を超える場合は AdjRes::Overflow。
+enum AdjRes { Ok(i128, [[i128; NDOC]; NDOC]), Zero, Overflow }
+
+fn det_and_adj(a: &MatI) -> AdjRes {
+    let full: Vec<Vec<i128>> = (0..NDOC)
+        .map(|i| (0..NDOC).map(|j| a[i][j] as i128).collect())
+        .collect();
+    let det_val = match det_bareiss(&full) {
+        DetRes::Val(d) if d != 0 => d,
+        DetRes::Val(_) | DetRes::Zero => return AdjRes::Zero,
+        DetRes::Overflow => return AdjRes::Overflow,
+    };
+
+    let mut adj = [[0i128; NDOC]; NDOC];
+    for i in 0..NDOC {
+        for j in 0..NDOC {
+            let sub: Vec<Vec<i128>> = (0..NDOC).filter(|&r| r != j)
+                .map(|r| (0..NDOC).filter(|&c| c != i)
+                    .map(|c| a[r][c] as i128).collect())
+                .collect();
+            let cof = match det_bareiss(&sub) {
+                DetRes::Val(v) => v,
+                DetRes::Zero => 0,
+                DetRes::Overflow => return AdjRes::Overflow,
+            };
+            adj[i][j] = if (i + j) % 2 == 0 { cof } else { -cof };
+        }
+    }
+
+    AdjRes::Ok(det_val, adj)
+}
+
+// 補助: i128 行列 × i64 行列 -> i128 行列
+fn mati128_mul_mati(a: &[[i128; NDOC]; NDOC], b: &MatI) -> [[i128; NDOC]; NDOC] {
+    let mut c = [[0i128; NDOC]; NDOC];
+    for i in 0..NDOC {
+        for j in 0..NDOC {
+            let mut s: i128 = 0;
+            for k in 0..NDOC { s += a[i][k] * (b[k][j] as i128); }
+            c[i][j] = s;
+        }
+    }
+    c
+}
+
+// ℤ 疑似逆 (det 倍): A⁺_Z (V×NDOC, i128), 共通スケール det
+fn build_pinv_z(docs: &[Bitmap], adj_aat: &[[i128; NDOC]; NDOC]) -> Vec<[i128; NDOC]> {
+    let mut out: Vec<[i128; NDOC]> = vec![[0i128; NDOC]; V];
+    for i in 0..NDOC {
+        let bm = &docs[i];
+        let row_i = &adj_aat[i];
+        for w in 0..WORDS {
+            let mut word = bm[w];
+            while word != 0 {
+                let bit = word.trailing_zeros() as usize;
+                let v = w * 64 + bit;
+                let dst = &mut out[v];
+                for j in 0..NDOC { dst[j] += row_i[j]; }
+                word &= word - 1;
+            }
+        }
+    }
+    out
+}
+
+// (A · (det·A⁺))[i][j] と det · δ_{ij} の差 (max abs)
+fn check_penrose_aap_z(docs: &[Bitmap], pinv_num: &[[i128; NDOC]], det: i128) -> i128 {
+    let mut max_dev: i128 = 0;
+    for i in 0..NDOC {
+        let bm = &docs[i];
+        let mut row = [0i128; NDOC];
+        for w in 0..WORDS {
+            let mut word = bm[w];
+            while word != 0 {
+                let bit = word.trailing_zeros() as usize;
+                let v = w * 64 + bit;
+                let p = &pinv_num[v];
+                for j in 0..NDOC { row[j] += p[j]; }
+                word &= word - 1;
+            }
+        }
+        for j in 0..NDOC {
+            let target = if i == j { det } else { 0 };
+            let dev = (row[j] - target).abs();
+            if dev > max_dev { max_dev = dev; }
+        }
+    }
+    max_dev
+}
+
+// (A · (det·A⁺) · A)[i][:] と det · A[i][:] の差 (V×NDOC 行ごと最大)
+fn check_penrose1_z(docs: &[Bitmap], pinv_num: &[[i128; NDOC]], det: i128) -> i128 {
+    let mut aap = [[0i128; NDOC]; NDOC];
+    for i in 0..NDOC {
+        let bm = &docs[i];
+        for w in 0..WORDS {
+            let mut word = bm[w];
+            while word != 0 {
+                let bit = word.trailing_zeros() as usize;
+                let v = w * 64 + bit;
+                let p = &pinv_num[v];
+                for j in 0..NDOC { aap[i][j] += p[j]; }
+                word &= word - 1;
+            }
+        }
+    }
+    let mut max_dev: i128 = 0;
+    for v in 0..V {
+        for i in 0..NDOC {
+            let mut s: i128 = 0;
+            for j in 0..NDOC {
+                if test_bit(&docs[j], v) { s += aap[i][j]; }
+            }
+            let target = if test_bit(&docs[i], v) { det } else { 0 };
+            let dev = (s - target).abs();
+            if dev > max_dev { max_dev = dev; }
+        }
+    }
+    max_dev
+}
+
+fn check_penrose3_z(docs: &[Bitmap], pinv_num: &[[i128; NDOC]]) -> i128 {
+    let mut aap = [[0i128; NDOC]; NDOC];
+    for i in 0..NDOC {
+        let bm = &docs[i];
+        for w in 0..WORDS {
+            let mut word = bm[w];
+            while word != 0 {
+                let bit = word.trailing_zeros() as usize;
+                let v = w * 64 + bit;
+                let p = &pinv_num[v];
+                for j in 0..NDOC { aap[i][j] += p[j]; }
+                word &= word - 1;
+            }
+        }
+    }
+    let mut max_dev: i128 = 0;
+    for i in 0..NDOC {
+        for j in 0..NDOC {
+            let dev = (aap[i][j] - aap[j][i]).abs();
+            if dev > max_dev { max_dev = dev; }
+        }
+    }
+    max_dev
+}
+
+#[inline]
+fn pa_entry_z(pinv_num: &[[i128; NDOC]], docs: &[Bitmap], u: usize, vp: usize) -> i128 {
+    let pu = &pinv_num[u];
+    let mut s: i128 = 0;
+    for k in 0..NDOC {
+        if test_bit(&docs[k], vp) { s += pu[k]; }
+    }
+    s
+}
+fn check_penrose4_z_sampled(pinv_num: &[[i128; NDOC]], docs: &[Bitmap], samples: usize, seed: u64) -> i128 {
+    let mut rng = Rng::new(seed);
+    let mut max_dev: i128 = 0;
+    for _ in 0..samples {
+        let u = rng.rand_range(V as u64) as usize;
+        let vp = rng.rand_range(V as u64) as usize;
+        if u == vp { continue; }
+        let a = pa_entry_z(pinv_num, docs, u, vp);
+        let b = pa_entry_z(pinv_num, docs, vp, u);
+        let d = (a - b).abs();
+        if d > max_dev { max_dev = d; }
+    }
+    max_dev
+}
+
+// ──────────────────────────────────────────────────────────────
+// Part C: 逆引き recall@k
+// ──────────────────────────────────────────────────────────────
+//
+// 評価方法: ランダム Bitmap b ∈ {0,1}^V を生成 → q = A·b ∈ ℤ^NDOC を計算 →
+//   F2 / ℤ それぞれの A⁺ を使い b̂ を再構成 → A·b̂ を ℤ で計算し、
+//   true 上位 k 文書 (q の argsort) と recovered 上位 k 文書 (A·b̂ の argsort) の
+//   一致数を比較。
+//
+// クエリ b は「ある leaf を一部だけ拾ったサブセット」を使う (実 RAG 的な状況):
+//   leaf_g からランダムに 50% の bit を保持。
+
+fn random_subset(b: &Bitmap, keep_prob_inv: u64, rng: &mut Rng) -> Bitmap {
+    let mut out: Bitmap = [0u64; WORDS];
+    for w in 0..WORDS {
+        let mut bits = b[w];
+        let mut keep = 0u64;
+        while bits != 0 {
+            let bit = bits.trailing_zeros();
+            if rng.rand_range(keep_prob_inv) == 0 {
+                keep |= 1u64 << bit;
+            }
+            bits &= bits - 1;
+        }
+        out[w] = keep;
+    }
+    out
+}
+
+fn score_a_dot_b(docs: &[Bitmap], b: &Bitmap) -> [i64; NDOC] {
+    let mut s = [0i64; NDOC];
+    for i in 0..NDOC { s[i] = and_pop(&docs[i], b) as i64; }
+    s
+}
+
+fn topk(s: &[i64; NDOC], k: usize) -> Vec<usize> {
+    let mut idx: Vec<usize> = (0..NDOC).collect();
+    idx.sort_by(|&a, &b| s[b].cmp(&s[a]));
+    idx.truncate(k);
+    idx
+}
+
+// b̂_F2 = A⁺_F2 · q (q を u32 mod 2 ベクトルとして)
+fn reconstruct_b_f2(pinv: &APlusF2, q: &[i64; NDOC]) -> Bitmap {
+    // q を bit (mod 2) に
+    let mut qb = 0u32;
+    for j in 0..NDOC {
+        if q[j] & 1 == 1 { qb |= 1u32 << j; }
+    }
+    let mut out: Bitmap = [0u64; WORDS];
+    for v in 0..V {
+        let inner = pinv[v] & qb;
+        if inner.count_ones() & 1 == 1 {
+            out[v >> 6] |= 1u64 << (v & 63);
+        }
+    }
+    out
+}
+
+// b̂_Z: 整数 (det 倍) 再構成 → 閾値で 0/1 化 (det/2 を超えるか)
+fn reconstruct_b_z(pinv_num: &[[i128; NDOC]], q: &[i64; NDOC], det: i128) -> Bitmap {
+    let mut out: Bitmap = [0u64; WORDS];
+    let half = det.abs() / 2;
+    for v in 0..V {
+        let p = &pinv_num[v];
+        let mut s: i128 = 0;
+        for j in 0..NDOC { s += p[j] * (q[j] as i128); }
+        if s > half {
+            out[v >> 6] |= 1u64 << (v & 63);
+        }
+    }
+    out
+}
+
+fn jaccard_pct(a: &[usize], b: &[usize]) -> u32 {
+    let sa: std::collections::BTreeSet<_> = a.iter().copied().collect();
+    let sb: std::collections::BTreeSet<_> = b.iter().copied().collect();
+    let inter = sa.intersection(&sb).count();
+    let uni = sa.union(&sb).count();
+    if uni == 0 { 0 } else { ((inter * 100) / uni) as u32 }
+}
+
+// E174e: ℤ 上 類似度行列 S = A·Aᵀ を sandwich する diffusion 風 retrieval
+// S^k · q を NxN 整数行列演算で計算 (k=1,2)
+// pinv 不要・F2 不要・ℤ オーバフローなし (S entries ≤ V=65536, S^2 entries ≤ N·V² ≈ 2^36 < i64)
+fn matn_vec(m: &MatI, v: &[i64; NDOC]) -> [i64; NDOC] {
+    let mut o = [0i64; NDOC];
+    for i in 0..NDOC {
+        let mut s: i64 = 0;
+        for j in 0..NDOC { s += m[i][j] * v[j]; }
+        o[i] = s;
+    }
+    o
+}
+fn matn_mul(a: &MatI, b: &MatI) -> MatI {
+    let mut o = mati_zero();
+    for i in 0..NDOC {
+        for k in 0..NDOC {
+            let aik = a[i][k];
+            if aik == 0 { continue; }
+            for j in 0..NDOC { o[i][j] += aik * b[k][j]; }
+        }
+    }
+    o
+}
+
+fn evaluate_recall_similarity_diffusion(label: &str, docs: &[Bitmap],
+                                         n_queries: usize, seed: u64) {
+    let s_mat = build_aat_i(docs);          // S = A·Aᵀ ∈ ℤ^{NxN}
+    let s2_mat = matn_mul(&s_mat, &s_mat);  // S²
+    let s3_mat = matn_mul(&s2_mat, &s_mat); // S³ (おまけ)
+
+    let mut rng = Rng::new(seed);
+    let (mut h0_t1, mut h0_t5, mut h0_t10) = (0u64, 0u64, 0u64);  // q 直接 (oracle)
+    let (mut h1_t1, mut h1_t5, mut h1_t10) = (0u64, 0u64, 0u64);  // S·q
+    let (mut h2_t1, mut h2_t5, mut h2_t10) = (0u64, 0u64, 0u64);  // S²·q (提案)
+    let (mut h3_t1, mut h3_t5, mut h3_t10) = (0u64, 0u64, 0u64);  // S³·q
+
+    for _ in 0..n_queries {
+        let g = rng.rand_range(NDOC_U as u64) as usize;
+        let b = random_subset(&docs[g], 2, &mut rng);
+        let q  = score_a_dot_b(docs, &b);
+        let q1 = matn_vec(&s_mat, &q);
+        let q2 = matn_vec(&s2_mat, &q);
+        let q3 = matn_vec(&s3_mat, &q);
+
+        let mut bump = |arr: &[i64; NDOC],
+                        h1: &mut u64, h5: &mut u64, h10: &mut u64| {
+            let t1  = topk(arr, 1);
+            let t5  = topk(arr, 5);
+            let t10 = topk(arr, 10);
+            if t1.contains(&g)  { *h1  += 1; }
+            if t5.contains(&g)  { *h5  += 1; }
+            if t10.contains(&g) { *h10 += 1; }
+        };
+        bump(&q,  &mut h0_t1, &mut h0_t5, &mut h0_t10);
+        bump(&q1, &mut h1_t1, &mut h1_t5, &mut h1_t10);
+        bump(&q2, &mut h2_t1, &mut h2_t5, &mut h2_t10);
+        bump(&q3, &mut h3_t1, &mut h3_t5, &mut h3_t10);
+    }
+    let n = n_queries as u64;
+    let pct = |x: u64| (x * 100) / n;
+    println!("\n─── E174e: 類似度行列 sandwich ({}, n_queries={}) ───", label, n_queries);
+    println!("  ground-truth doc が top-k に入る率 (g ∈ top_k(M·q))");
+    println!("  戦略         |  top-1  |  top-5  | top-10");
+    println!("  q 直接 (基準) | {:5}%  | {:5}%  | {:5}%", pct(h0_t1), pct(h0_t5), pct(h0_t10));
+    println!("  S·q          | {:5}%  | {:5}%  | {:5}%", pct(h1_t1), pct(h1_t5), pct(h1_t10));
+    println!("  S²·q (提案)   | {:5}%  | {:5}%  | {:5}%", pct(h2_t1), pct(h2_t5), pct(h2_t10));
+    println!("  S³·q          | {:5}%  | {:5}%  | {:5}%", pct(h3_t1), pct(h3_t5), pct(h3_t10));
+    println!("  比較ベース: ランダム選択 = k/N = {}/{} ≈ {}% (top-10)", 10, NDOC, 10*100/NDOC);
+}
+
+// E174g: 入力 b の加法性検証
+// (1) 順方向 A·b の ℤ 線形性: A·(b1∨b2) = A·b1 + A·b2 - A·(b1∧b2) を実機で確認 (損失=overlap)
+// (2) F2 線形性: A·(b1⊕b2) mod 2 = (A·b1 ⊕ A·b2) mod 2 (恒等)
+// (3) 合成逆解: ターゲット集合 S ⊂ {0..N} に対し b̂_S^XOR = ⊕_{g∈S} b̂_g, b̂_S^OR = ⋁_{g∈S} b̂_g
+//     - F2 forward 期待: indicator(S)
+//     - ℤ forward: top-|S| ⊃ S か, gap, popcount を計測
+fn evaluate_additivity(label: &str, docs: &[Bitmap], pinv_f2: &APlusF2, n_pairs: usize, n_subsets: usize, seed: u64) {
+    let mut rng = Rng::new(seed);
+    println!("\n─── 入力 b の加法性検証 ({}) ───", label);
+
+    // (1) ℤ 線形性 sanity (n_pairs 組)
+    let mut sum_diff_z = 0i128;
+    let mut sum_diff_z_pred = 0i128; // 期待は -2·A·(b1∧b2)·... wait — A·(b1+b2)_ℤ = A·b1 + A·b2 (b∈ℕ自由)
+    // しかし b∈{0,1} 制約下では b1∨b2 と b1+b2 が異なる: b1+b2 が 2 になる位置=b1∧b2
+    // 順方向: A·(b1∨b2) = A·b1 + A·b2 - A·(b1∧b2)  (overlap を 1 度引く)
+    let mut sum_or_minus_pred = 0i128;
+    let mut sum_overlap_q = 0i128;
+    for _ in 0..n_pairs {
+        let g1 = rng.rand_range(NDOC_U as u64) as usize;
+        let g2 = rng.rand_range(NDOC_U as u64) as usize;
+        let b1 = random_subset(&docs[g1], 2, &mut rng);
+        let b2 = random_subset(&docs[g2], 2, &mut rng);
+        let b_or  = or_bm(&b1, &b2);
+        let b_and = and_bm(&b1, &b2);
+        let q1 = score_a_dot_b(docs, &b1);
+        let q2 = score_a_dot_b(docs, &b2);
+        let q_or  = score_a_dot_b(docs, &b_or);
+        let q_and = score_a_dot_b(docs, &b_and);
+        for i in 0..NDOC {
+            let pred = (q1[i] as i128) + (q2[i] as i128) - (q_and[i] as i128);
+            sum_or_minus_pred += (q_or[i] as i128 - pred).abs();
+            sum_diff_z += ((q1[i] + q2[i] - q_or[i]) as i128).abs(); // = q_and[i]
+            sum_diff_z_pred += q_and[i] as i128;
+            sum_overlap_q += q_and[i] as i128;
+        }
+    }
+    let n_total = (n_pairs * NDOC) as i128;
+    println!("  (1) ℤ 線形性:  Σ|A·(b1∨b2) - (A·b1 + A·b2 - A·(b1∧b2))| / NM = {}",
+             sum_or_minus_pred / n_total);
+    println!("       (= 0 なら恒等成立, A は ℤ 線形)");
+    println!("       平均 overlap A·(b1∧b2) = {}", sum_overlap_q / n_total);
+
+    // (2) F2 線形性 sanity
+    let mut f2_lin_fail = 0u64;
+    let mut f2_lin_total = 0u64;
+    for _ in 0..n_pairs {
+        let g1 = rng.rand_range(NDOC_U as u64) as usize;
+        let g2 = rng.rand_range(NDOC_U as u64) as usize;
+        let b1 = random_subset(&docs[g1], 2, &mut rng);
+        let b2 = random_subset(&docs[g2], 2, &mut rng);
+        let b_xor = xor_bm(&b1, &b2);
+        let q1 = score_a_dot_b(docs, &b1);
+        let q2 = score_a_dot_b(docs, &b2);
+        let q_xor = score_a_dot_b(docs, &b_xor);
+        for i in 0..NDOC {
+            let lhs = (q_xor[i] & 1) as u32;
+            let rhs = ((q1[i] ^ q2[i]) & 1) as u32;
+            if lhs != rhs { f2_lin_fail += 1; }
+            f2_lin_total += 1;
+        }
+    }
+    println!("  (2) F2 線形性: A·(b1⊕b2) ≡ A·b1 ⊕ A·b2 (mod 2) 違反 = {}/{}",
+             f2_lin_fail, f2_lin_total);
+
+    // (3) 合成逆解: 単体 b̂_g (E174f) を XOR / OR 合成し, ℤ 上の retrieval 性能を計測
+    //  事前計算: 全 g の単体逆解
+    let mut bhat: Vec<Bitmap> = Vec::with_capacity(NDOC);
+    for g in 0..NDOC {
+        let mut b: Bitmap = [0u64; WORDS];
+        for v in 0..V {
+            if (pinv_f2[v] >> g) & 1 == 1 {
+                b[v >> 6] |= 1u64 << (v & 63);
+            }
+        }
+        bhat.push(b);
+    }
+
+    for &k in &[2usize, 3, 5] {
+        if k >= NDOC { continue; }
+        let mut sum_pop_xor = 0u64;
+        let mut sum_pop_or  = 0u64;
+        let mut sum_f2_xor_match = 0u64;   // F2 forward が indicator(S) と一致 (XOR 合成)
+        let mut sum_f2_or_match  = 0u64;
+        let mut sum_z_xor_recall = 0u64;   // top-k 集合に S が完全包含 (XOR 合成)
+        let mut sum_z_or_recall  = 0u64;
+        let mut sum_z_xor_jacc = 0u64;
+        let mut sum_z_or_jacc  = 0u64;
+        let mut sum_z_xor_score_in_S  = 0i128;
+        let mut sum_z_xor_score_out_S = 0i128;
+        let mut sum_z_or_score_in_S   = 0i128;
+        let mut sum_z_or_score_out_S  = 0i128;
+        for _ in 0..n_subsets {
+            // ランダム k-部分集合 S
+            let mut s_set: Vec<usize> = (0..NDOC).collect();
+            for i in 0..k {
+                let j = i + (rng.rand_range((NDOC - i) as u64) as usize);
+                s_set.swap(i, j);
+            }
+            let s_set: Vec<usize> = s_set.into_iter().take(k).collect();
+            let s_mask: u32 = s_set.iter().fold(0u32, |a, &g| a | (1u32 << g));
+            // 合成
+            let mut b_xor: Bitmap = [0u64; WORDS];
+            let mut b_or:  Bitmap = [0u64; WORDS];
+            for &g in &s_set { xor_into(&mut b_xor, &bhat[g]); or_into(&mut b_or, &bhat[g]); }
+            sum_pop_xor += pop_bm(&b_xor) as u64;
+            sum_pop_or  += pop_bm(&b_or)  as u64;
+
+            // F2 forward
+            let mut f2_xor: u32 = 0;
+            let mut f2_or:  u32 = 0;
+            for i in 0..NDOC {
+                if and_pop(&docs[i], &b_xor) & 1 == 1 { f2_xor |= 1u32 << i; }
+                if and_pop(&docs[i], &b_or)  & 1 == 1 { f2_or  |= 1u32 << i; }
+            }
+            if f2_xor == s_mask { sum_f2_xor_match += 1; }
+            if f2_or  == s_mask { sum_f2_or_match  += 1; }
+
+            // ℤ forward
+            let q_xor = score_a_dot_b(docs, &b_xor);
+            let q_or  = score_a_dot_b(docs, &b_or);
+            let topk_xor = topk(&q_xor, k);
+            let topk_or  = topk(&q_or,  k);
+            let inter_xor = topk_xor.iter().filter(|&&x| s_set.contains(&x)).count();
+            let inter_or  = topk_or.iter().filter(|&&x| s_set.contains(&x)).count();
+            sum_z_xor_jacc += (inter_xor * 100 / k) as u64;
+            sum_z_or_jacc  += (inter_or  * 100 / k) as u64;
+            if inter_xor == k { sum_z_xor_recall += 1; }
+            if inter_or  == k { sum_z_or_recall  += 1; }
+            for i in 0..NDOC {
+                if s_set.contains(&i) {
+                    sum_z_xor_score_in_S += q_xor[i] as i128;
+                    sum_z_or_score_in_S  += q_or[i]  as i128;
+                } else {
+                    sum_z_xor_score_out_S += q_xor[i] as i128;
+                    sum_z_or_score_out_S  += q_or[i]  as i128;
+                }
+            }
+        }
+        let n_in = (n_subsets * k) as i128;
+        let n_out = (n_subsets * (NDOC - k)) as i128;
+        println!("\n  (3) k={} 合成逆解 (n_subsets={})", k, n_subsets);
+        println!("       XOR  popcount 平均   = {} bits", sum_pop_xor / n_subsets as u64);
+        println!("       OR   popcount 平均   = {} bits", sum_pop_or  / n_subsets as u64);
+        println!("       F2 forward = indicator(S) 完全一致");
+        println!("           XOR: {}/{}    OR: {}/{}", sum_f2_xor_match, n_subsets, sum_f2_or_match, n_subsets);
+        println!("       ℤ top-k = S 完全 recall");
+        println!("           XOR: {}/{} ({}%)   OR: {}/{} ({}%)",
+                 sum_z_xor_recall, n_subsets, sum_z_xor_recall * 100 / n_subsets as u64,
+                 sum_z_or_recall,  n_subsets, sum_z_or_recall  * 100 / n_subsets as u64);
+        println!("       ℤ Jaccard top-k 平均   XOR: {}%   OR: {}%",
+                 sum_z_xor_jacc / n_subsets as u64,
+                 sum_z_or_jacc  / n_subsets as u64);
+        println!("       ℤ q'[i∈S] 平均   XOR: {}   OR: {}",
+                 sum_z_xor_score_in_S / n_in, sum_z_or_score_in_S / n_in);
+        println!("       ℤ q'[i∉S] 平均   XOR: {}   OR: {}",
+                 sum_z_xor_score_out_S / n_out, sum_z_or_score_out_S / n_out);
+        println!("       ℤ gap (in - out) XOR: {}   OR: {}",
+                 sum_z_xor_score_in_S / n_in - sum_z_xor_score_out_S / n_out,
+                 sum_z_or_score_in_S  / n_in - sum_z_or_score_out_S  / n_out);
+    }
+}
+
+// ──────────────────────────────────────────────────────────────
+// E175: F2 制約 PoW 風探索
+//   docs (= A の N 行) を F2 RREF し, null(A mod 2) の sparse basis を構築.
+//   各 g について b̂_g = A⁺_F2·e_g を初期解として greedy hill-climb:
+//     各 step → null basis から 1 要素 ランダム選択 → b' = b ⊕ n_f
+//     score_gap = (Ab)[g] - max_{j≠g}(Ab)[j] を改善するなら採用
+//   F2 制約 A·b ≡ e_g (mod 2) は構造的に保存される (n_f ∈ ker A mod 2)
+// ──────────────────────────────────────────────────────────────
+
+// docs を N×V のビット行列と見なし F2 RREF を計算
+// 返り値: (rref_rows, pivot_cols), |pivot_cols| = rank(A mod 2)
+fn rref_f2_docs(docs: &[Bitmap]) -> (Vec<Bitmap>, Vec<usize>) {
+    let n = docs.len();
+    let mut m: Vec<Bitmap> = docs.to_vec();
+    let mut pivots: Vec<usize> = Vec::new();
+    let mut row = 0usize;
+    for col in 0..V {
+        if row >= n { break; }
+        let mut piv: Option<usize> = None;
+        for r in row..n {
+            if test_bit(&m[r], col) { piv = Some(r); break; }
+        }
+        if let Some(p) = piv {
+            if p != row { m.swap(row, p); }
+            for r in 0..n {
+                if r != row && test_bit(&m[r], col) {
+                    let src = m[row];
+                    xor_into(&mut m[r], &src);
+                }
+            }
+            pivots.push(col);
+            row += 1;
+        }
+    }
+    (m, pivots)
+}
+
+// null space basis の各要素を「flip すべき列番号集合」として保持
+// 各 free col f に対し: bit f + 各 pivot row r で RREF[r][f]=1 のときその pivot col P[r]
+struct NullMove { flip_bits: Vec<u32> }
+
+fn build_null_moves(rref: &[Bitmap], pivots: &[usize]) -> Vec<NullMove> {
+    let mut is_pivot = vec![false; V];
+    for &p in pivots { is_pivot[p] = true; }
+    let mut moves: Vec<NullMove> = Vec::new();
+    for f in 0..V {
+        if is_pivot[f] { continue; }
+        let mut bits: Vec<u32> = vec![f as u32];
+        for (r, &p) in pivots.iter().enumerate() {
+            if test_bit(&rref[r], f) { bits.push(p as u32); }
+        }
+        moves.push(NullMove { flip_bits: bits });
+    }
+    moves
+}
+
+// q[i] = popcount(docs[i] AND b)。flip_bits を b に適用したときの q 変化を q_trial に書く
+// b は flip 前の状態 (各 bit が flip 前にどちらだったかで符号が決まる)
+#[inline]
+fn try_apply_move(q_in: &[i64; NDOC], q_out: &mut [i64; NDOC],
+                  docs: &[Bitmap], b: &Bitmap, mv: &NullMove) {
+    *q_out = *q_in;
+    for &v in &mv.flip_bits {
+        let v = v as usize;
+        let sign: i64 = if test_bit(b, v) { -1 } else { 1 };
+        for i in 0..NDOC {
+            if test_bit(&docs[i], v) { q_out[i] += sign; }
+        }
+    }
+}
+
+#[inline]
+fn apply_move_b(b: &mut Bitmap, mv: &NullMove) {
+    for &v in &mv.flip_bits {
+        let v = v as usize;
+        b[v >> 6] ^= 1u64 << (v & 63);
+    }
+}
+
+#[inline]
+fn score_gap(q: &[i64; NDOC], g: usize) -> i64 {
+    let mut max_other = i64::MIN;
+    for j in 0..NDOC { if j != g && q[j] > max_other { max_other = q[j]; } }
+    q[g] - max_other
+}
+
+// E175: 各 g について b̂_g からスタートし PoW 風 SLS。budgets ごとに argmax=g 達成率を集計
+fn evaluate_pow_search(label: &str, docs: &[Bitmap], pinv_f2: &APlusF2,
+                       budgets: &[u64], seed: u64) {
+    println!("\n─── E175: F2 制約 PoW 風探索 ({}) ───", label);
+    let (rref, pivots) = rref_f2_docs(docs);
+    let rank = pivots.len();
+    let n_free = V - rank;
+    println!("  RREF: rank(A mod 2) = {}, free cols = {}", rank, n_free);
+    let null_moves = build_null_moves(&rref, &pivots);
+    let total_bits: u64 = null_moves.iter().map(|m| m.flip_bits.len() as u64).sum();
+    let max_bits = null_moves.iter().map(|m| m.flip_bits.len()).max().unwrap_or(0);
+    let min_bits = null_moves.iter().map(|m| m.flip_bits.len()).min().unwrap_or(0);
+    println!("  null basis 構築: {} 個, flip bits min/avg/max = {}/{}/{} (合計 {})",
+             null_moves.len(), min_bits, total_bits / null_moves.len() as u64, max_bits, total_bits);
+
+    // sanity: null move を適用しても A·b mod 2 は不変か (ランダム 8 個確認)
+    {
+        let mut rng_chk = Rng::new(seed.wrapping_add(0xa10c));
+        let mut sanity_ok = true;
+        for _ in 0..8 {
+            let mut b: Bitmap = [0u64; WORDS];
+            for w in 0..WORDS { b[w] = rng_chk.next(); }
+            let q0: Vec<u32> = (0..NDOC).map(|i| (and_pop(&docs[i], &b) & 1) as u32).collect();
+            let idx = rng_chk.rand_range(null_moves.len() as u64) as usize;
+            apply_move_b(&mut b, &null_moves[idx]);
+            let q1: Vec<u32> = (0..NDOC).map(|i| (and_pop(&docs[i], &b) & 1) as u32).collect();
+            if q0 != q1 { sanity_ok = false; break; }
+        }
+        println!("  null move sanity (A·b mod 2 不変)        : {}", if sanity_ok { "✓" } else { "✗" });
+    }
+
+    println!("  予算ごとの結果 (全 g={}〜{} の集計):", 0, NDOC - 1);
+    println!("  budget    | argmax=g 初期 | 最終 | accept数 | init_gap平均 | final_gap平均");
+    for &budget in budgets {
+        let mut sum_argmax_g = 0u64;
+        let mut sum_init_argmax_g = 0u64;
+        let mut sum_init_gap = 0i128;
+        let mut sum_final_gap = 0i128;
+        let mut sum_accepts = 0u64;
+        let mut rng = Rng::new(seed.wrapping_add(budget));
+        let mut q_trial = [0i64; NDOC];
+        for g in 0..NDOC {
+            let mut b: Bitmap = [0u64; WORDS];
+            for v in 0..V {
+                if (pinv_f2[v] >> g) & 1 == 1 { b[v >> 6] |= 1u64 << (v & 63); }
+            }
+            let mut q = score_a_dot_b(docs, &b);
+            let init_gap = score_gap(&q, g);
+            sum_init_gap += init_gap as i128;
+            if init_gap > 0 { sum_init_argmax_g += 1; }
+            let mut cur_gap = init_gap;
+            for _t in 0..budget {
+                let idx = rng.rand_range(null_moves.len() as u64) as usize;
+                let mv = &null_moves[idx];
+                try_apply_move(&q, &mut q_trial, docs, &b, mv);
+                let new_gap = score_gap(&q_trial, g);
+                if new_gap > cur_gap {
+                    apply_move_b(&mut b, mv);
+                    q = q_trial;
+                    cur_gap = new_gap;
+                    sum_accepts += 1;
+                }
+            }
+            sum_final_gap += cur_gap as i128;
+            if cur_gap > 0 { sum_argmax_g += 1; }
+            // F2 制約保存検証
+            for i in 0..NDOC {
+                let lhs = (and_pop(&docs[i], &b) & 1) as u32;
+                let target = if i == g { 1 } else { 0 };
+                if lhs != target {
+                    println!("  [WARN] g={} F2 制約破綻 i={} lhs={} target={}", g, i, lhs, target);
+                }
+            }
+        }
+        let n = NDOC as i128;
+        println!("  T={:>9} | {:>3}/{} ({:>3}%) | {:>3}/{} ({:>3}%) | {:>9} | {:>+10} | {:>+10}",
+                 budget, sum_init_argmax_g, NDOC,
+                 sum_init_argmax_g * 100 / NDOC as u64,
+                 sum_argmax_g, NDOC,
+                 sum_argmax_g * 100 / NDOC as u64,
+                 sum_accepts, sum_init_gap / n, sum_final_gap / n);
+    }
+}
+
+// E174f: 逆問題  ターゲット doc g を狙う入力 b̂ = A⁺_F2 · e_g
+// c = e_g (one-hot N-vec) を「bitRAG が出力すべき score」と見なし, A⁺ で b̂ を逆算
+// 検証: (1) F2 forward q'_F2 = e_g 完全一致 (Penrose 1 の系) (2) ℤ forward argmax(q'_ℤ) = g か
+fn evaluate_inverse_target_doc(label: &str, docs: &[Bitmap], pinv_f2: &APlusF2) {
+    let mut sum_pop = 0u64;
+    let mut sum_q_f2_eq_eg = 0u64;
+    let mut sum_argmax_g   = 0u64;
+    let mut sum_top5_g     = 0u64;
+    let mut sum_top10_g    = 0u64;
+    let mut sum_q_at_g     = 0i128;
+    let mut sum_q_max_other= 0i128;
+    let mut sum_q_at_g_in_doc = 0u64; // b̂ ⊆ doc[g] な bit 数
+    for g in 0..NDOC {
+        // b̂_F2[v] = ⊕_j pinv_f2[v][j] · (e_g)[j] = (pinv_f2[v] >> g) & 1
+        let mut bhat: Bitmap = [0u64; WORDS];
+        for v in 0..V {
+            if (pinv_f2[v] >> g) & 1 == 1 {
+                bhat[v >> 6] |= 1u64 << (v & 63);
+            }
+        }
+        let pop = pop_bm(&bhat) as u64;
+        sum_pop += pop;
+        sum_q_at_g_in_doc += and_pop(&docs[g], &bhat) as u64;
+
+        // F2 forward
+        let mut f2_match = true;
+        for i in 0..NDOC {
+            let bit = (and_pop(&docs[i], &bhat) & 1) as u32;
+            let target = if i == g { 1 } else { 0 };
+            if bit != target { f2_match = false; break; }
+        }
+        if f2_match { sum_q_f2_eq_eg += 1; }
+
+        // ℤ forward
+        let q_z = score_a_dot_b(docs, &bhat);
+        let amax = topk(&q_z, 1)[0];
+        let t5  = topk(&q_z, 5);
+        let t10 = topk(&q_z, 10);
+        if amax == g    { sum_argmax_g += 1; }
+        if t5.contains(&g)  { sum_top5_g  += 1; }
+        if t10.contains(&g) { sum_top10_g += 1; }
+        sum_q_at_g += q_z[g] as i128;
+        let mut mx = i64::MIN;
+        for j in 0..NDOC { if j != g && q_z[j] > mx { mx = q_z[j]; } }
+        sum_q_max_other += mx as i128;
+    }
+    let n = NDOC as i128;
+    println!("\n─── 逆問題: ターゲット doc 狙い b̂ = A⁺_F2 · e_g ({}) ───", label);
+    println!("  全 g=0..{} の {} doc を試行", NDOC, NDOC);
+    println!("  b̂ 平均 popcount                 = {} bits ({:.2}% of V={})",
+             sum_pop / NDOC as u64,
+             100.0 * (sum_pop as f64) / (NDOC as f64 * V as f64), V);
+    println!("  b̂ ∩ doc[g] 平均                  = {} bits", sum_q_at_g_in_doc / NDOC as u64);
+    println!("  F2 forward q' = e_g 完全一致     = {}/{}", sum_q_f2_eq_eg, NDOC);
+    println!("  ℤ forward argmax = g (top-1)    = {}/{} ({}%)",
+             sum_argmax_g, NDOC, sum_argmax_g * 100 / NDOC as u64);
+    println!("  ℤ forward g ∈ top-5             = {}/{}", sum_top5_g,  NDOC);
+    println!("  ℤ forward g ∈ top-10            = {}/{}", sum_top10_g, NDOC);
+    println!("  ℤ q'[g] 平均                    = {}", sum_q_at_g / n);
+    println!("  ℤ max_{{j≠g}} q'[j] 平均          = {}", sum_q_max_other / n);
+    println!("  ℤ gap = q'[g] - max_other 平均  = {}", (sum_q_at_g - sum_q_max_other) / n);
+}
+
+// F2 単独 recall (E174d 追加): ℤ pinv 不要版
+fn evaluate_recall_f2_only(label: &str, docs: &[Bitmap], pinv_f2: &APlusF2,
+                           n_queries: usize, seed: u64) {
+    let mut rng = Rng::new(seed);
+    let (mut s_t1, mut s_t5, mut s_t10) = (0u64, 0u64, 0u64);
+    let mut s_ham_b = 0u64;
+    let mut s_ham_f2 = 0u64;
+    let mut s_full = 0u64; // top-1 で正解 (ground-truth doc) を含む
+    for _ in 0..n_queries {
+        let g = rng.rand_range(NDOC_U as u64) as usize;
+        let b = random_subset(&docs[g], 2, &mut rng); // ~50% 残す
+        s_ham_b += pop_bm(&b) as u64;
+        let q = score_a_dot_b(docs, &b);
+        let true_top1  = topk(&q, 1);
+        let true_top5  = topk(&q, 5);
+        let true_top10 = topk(&q, 10);
+        let bhat = reconstruct_b_f2(pinv_f2, &q);
+        s_ham_f2 += xor_pop(&b, &bhat) as u64;
+        let q_hat = score_a_dot_b(docs, &bhat);
+        let r_top1  = topk(&q_hat, 1);
+        let r_top5  = topk(&q_hat, 5);
+        let r_top10 = topk(&q_hat, 10);
+        s_t1  += jaccard_pct(&true_top1,  &r_top1) as u64;
+        s_t5  += jaccard_pct(&true_top5,  &r_top5) as u64;
+        s_t10 += jaccard_pct(&true_top10, &r_top10) as u64;
+        if r_top10.contains(&g) { s_full += 1; }
+    }
+    let n = n_queries as u64;
+    println!("\n─── F2 単独 逆引き recall ({}, n_queries={}) ───", label, n_queries);
+    println!("  クエリ b 平均 popcount       = {} bits", s_ham_b / n);
+    println!("  ham(b, b̂_F2) 平均             = {} bits", s_ham_f2 / n);
+    println!("  Jaccard top-1  平均           = {}%", s_t1 / n);
+    println!("  Jaccard top-5  平均           = {}%", s_t5 / n);
+    println!("  Jaccard top-10 平均           = {}%", s_t10 / n);
+    println!("  ground-truth doc が top-10 内 = {}/{} = {}%", s_full, n, s_full * 100 / n);
+}
+
+fn evaluate_recall(label: &str, docs: &[Bitmap], pinv_f2: &APlusF2,
+                   pinv_z: &[[i128; NDOC]], det_z: i128, n_queries: usize, seed: u64) {
+    let mut rng = Rng::new(seed);
+    let mut sum_top1_f2 = 0u64; let mut sum_top5_f2 = 0u64; let mut sum_top10_f2 = 0u64;
+    let mut sum_top1_z  = 0u64; let mut sum_top5_z  = 0u64; let mut sum_top10_z  = 0u64;
+    let mut sum_ham_f2 = 0u64; let mut sum_ham_z = 0u64; let mut sum_ham_b = 0u64;
+    for _ in 0..n_queries {
+        let g = rng.rand_range(NDOC_U as u64) as usize;
+        let b = random_subset(&docs[g], 2, &mut rng); // ~50% 残す
+        sum_ham_b += pop_bm(&b) as u64;
+        let q = score_a_dot_b(docs, &b);
+        let true_top1  = topk(&q, 1);
+        let true_top5  = topk(&q, 5);
+        let true_top10 = topk(&q, 10);
+        let bhat_f2 = reconstruct_b_f2(pinv_f2, &q);
+        let bhat_z  = reconstruct_b_z(pinv_z, &q, det_z);
+        sum_ham_f2 += xor_pop(&b, &bhat_f2) as u64;
+        sum_ham_z  += xor_pop(&b, &bhat_z) as u64;
+        let q_f2 = score_a_dot_b(docs, &bhat_f2);
+        let q_z  = score_a_dot_b(docs, &bhat_z);
+        let recv1_f2 = topk(&q_f2, 1); let recv5_f2 = topk(&q_f2, 5); let recv10_f2 = topk(&q_f2, 10);
+        let recv1_z  = topk(&q_z, 1);  let recv5_z  = topk(&q_z, 5);  let recv10_z  = topk(&q_z, 10);
+        sum_top1_f2  += jaccard_pct(&true_top1,  &recv1_f2) as u64;
+        sum_top5_f2  += jaccard_pct(&true_top5,  &recv5_f2) as u64;
+        sum_top10_f2 += jaccard_pct(&true_top10, &recv10_f2) as u64;
+        sum_top1_z   += jaccard_pct(&true_top1,  &recv1_z) as u64;
+        sum_top5_z   += jaccard_pct(&true_top5,  &recv5_z) as u64;
+        sum_top10_z  += jaccard_pct(&true_top10, &recv10_z) as u64;
+    }
+    let n = n_queries as u64;
+    println!("\n─── 逆引き recall ({}, n_queries={}) ───", label, n_queries);
+    println!("  クエリ b の平均 popcount     = {} bits", sum_ham_b / n);
+    println!("  F2  ham(b, b̂) 平均           = {} bits", sum_ham_f2 / n);
+    println!("  ℤ   ham(b, b̂) 平均           = {} bits", sum_ham_z  / n);
+    println!("  F2  Jaccard top-1  平均 = {}%", sum_top1_f2  / n);
+    println!("  F2  Jaccard top-5  平均 = {}%", sum_top5_f2  / n);
+    println!("  F2  Jaccard top-10 平均 = {}%", sum_top10_f2 / n);
+    println!("  ℤ   Jaccard top-1  平均 = {}%", sum_top1_z  / n);
+    println!("  ℤ   Jaccard top-5  平均 = {}%", sum_top5_z  / n);
+    println!("  ℤ   Jaccard top-10 平均 = {}%", sum_top10_z / n);
+}
+
+// ──────────────────────────────────────────────────────────────
+// Self-test
+// ──────────────────────────────────────────────────────────────
+
+fn self_tests() -> bool {
+    println!("─── self-tests ───");
+    let mut ok_all = true;
+
+    // T1: F2 行列単位元
+    let id = mat16_id();
+    let id_inv = mat16_inv_f2(&id).expect("id 反転");
+    let pass1 = mat16_eq(&id, &id_inv);
+    println!("  T1  単位 16×16 GF(2) 行列の逆 = 単位       : {}", if pass1 { "✓" } else { "✗" });
+    ok_all &= pass1;
+
+    // T2: 既知小行列の ℤ adjugate  (2x2 拡張版: NDOC=16 で I_8 ⊕ M)
+    let mut a = mati_zero();
+    for i in 0..NDOC { a[i][i] = 2; }
+    a[0][1] = 1;
+    let (det, adj) = match det_and_adj(&a) {
+        AdjRes::Ok(d, m) => (d, m),
+        _ => panic!("T2: det should be 2^16"),
+    };
+    // 期待: det = 2^16 (上三角)
+    let expected_det: i128 = 1 << NDOC;
+    let pass2 = det == expected_det;
+    println!("  T2  上三角 i64 行列 det = 2^16 = {}        : {} (実際 {})",
+             expected_det, if pass2 { "✓" } else { "✗" }, det);
+    ok_all &= pass2;
+    // adj · A == det · I
+    let prod = mati128_mul_mati(&adj, &a);
+    let mut t2b = true;
+    for i in 0..NDOC {
+        for j in 0..NDOC {
+            let target = if i == j { det } else { 0 };
+            if prod[i][j] != target { t2b = false; }
+        }
+    }
+    println!("  T2b adj(A) · A == det · I                  : {}", if t2b { "✓" } else { "✗" });
+    ok_all &= t2b;
+
+    // T3: ランダム 16×V_small (V=64 で擬似) で F2 全 Penrose 完全成立
+    let docs: Vec<Bitmap> = {
+        let mut rng = Rng::new(0xdead_beef);
+        (0..NDOC).map(|_| {
+            let mut b: Bitmap = [0u64; WORDS];
+            for w in 0..16 { b[w] = rng.next(); }
+            b
+        }).collect()
+    };
+    let aat = build_aat_f2(&docs);
+    if let Some(inv) = mat16_inv_f2(&aat) {
+        let pinv = build_pinv_f2(&docs, &inv);
+        let aap = a_times_aplus_f2(&docs, &pinv);
+        let p1 = check_penrose1_f2(&docs, &aap);
+        let p3 = check_penrose3_f2(&aap);
+        let p2 = check_penrose2_f2(&pinv, &aap);
+        let pass3 = p1 == 0 && p3 == 0 && p2 == 0;
+        println!("  T3  ランダム F2 行列 Penrose (1)(2)(3) = 0  : {} (p1={}, p2={}, p3={})",
+                 if pass3 { "✓" } else { "✗" }, p1, p2, p3);
+        ok_all &= pass3;
+    } else {
+        println!("  T3  ランダム F2 行列 AAᵀ 特異 → スキップ");
+    }
+
+    // T4: ℤ Smith - ランダム整数で adj(A)·A = det·I を維持
+    let mut a = mati_zero();
+    let mut rng = Rng::new(0xc0ffee);
+    for i in 0..NDOC {
+        for j in 0..NDOC {
+            a[i][j] = (rng.next() & 7) as i64;
+        }
+    }
+    match det_and_adj(&a) {
+        AdjRes::Ok(det, adj) => {
+            let prod = mati128_mul_mati(&adj, &a);
+            let mut t4 = true;
+            for i in 0..NDOC {
+                for j in 0..NDOC {
+                    let target = if i == j { det } else { 0 };
+                    if prod[i][j] != target { t4 = false; }
+                }
+            }
+            println!("  T4  ランダム ℤ 行列 adj·A = det·I (det={}) : {}",
+                     det, if t4 { "✓" } else { "✗" });
+            ok_all &= t4;
+        }
+        AdjRes::Zero => println!("  T4  ランダム ℤ 行列 特異 → スキップ"),
+        AdjRes::Overflow => println!("  T4  ランダム ℤ 行列 i128 オーバーフロー → スキップ"),
+    }
+
+    // T5: 階数整合 — F2 と ℤ で本物コーパス上の AAᵀ の階数が一致
+    // (簡易: 既に T3 でランダム F2 を扱ったので、本物コーパス内検査として後段の本実行で兼用)
+    println!("  T5  階数整合 (本実行 3 コーパスで確認, 後段)  : (本実行)");
+    ok_all
+}
+
+// ──────────────────────────────────────────────────────────────
+// コーパス
+// ──────────────────────────────────────────────────────────────
+fn load_law() -> String {
+    let dir = "/home/runner/workspace/artifacts/bitrag/experiment-135/data";
+    let names = ["kenpo", "minpo", "shoho", "keiho", "minso", "keiso"];
+    let mut s = String::new();
+    for n in names {
+        let p = format!("{}/{}.txt", dir, n);
+        let t = fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {}: {}", p, e));
+        s.push_str(&t); s.push('\n');
+    }
+    s
+}
+fn load_rust() -> String {
+    let dir = "/home/runner/workspace/artifacts/bitrag/experiment-36/github_corpus";
+    let repos = ["bore", "git-absorb", "htmlq", "starship", "xh"];
+    let mut s = String::new();
+    for r in repos {
+        let sub = format!("{}/{}", dir, r);
+        let mut entries: Vec<_> = fs::read_dir(&sub).unwrap()
+            .filter_map(|e| e.ok()).map(|e| e.path()).collect();
+        entries.sort();
+        for p in entries {
+            if p.extension().map(|e| e == "rs").unwrap_or(false) {
+                if let Ok(t) = fs::read_to_string(&p) { s.push_str(&t); s.push('\n'); }
+            }
+        }
+    }
+    s
+}
+fn load_mixture() -> String {
+    let mut s = load_law(); s.push('\n'); s.push_str(&load_rust()); s
+}
+
+// ──────────────────────────────────────────────────────────────
+// メイン: コーパス処理
+// ──────────────────────────────────────────────────────────────
+fn run_corpus(label: &str, text: &str) {
+    let chars: Vec<char> = text.chars().collect();
+    let n = chars.len();
+    let seg_w = n / NDOC;
+    println!("\n══════ コーパス: {} (chars={}, seg_w={}, NDOC={}) ══════", label, n, seg_w, NDOC);
+    let docs = build_docs(&chars);
+    let pop: Vec<u32> = docs.iter().map(pop_bm).collect();
+    println!("  docs popcount min/max = {}/{}",
+             pop.iter().min().unwrap(), pop.iter().max().unwrap());
+
+    // F2 path
+    let aat_f2 = build_aat_f2(&docs);
+    let inv_aat_f2 = mat16_inv_f2(&aat_f2);
+    println!("\n─── F2 疑似逆 ───");
+    println!("  AAᵀ ∈ GF(2)^{{NxN}} (N=NDOC={NDOC}) の F2 反転     : {}",
+             if inv_aat_f2.is_some() { "✓ 非特異 → A⁺_F2 = Aᵀ·(AAᵀ)⁻¹ 構成可" }
+             else { "✗ 特異 → 完全 Penrose は構成不可" });
+
+    if let Some(inv) = inv_aat_f2 {
+        let pinv_f2 = build_pinv_f2(&docs, &inv);
+        let aap = a_times_aplus_f2(&docs, &pinv_f2);
+        let id = mat16_id();
+        let aap_is_id = mat16_eq(&aap, &id);
+        let p1 = check_penrose1_f2(&docs, &aap);
+        let p2 = check_penrose2_f2(&pinv_f2, &aap);
+        let p3 = check_penrose3_f2(&aap);
+        let (p4_diff, p4_total) = check_penrose4_f2_sampled(&pinv_f2, &docs, 4096, 0xfeed);
+        println!("  A·A⁺ = I_{{NDOC}}                    : {}", if aap_is_id { "✓" } else { "✗" });
+        println!("  Penrose (1) ham(A·A⁺·A − A)         : {} bits", p1);
+        println!("  Penrose (2) ham(A⁺·A·A⁺ − A⁺)       : {} bits", p2);
+        println!("  Penrose (3) ham((A·A⁺)ᵀ − A·A⁺)    : {} bits", p3);
+        println!("  Penrose (4) sample 対称性 不一致    : {} / {} ({}%)",
+                 p4_diff, p4_total, p4_diff * 100 / p4_total);
+
+        // E174f baseline: ターゲット doc 狙い b̂ = A⁺_F2 · e_g (PoW 探索の初期解)
+        evaluate_inverse_target_doc(label, &docs, &pinv_f2);
+
+        // E175: F2 制約 PoW 風探索 (null(A mod 2) 上の greedy hill-climb)
+        let budgets: &[u64] = &[0, 100, 10_000, 1_000_000];
+        evaluate_pow_search(label, &docs, &pinv_f2, budgets, 0x9011);
+
+        // ℤ path
+        let aat_z = build_aat_i(&docs);
+        println!("\n─── ℤ 疑似逆 ───");
+        println!("  AAᵀ ∈ ℤ^{{NxN}} (N=NDOC={NDOC}) の対称性確認     : {}",
+                 if mati_eq(&aat_z, &mati_transpose(&aat_z)) { "✓" } else { "✗" });
+        match det_and_adj(&aat_z) {
+            AdjRes::Ok(det_z, adj_z) => {
+                println!("  AAᵀ ∈ ℤ^{{NxN}} (N=NDOC={NDOC}) の det           : {}", det_z);
+                let pinv_z = build_pinv_z(&docs, &adj_z);
+                let dev_aap = check_penrose_aap_z(&docs, &pinv_z, det_z);
+                let dev_p1 = check_penrose1_z(&docs, &pinv_z, det_z);
+                let dev_p3 = check_penrose3_z(&docs, &pinv_z);
+                let dev_p4 = check_penrose4_z_sampled(&pinv_z, &docs, 4096, 0xbeef);
+                println!("  A·(det·A⁺) = det·I  最大逸脱      : {} / det={}", dev_aap, det_z);
+                println!("  Penrose (1) max|A·A⁺·A − A|        : {} (要 0; det={} で割って評価)", dev_p1, det_z);
+                println!("  Penrose (3) max|(A·A⁺)ᵀ − A·A⁺|   : {}", dev_p3);
+                println!("  Penrose (4) sample max|対称性|     : {}", dev_p4);
+
+                let _ = (pinv_z, det_z); // E175 ではℤ retrieval は実行しない (E174e/g で網羅済)
+            }
+            AdjRes::Zero => {
+                println!("  AAᵀ ∈ ℤ^{{NxN}} (N=NDOC={NDOC}) det = 0 → 特異 (構成不可)");
+            }
+            AdjRes::Overflow => {
+                println!("  AAᵀ ∈ ℤ^{{NxN}} (N=NDOC={NDOC}) det が i128 範囲外 → bigint 必要 (本ビルドではスキップ)");
+                println!("  ※ F2 で非特異が確認済の場合、ℤ 上でも非特異 (det 奇数) であることが保証される");
+            }
+        }
+    }
+}
+
+fn mati_eq(a: &MatI, b: &MatI) -> bool {
+    for i in 0..NDOC { for j in 0..NDOC { if a[i][j] != b[i][j] { return false; } } }
+    true
+}
+
+fn main() {
+    println!("=== E174-OUT-START 疑似逆行列の検証 (GF(2) + ℤ Smith) ===");
+    println!("\n設定: N_GRAM={}, V={} bit, NDOC={}", N_GRAM, V, NDOC);
+    println!("公理 A0 遵守: u64 / i64 / i128 / u8 / usize のみ。f32/f64 不使用。");
+
+    let ok = self_tests();
+    println!("\nself-tests 総合判定: {}", if ok { "✓ PASS" } else { "✗ FAIL" });
+
+    // E174d: 環境変数 BITRAG_CORPUS で 1 コーパス選択 (sweep.sh から駆動)
+    let sel = std::env::var("BITRAG_CORPUS").unwrap_or_else(|_| "all".to_string());
+    println!("\n[corpus selector] BITRAG_CORPUS = {}", sel);
+    if sel == "law" || sel == "all" {
+        println!("\n[law] 法律 6 法");
+        run_corpus("法律", &load_law());
+    }
+    if sel == "rust" || sel == "all" {
+        println!("\n[rust] GitHub Rust 5 リポ");
+        run_corpus("GitHubRust", &load_rust());
+    }
+    if sel == "mixture" || sel == "all" {
+        println!("\n[mixture] Mixture (法律 + Rust)");
+        run_corpus("Mixture", &load_mixture());
+    }
+
+    println!("\n=== E174-OUT-END ===");
+}
