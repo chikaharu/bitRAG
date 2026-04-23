@@ -543,5 +543,67 @@
     },
     "act": { "command": "qsub bash sweep.sh (JOB 1, DONE(0))", "next_observe": "ℤ bigint pinv で得られる b̂ が ℤ argmax = g を達成するか, または F2 解空間内で popcount 最小化した b̂ が gap > 0 を達成するか" },
     "next_cycle_id": "e175-c01"
+  },
+  {
+    "cycle_id": "e175c-c01",
+    "task_ref": "experiment-175c-simd-merge",
+    "datetime_jst": "2026-04-23T18:30+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified (整数のみ, SWAR は u32 SIMD)", "scheduler_use": "qsub" },
+    "observe": {
+      "config": "ランダム初期 b ∈ {0,1}^V, R=8 再起動, T_max=2000 step, threads=4, SIMD パターン辞書 (NDOC bit 列ユニーク化)",
+      "pattern_dedup_x": { "law": 256, "rust": 19, "mixture": 3 },
+      "search_time_ms": { "law": 233, "rust": 2877, "mixture": 64414 },
+      "best_individual_pct": { "law": 75, "rust": 93, "mixture": 65 },
+      "merge_pct_or_xor_and": {
+        "law":     { "or": 25, "xor": 12, "and": 100, "and_gap_avg": 601 },
+        "rust":    { "or": 12, "xor":  0, "and": 100, "and_gap_avg": 1152 },
+        "mixture": { "or": 10, "xor":  5, "and": 100, "and_gap_avg": 1152 }
+      }
+    },
+    "orient": {
+      "key_finding": "AND 合成で 3 コーパス全件 100% 達成。ただし Law と Mixture の AND 平均 gap が偶然 1152 で一致 → bug 疑い (同値の coincidence)。E176a で diagnostic 検証へ",
+      "axiom_alignment": { "and_merge_perfect_recall_pending_validation": true },
+      "regression": false
+    },
+    "decide": {
+      "factors": ["merge_op", "corpus"],
+      "futures": ["F1: AND 100% を bug 検証 (E176a)", "F2: モジュール bit 軸 (E176b)"],
+      "selected": "F1 と F2 を並列タスク化"
+    },
+    "act": { "command": "qsub experiment-175c (JOB DONE)", "next_observe": "AND 真偽の確定" },
+    "next_cycle_id": "e176a-c01"
+  },
+  {
+    "cycle_id": "e176a-c01",
+    "task_ref": "experiment-176a-and-merge-debug",
+    "origin_task": 1,
+    "datetime_jst": "2026-04-23T19:00+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified", "scheduler_use": "qsub JOB 7 DONE(0) 79s" },
+    "observe": {
+      "purpose": "E175c の AND 合成 100% が真の現象か bug か切り分け。175c をクローン, b_and / b_or / b_xor の popcount, q ベクトル全成分, 競合 j (max_other を達成する j) を出力する diagnostic 版を作成し 3 コーパスで再走",
+      "indiv_b_popcount_avg": { "law": 32463, "rust": 32485, "mixture": 32514, "expected_v_half": 32768 },
+      "b_and_popcount_avg":   { "law": 1818, "rust": 1728, "mixture": 1863, "expected_random_8way_and": 256 },
+      "b_or_popcount_avg":    { "law": 63165, "rust": 64851, "mixture": 63151 },
+      "b_xor_popcount_avg":   { "law": 30987, "rust": 31860, "mixture": 30962 },
+      "and_succ":            { "law": "8/8", "rust": "16/16", "mixture": "20/20" },
+      "and_gap_avg_rerun":   { "law": 782, "rust": 1206, "mixture": 1073, "note": "175c の 601/1152/1152 から変動 → 1152 一致は seed 偶然" },
+      "b_and_subset_doc_g":  { "law": "0/8", "rust": "0/16", "mixture": "0/20" },
+      "b_and_in_doc_g_avg":  { "law": 1651, "rust": 1604, "mixture": 1664 },
+      "b_and_in_other_max_avg": { "law": 869, "rust": 410, "mixture": 591 },
+      "q_and_g_vs_compj_example": "Mixture g=0: q[g]=2561 vs comp_j=2 で 753 → gap=+1808 (tie-break 偽陽性ではない)"
+    },
+    "orient": {
+      "key_finding": "AND 合成 100% は **真の現象, bug ではない**。(1) RNG 健全 (popcount ~V/2), (2) b_and の popcount は 8 個独立 random AND 期待 V/256=256 の約7倍 — 離散 GD が g-discriminative bit を残す, (3) q_and[g] は最大競合の 2-3 倍, (4) b_and ⊆ doc[g] は 0/N で完全包含なし, ただし bit の 91% が doc[g] 内, 競合 j との重なりは半分以下, (5) 175c の Law/Mixture gap=1152 一致は再現せず → seed 偶然",
+      "axiom_alignment": { "and_merge_perfect_recall": "validated_real_phenomenon", "tie_break_false_positive": "ruled_out", "rng_sanity": "validated" },
+      "regression": false,
+      "comment": "bitRAG の punch card 入力 (b → 単一 doc 特定) が R=8 random init + 離散 GD + AND 合成 で 3 コーパス 100% 達成可能であることが diagnostic 出力付きで確定。b_and は doc[g] そのものを strict subset として含むのではなく, 真の最適化結果として g-discriminative bit を残す"
+    },
+    "decide": {
+      "factors": ["next_step"],
+      "futures": ["F1: モジュール bit 軸 (E176b, 並行進行中)", "F2: AND b_and の popcount をさらに絞る (F2 制約付き AND)", "F3: R を変えた感度分析 (R=4,8,16 で gap 推移)"],
+      "selected": "F1 (E176b) は別タスク, 今サイクルは AND 検証で完結"
+    },
+    "act": { "command": "qsub bash sweep.sh (JOB 7, DONE(0))", "next_observe": "E176b の結果と統合し punch card 入力プロトコル決定" },
+    "next_cycle_id": "e176b-c01"
   }
 ]

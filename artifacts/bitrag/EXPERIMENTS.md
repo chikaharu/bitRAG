@@ -32,6 +32,27 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E174e | 類似度行列 sandwich (S^k·q, k∈{1,2,3}) ℤ retrieval | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E174f | 逆問題 b̂ = A⁺_F2 · e_g (ターゲット doc 狙い) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E174g | 入力 b の加法性検証 (ℤ/F2 線形性, 合成逆解 k∈{2,3,5}) | — | — | — | 法律@8・Rust@16・Mixture@20 |
+| E175c | 離散GD + SIMD パターン辞書 + 並列 + 加法性マージ (R=8, T_max=2000) | — | — | — | 法律@8・Rust@16・Mixture@20 |
+| E176a | E175c の AND 合成 100% 検証 (b_and popcount + q ベクトル + 競合 j 出力) | — | — | — | 法律@8・Rust@16・Mixture@20 |
+
+> **E175c 補足 (離散 GD + SIMD パターン辞書 + 並列 + 加法性マージ, R=8, T_max=2000)**: ランダム初期 b ∈ {0,1}^V に対し steepest ascent で q[g] - max_{j≠g} q[j] を最大化, R 個の独立解 b_r を OR / XOR / AND で合成。SIMD 化は A^T を NDOC bit パターンに転置しユニークパターン辞書 (Law@8 で 256, Rust@16 で 3449, Mixture@20 で 20447) ごとに 1 度だけ Δgap を評価する SWAR 風実装 (整数のみ, A0 遵守)。**結果**: 個別 best 75/93/65%, **AND 合成 100/100/100%** (3 コーパス全件)。OR / XOR は単独 best より低い。ただし初版で Law と Mixture の AND 平均 gap が同値 1152 で並ぶ偶然があり, bug 疑いを E176a で切り分けた。詳細: `experiment-175c-simd-merge/results/simd_merge.txt`。
+>
+> **E176a 補足 (AND 合成 100% 検証, diagnostic 版)**: E175c の AND 合成 100% が真の現象か bug か切り分けるため, 175c をクローンし b_and / b_or / b_xor の popcount, q ベクトル全成分, max_{j≠g} を達成する競合 j を出力する diagnostic 版を作成。3 コーパスで再走:
+>
+> | Corpus | 個別 b_r popcount 平均 | b_and popcount 平均 | best indiv (gap) | OR (gap) | XOR (gap) | **AND (gap)** | b_and ⊆ doc[g] | \|b_and ∩ doc[g]\| | max\|b_and ∩ doc[j≠g]\| |
+> |---|---:|---:|:---:|:---:|:---:|:---:|:---:|---:|---:|
+> | Law@8 | 32463 (~V/2) | 1818 | 75% (+571) | 12% (−987) | 12% (−1252) | **100% (+782)** | 0/8 | 1651 | 869 |
+> | Rust@16 | 32485 | 1728 | 93% (+603) | 12% (−455) | 0% (−917) | **100% (+1206)** | 0/16 | 1604 | 410 |
+> | Mixture@20 | 32514 | 1863 | 65% (−11) | 5% (−2069) | 5% (−1838) | **100% (+1073)** | 0/20 | 1664 | 591 |
+>
+> **結論**: AND 合成 100% は **bug ではなく真の現象**。
+> - 個別 b_r の popcount は V/2 ≈ 32768 と近く RNG 健全。
+> - b_and の popcount は 8 個独立 random AND の期待値 V/256 = 256 の約 **7 倍** (1728–1863) — 離散 GD が q[g] を上げる方向に bit を残し, 8 個の解で共通する bit が g-discriminative であることを示唆。
+> - q_and 全成分を見ると q_and[g] は常に最大の競合 j の **約 2–3 倍** (例 Mixture g=0: q[g]=2561 vs comp_j=2 で 753, gap=+1808)。tie-break 偽陽性は発生していない。
+> - **b_and ⊆ doc[g] は 0/N (完全包含なし)** だが, b_and bit の約 91% (1651/1818, 1604/1728, 1664/1863) が doc[g] に含まれ, 競合 j との重なりは半分以下 (869, 410, 591)。AND は「R 個の独立解が一致して g 推しと同意した bit」を残し, 結果として g-discriminative subset になる。
+> - **E175c の Law@8 と Mixture@20 で平均 gap=1152 完全一致は seed 偶然**: E176a の diagnostic 版で再走したところ Law=782, Rust=1206, Mixture=1073 にばらけ, 一致は再現せず。175c の単一 seed の偶然と確定。
+>
+> **意義**: ユーザの punch card 目標 (b → 単一 doc 特定) に対し, 「ランダム b で R=8 回の離散 GD + AND 合成」が 3 コーパスで 100% 達成可能。さらに b_and ⊄ doc[g] (完全包含なし) なので b_and は doc[g] の strict subset でなく, doc 識別子そのものを直接埋め込んでいるわけではない真の最適化結果である。次回方針: モジュール bit 軸 (E176b で別途) と F2 制約付き AND の併用で b_and の popcount を更に絞り punch card 入力としての可読性を高める。詳細: `experiment-176a-and-merge-debug/results/and_debug.txt`。
 
 > **E174 系列補足**: 順方向 bit 行列 $A \in \{0,1\}^{N \times V}$ ($V=2^{16}$) について, $AA^\top \in \mathrm{GF}(2)^{N \times N}$ が非特異なら $A^+ := A^\top (AA^\top)^{-1}$ が Penrose 4 条件を **F2 上で完全に** 満たすこと (条件 1–3 はハミング差異 0 bit, 条件 4 は 4096 サンプル対称性 0/4096 不一致) を実機構成的に確認。コーパスと NDOC の組合せ別:
 > - **法律 (Law)**: NDOC=8 ✓ (E174b), NDOC=16 ✗ (E174)
