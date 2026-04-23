@@ -833,6 +833,65 @@
       "next_observe": "F1 hybrid query での hier-tag e2e@1 改善, F3 canonical dump 再走での hier-tag baseline 修正",
       "results_file": "artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/results/cluster_tag_hierarchy.txt"
     },
+    "next_cycle_id": "e206-c01"
+  },
+  {
+    "cycle_id": "e206-c01",
+    "experiment_dir": "experiment-206-sign2-multiplane-bitrag",
+    "origin_task": 49,
+    "datetime_jst": "2026-04-23T22:30+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified (run.sh で grep -vE '^//' src/main.rs の f32/f64 chk pass)", "scheduler_use": "qsub bash run.sh → JOB 1 DONE(0)" },
+    "user_hypothesis": "Sign2 (+/0/−/Spare) を bitRAG の 3 平面 (B+/B−/B*) に分離し, E175c の符号付き AND merge + E172 の Spare⇔UTF-8 lead 構造マスク + E176d の F2 投票を統合すれば, 単一平面 bitRAG の retrieval 上限を超えられる。さらに最終的には punch card 平面パッチワーク → 訓練コーパス外 Rust 生成への足がかりになる",
+    "observe": {
+      "stages_implemented": [
+        "Stage A: signed AND score (plus/minus 平面の対称符号付き popcount merge)",
+        "Stage B: Spare マスク差 (UTF-8 lead bit の対称差 popcount を負ペナルティ)",
+        "A→B 2 段 retrieval (top-4 cand の B 再ランク)",
+        "Stage C: 平面ごと AAᵀ_F2 反転 → A⁺_P 投票 (3 平面 → 多数決 0..3)",
+        "E176d 風 prune (各平面で出現頻度の低い top-cap=512 bit のみ保持) で再評価"
+      ],
+      "results_file": "artifacts/bitrag/experiment-206-sign2-multiplane-bitrag/results/result.txt",
+      "ndoc_sweep": [8, 16, 24, 32],
+      "corpus_chars": { "law": 685074, "rust": 164128, "mixture": 849203 },
+      "recall_at1_at3_per_ndoc": {
+        "comment": "全 corpus × 全 NDOC × 全ステージで self-recall@1=NDOC/NDOC, @3=NDOC/NDOC (= 100%)。sanity diag(score_A) = 行最大 も全ケースで NDOC/NDOC",
+        "law":     { "8": "100/100", "16": "100/100", "24": "100/100", "32": "100/100" },
+        "rust":    { "8": "100/100", "16": "100/100", "24": "100/100", "32": "100/100" },
+        "mixture": { "8": "100/100", "16": "100/100", "24": "100/100", "32": "100/100" }
+      },
+      "f2_invertibility_per_plane": {
+        "comment": "AAᵀ_F2 が正則だった平面のみ ✓。B+ は rank-deficient が支配的 (E177 の sparse 構造)。それでも C 単独 recall は Law NDOC=16/24 で 1/N (vote が doc 自身を当てない) まで落ち, A による天井 100% と合算されて初めて統合スコアが回復する形",
+        "law":     { "8":"+✗ −✗ *✓", "16":"+✗ −✗ *✗", "24":"+✗ −✗ *✗", "32":"+✗ −✗ *✓" },
+        "rust":    { "8":"+✓ −✓ *✓", "16":"+✓ −✓ *✗", "24":"+✓ −✗ *✗", "32":"+✗ −✗ *✗" },
+        "mixture": { "8":"+✗ −✓ *✗", "16":"+✗ −✗ *✗", "24":"+✗ −✗ *✗", "32":"+✓ −✗ *✗" }
+      }
+    },
+    "orient": {
+      "key_finding": "(1) 3 平面 Stage A (符号付き AND) だけで self-recall は 3 corpora × 4 NDOC 全 12 ケース 100%。Stage B/C 加算でも 100% のまま。これは E175c の符号 merge 自体が高密度 doc 間でも全分離可能であることの平面分離形での再確認。(2) C 単独 (F2 投票) は AAᵀ_F2 が特異な平面では崩壊 (Law NDOC=16/24 で 1/N, 3/N) — E177 の rank-deficit (Rust 164k chars が小さすぎて B+ が sparse → AAᵀ singular) が plus 平面で再現。(3) Spare 平面は法律 NDOC=8 で唯一 ✓ (Spare⇔UTF-8 lead が和文の多バイト境界で安定的に立つ) — E172 の Spare サイドチャネル仮説が 6.5e5 chars × 8 doc 規模で構造的に有効。(4) 統合効果が self-recall では天井に隠れて切り分けできない — ノイズ注入 sweep が必須",
+      "axiom_alignment": {
+        "A0_no_floats": "verified (run.sh の f32/f64 grep が pass, 全演算が popcount/AND/OR/XOR/比較のみ)",
+        "sign2_three_plane_separation": "constructive — 4-gram UTF-8 byte の Sign2 スロット集計から +/−/* 平面が独立構築可能",
+        "signed_and_merge_complete_separability": "verified up to NDOC=32 on 3 corpora at noise=0",
+        "f2_invertibility_per_plane": "partial — sparse 平面 (法律 B+, mixture B+/B*) で特異が支配的, E177 と整合"
+      },
+      "regression": false,
+      "comment": "self-recall という oracle 設定では新規ステージの効果が天井で測れない (E175c 系と同様)。次は (1) E32 noise sweep 注入で A / A+B / A+B+C の崩壊点比較, (2) Spare 平面が UTF-8 boundary の異なる corpora (英語コーパス) でどう振る舞うか, (3) F2 投票を per-plane でなく 3 平面 stack 直積上の rank-(3·NDOC) に拡張して singular plane を補完できるか の 3 軸"
+    },
+    "decide": {
+      "factors": ["plane_combination", "noise_density", "f2_rank_completion", "stage_weighting"],
+      "levels": [["A", "A+B", "A+B+C", "A+B+10·C"], ["0..200k ppm"], ["per-plane", "stacked rank-3N"], ["1:1:1", "1:1:10", "learned"]],
+      "futures": [
+        "F1: E32/E176e 流の n-gram noise sweep ({100,1k,10k,50k,200k} ppm) を E206 に注入し A vs A+B vs A+B+C の崩壊曲線を比較",
+        "F2: 3 平面 stack 直積で AAᵀ ∈ GF(2)^{3N×3N} を構成 → rank 補完で singular plane を救う",
+        "F3: Spare 平面の英語コーパス挙動 (UTF-8 boundary が ASCII では 0 になる) で B 単体の貢献度を測定"
+      ],
+      "selected": "今サイクル: 3 平面分離パイプライン基盤を 12 ケース完走で確定 (recall@1=100% 全件)。次は F1 (noise sweep) が最も判別力が高い"
+    },
+    "act": {
+      "command": "cd artifacts/bitrag/experiment-206-sign2-multiplane-bitrag && bash submit.sh (~25s for 3 corpus × 4 NDOC)",
+      "next_observe": "F1 noise 注入での Stage 別崩壊曲線 (E176e Stage E と同形式), F2 stacked-rank 投票での C 救済率",
+      "results_file": "artifacts/bitrag/experiment-206-sign2-multiplane-bitrag/results/result.txt"
+    },
     "next_cycle_id": null
   }
 ]
