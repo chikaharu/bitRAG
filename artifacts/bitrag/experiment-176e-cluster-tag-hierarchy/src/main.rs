@@ -334,6 +334,18 @@ fn input_doc_tag(g: usize, k_clusters: usize) -> Vec<u64> {
 fn input_ngram_only(d: &Bitmap, k_clusters: usize) -> Vec<u64> {
     embed_ngram(d, k_clusters)
 }
+// 入力: hybrid stage1 = cluster tag c(g) OR doc[g] の n-gram
+fn input_hybrid_stage1(c: usize, d: &Bitmap, k_clusters: usize) -> Vec<u64> {
+    let mut b = embed_ngram(d, k_clusters);
+    ext_set(&mut b, V + c);
+    b
+}
+// 入力: hybrid stage2 = doc tag g OR doc[g] の n-gram
+fn input_hybrid_stage2(g: usize, d: &Bitmap, k_clusters: usize) -> Vec<u64> {
+    let mut b = embed_ngram(d, k_clusters);
+    ext_set(&mut b, V + k_clusters + g);
+    b
+}
 
 // ─────────────────────────────────────────────────────
 // クラスタ集約 doc: cluster c に属する全 doc の n-gram OR + cluster tag c
@@ -378,7 +390,12 @@ fn eval_hierarchical(label: &str, docs: &[Bitmap], assign: &[usize],
         .map(|c| (0..NDOC).filter(|&i| assign[i] == c).collect())
         .collect();
     let mut row = EvalRow {
-        name: match mode { "tag"=>"hier(tag-only)", "ngram"=>"hier(ngram-only)", _=>"hier(?)"},
+        name: match mode {
+            "tag"    => "hier(tag-only)",
+            "ngram"  => "hier(ngram-only)",
+            "hybrid" => "hier(hybrid)",
+            _ => "hier(?)"
+        },
         stage1_recall_at1: 0,
         stage1_recall_at2: 0,
         stage2_recall_at1: 0,
@@ -392,8 +409,9 @@ fn eval_hierarchical(label: &str, docs: &[Bitmap], assign: &[usize],
         let true_c = assign[g];
         // クエリ構築 (mode による)
         let q_stage1 = match mode {
-            "tag"   => input_cluster_tag(true_c, k_clusters),
-            "ngram" => input_ngram_only(&docs[g], k_clusters),
+            "tag"    => input_cluster_tag(true_c, k_clusters),
+            "ngram"  => input_ngram_only(&docs[g], k_clusters),
+            "hybrid" => input_hybrid_stage1(true_c, &docs[g], k_clusters),
             _ => unreachable!(),
         };
         // Stage 1: K 個のクラスタ proxy に対しスコア
@@ -407,8 +425,9 @@ fn eval_hierarchical(label: &str, docs: &[Bitmap], assign: &[usize],
         // Stage 2: 予測クラスタ内の doc に対しスコア
         let pred_c = tk1[0];
         let q_stage2 = match mode {
-            "tag"   => input_doc_tag(g, k_clusters),
-            "ngram" => input_ngram_only(&docs[g], k_clusters),
+            "tag"    => input_doc_tag(g, k_clusters),
+            "ngram"  => input_ngram_only(&docs[g], k_clusters),
+            "hybrid" => input_hybrid_stage2(g, &docs[g], k_clusters),
             _ => unreachable!(),
         };
         let members = &cluster_members[pred_c];
@@ -479,6 +498,12 @@ struct NoiseRow {
     hn_s2_at1_den: u64,
     hn_e2e_at1: u64,
     hn_e2e_at3: u64,
+    // hier-hybrid (tag bit OR n-gram, both stages)
+    hh_s1_at1: u64,
+    hh_s2_at1_num: u64,
+    hh_s2_at1_den: u64,
+    hh_e2e_at1: u64,
+    hh_e2e_at3: u64,
     // flat E176b 互換
     ft_at1: u64,
     fn_at1: u64,
@@ -508,13 +533,14 @@ fn eval_noise_sweep(label: &str, docs: &[Bitmap], assign: &[usize], k_clusters: 
         "  E176e × n-gram noise sweep ({}, NDOC={}, K={}, n_trials={}):",
         label, NDOC, k_clusters, n_trials
     );
-    println!("    density | added | hier-tag (s1@1 s2@1|h e2e@1 e2e@3) | hier-ng (s1@1 s2@1|h e2e@1 e2e@3) | flat-E176b (tag@1 ng@1 ng@3)");
+    println!("    density | added | hier-tag (s1@1 s2@1|h e2e@1 e2e@3) | hier-ng (s1@1 s2@1|h e2e@1 e2e@3) | hier-hy (s1@1 s2@1|h e2e@1 e2e@3) | flat-E176b (tag@1 ng@1 ng@3)");
     let mut rows: Vec<NoiseRow> = Vec::with_capacity(densities_ppm.len());
     for &dppm in &densities_ppm {
         let mut row = NoiseRow {
             density_ppm: dppm, added_avg: 0,
             ht_s1_at1: 0, ht_s2_at1_num: 0, ht_s2_at1_den: 0, ht_e2e_at1: 0, ht_e2e_at3: 0,
             hn_s1_at1: 0, hn_s2_at1_num: 0, hn_s2_at1_den: 0, hn_e2e_at1: 0, hn_e2e_at3: 0,
+            hh_s1_at1: 0, hh_s2_at1_num: 0, hh_s2_at1_den: 0, hh_e2e_at1: 0, hh_e2e_at3: 0,
             ft_at1: 0, fn_at1: 0, fn_at3: 0,
             n_trials: n_trials as u64,
         };
@@ -574,6 +600,31 @@ fn eval_noise_sweep(label: &str, docs: &[Bitmap], assign: &[usize], k_clusters: 
             if pred_top1_n == g { row.hn_e2e_at1 += 1; }
             if pred_top3_n.contains(&g) { row.hn_e2e_at3 += 1; }
 
+            // ── hier-hybrid (tag bit OR n-gram, both stages) ───
+            let mut q1h = input_hybrid_stage1(true_c, &docs[g], k_clusters);
+            let added_h1 = add_ngram_noise_ext(&mut q1h, dppm, &mut rng);
+            sum_added += added_h1 as u64;
+            let s1h: Vec<i64> = (0..k_clusters)
+                .map(|c| ext_andpop(&clusters_ext[c], &q1h) as i64).collect();
+            let tk1h = topk_idx(&s1h, k_clusters.min(2));
+            if tk1h[0] == true_c { row.hh_s1_at1 += 1; }
+            let pred_ch = tk1h[0];
+            let mut q2h = input_hybrid_stage2(g, &docs[g], k_clusters);
+            let added_h2 = add_ngram_noise_ext(&mut q2h, dppm, &mut rng);
+            sum_added += added_h2 as u64;
+            let members_h = &cluster_members[pred_ch];
+            let s2h: Vec<i64> = members_h.iter()
+                .map(|&i| ext_andpop(&docs_ext[i], &q2h) as i64).collect();
+            let order_h = topk_idx(&s2h, members_h.len().min(3));
+            let pred_top1_h = if order_h.is_empty() { usize::MAX } else { members_h[order_h[0]] };
+            let pred_top3_h: Vec<usize> = order_h.iter().map(|&oi| members_h[oi]).collect();
+            if pred_ch == true_c {
+                row.hh_s2_at1_den += 1;
+                if pred_top1_h == g { row.hh_s2_at1_num += 1; }
+            }
+            if pred_top1_h == g { row.hh_e2e_at1 += 1; }
+            if pred_top3_h.contains(&g) { row.hh_e2e_at3 += 1; }
+
             // ── flat E176b: tag-only ────────────────
             let mut qf = vec![0u64; words_flat];
             let pos = V + g;
@@ -601,16 +652,18 @@ fn eval_noise_sweep(label: &str, docs: &[Bitmap], assign: &[usize], k_clusters: 
             if tkfn[0] == g { row.fn_at1 += 1; }
             if tkfn.contains(&g) { row.fn_at3 += 1; }
         }
-        // 6 ノイズ injection / trial → 平均 added は 6 で割る
-        row.added_avg = sum_added / (n_trials as u64 * 6);
+        // 8 ノイズ injection / trial (hier-tag×2 + hier-ngram×2 + hier-hybrid×2 + flat-tag + flat-ngram)
+        row.added_avg = sum_added / (n_trials as u64 * 8);
         let nt = row.n_trials;
         let den_t = row.ht_s2_at1_den.max(1);
         let den_n = row.hn_s2_at1_den.max(1);
+        let den_h = row.hh_s2_at1_den.max(1);
         println!(
-            "    {:>7} | {:>5} | ({:>3}/{} {:>3}/{:<3} {:>3}/{} {:>3}/{}) | ({:>3}/{} {:>3}/{:<3} {:>3}/{} {:>3}/{}) | ({:>3}/{} {:>3}/{} {:>3}/{})",
+            "    {:>7} | {:>5} | ({:>3}/{} {:>3}/{:<3} {:>3}/{} {:>3}/{}) | ({:>3}/{} {:>3}/{:<3} {:>3}/{} {:>3}/{}) | ({:>3}/{} {:>3}/{:<3} {:>3}/{} {:>3}/{}) | ({:>3}/{} {:>3}/{} {:>3}/{})",
             row.density_ppm, row.added_avg,
             row.ht_s1_at1, nt, row.ht_s2_at1_num, den_t, row.ht_e2e_at1, nt, row.ht_e2e_at3, nt,
             row.hn_s1_at1, nt, row.hn_s2_at1_num, den_n, row.hn_e2e_at1, nt, row.hn_e2e_at3, nt,
+            row.hh_s1_at1, nt, row.hh_s2_at1_num, den_h, row.hh_e2e_at1, nt, row.hh_e2e_at3, nt,
             row.ft_at1, nt, row.fn_at1, nt, row.fn_at3, nt,
         );
         rows.push(row);
@@ -750,6 +803,7 @@ fn run_corpus(label: &str, text: &str) {
     println!("    mode               | s1@1       | s1@2       | s2@1       | e2e@1      | e2e@3      | avg cmp/q");
     let row_tag = eval_hierarchical(label, &docs, &assign, k_clusters, "tag");
     let row_ngram = eval_hierarchical(label, &docs, &assign, k_clusters, "ngram");
+    let row_hybrid = eval_hierarchical(label, &docs, &assign, k_clusters, "hybrid");
 
     // 4. E176b 比較 (flat 1-of-N + flat n-gram only)
     println!("\n─── Stage D: 比較 vs E176b (flat 1-of-N, クラスタ軸なし) ───");
@@ -777,6 +831,8 @@ fn run_corpus(label: &str, text: &str) {
              row_tag.end_to_end_at1, NDOC, row_tag.end_to_end_at3, NDOC, row_tag.score_compares);
     println!("    hier E176e (ngram-only, K+|cluster|)| {:>4}/{:<2} | {:>4}/{:<2} | {:>5}",
              row_ngram.end_to_end_at1, NDOC, row_ngram.end_to_end_at3, NDOC, row_ngram.score_compares);
+    println!("    hier E176e (hybrid,     K+|cluster|)| {:>4}/{:<2} | {:>4}/{:<2} | {:>5}",
+             row_hybrid.end_to_end_at1, NDOC, row_hybrid.end_to_end_at3, NDOC, row_hybrid.score_compares);
 }
 
 // ── コーパス (E176b と同じ) ────────────────────────
