@@ -794,7 +794,7 @@ fn run_corpus(label: &str, text: &str) {
     let aat_f2 = build_aat_f2(&docs);
     let inv_aat_f2 = mat16_inv_f2(&aat_f2);
     println!("\n─── F2 疑似逆 ───");
-    println!("  AAᵀ ∈ GF(2)^{{16x16}} の F2 反転     : {}",
+    println!("  AAᵀ ∈ GF(2)^{{NxN}} (N=NDOC={NDOC}) の F2 反転     : {}",
              if inv_aat_f2.is_some() { "✓ 非特異 → A⁺_F2 = Aᵀ·(AAᵀ)⁻¹ 構成可" }
              else { "✗ 特異 → 完全 Penrose は構成不可" });
 
@@ -817,11 +817,11 @@ fn run_corpus(label: &str, text: &str) {
         // ℤ path
         let aat_z = build_aat_i(&docs);
         println!("\n─── ℤ 疑似逆 ───");
-        println!("  AAᵀ ∈ ℤ^{{16x16}} の対称性確認     : {}",
+        println!("  AAᵀ ∈ ℤ^{{NxN}} (N=NDOC={NDOC}) の対称性確認     : {}",
                  if mati_eq(&aat_z, &mati_transpose(&aat_z)) { "✓" } else { "✗" });
         match det_and_adj(&aat_z) {
             AdjRes::Ok(det_z, adj_z) => {
-                println!("  AAᵀ ∈ ℤ^{{16x16}} の det           : {}", det_z);
+                println!("  AAᵀ ∈ ℤ^{{NxN}} (N=NDOC={NDOC}) の det           : {}", det_z);
                 let pinv_z = build_pinv_z(&docs, &adj_z);
                 let dev_aap = check_penrose_aap_z(&docs, &pinv_z, det_z);
                 let dev_p1 = check_penrose1_z(&docs, &pinv_z, det_z);
@@ -835,10 +835,10 @@ fn run_corpus(label: &str, text: &str) {
                 evaluate_recall(label, &docs, &pinv_f2, &pinv_z, det_z, 100, 0xc0de);
             }
             AdjRes::Zero => {
-                println!("  AAᵀ ∈ ℤ^{{16x16}} det = 0 → 特異 (構成不可)");
+                println!("  AAᵀ ∈ ℤ^{{NxN}} (N=NDOC={NDOC}) det = 0 → 特異 (構成不可)");
             }
             AdjRes::Overflow => {
-                println!("  AAᵀ ∈ ℤ^{{16x16}} det が i128 範囲外 → bigint 必要 (本ビルドではスキップ)");
+                println!("  AAᵀ ∈ ℤ^{{NxN}} (N=NDOC={NDOC}) det が i128 範囲外 → bigint 必要 (本ビルドではスキップ)");
                 println!("  ※ F2 で非特異が確認済の場合、ℤ 上でも非特異 (det 奇数) であることが保証される");
             }
         }

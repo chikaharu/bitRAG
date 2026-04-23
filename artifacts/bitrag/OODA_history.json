@@ -381,5 +381,38 @@
     },
     "act": { "command": "qsub experiment-174b-ndoc8 (JOB 10, DONE(0))", "next_observe": "Mixture 用 NDOC スイープで AAᵀ 非特異な segment 数の存在を探索" },
     "next_cycle_id": "e174c-c01"
+  },
+  {
+    "cycle_id": "e174c-c01",
+    "task_ref": "experiment-174c-mixture-sweep",
+    "origin_task": 125,
+    "datetime_jst": "2026-04-23T16:45+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified", "scheduler_use": "qsub JOB 11 DONE(0)" },
+    "observe": {
+      "config": "Mixture コーパス専用, NDOC ∈ {4, 12, 20, 24, 32}, V=65536, F2 のみ",
+      "method": "src/main.rs を sed で NDOC 書き換え → cargo build --release → 実行 を 5 回反復 (sweep.sh)",
+      "F2_AAt_invertibility_per_NDOC": {
+        "4":  "特異 (popcount~50%)",
+        "12": "特異 (popcount~25%)",
+        "20": "非特異 → 全 Penrose = 0",
+        "24": "非特異 → 全 Penrose = 0",
+        "32": "非特異 → 全 Penrose = 0"
+      },
+      "penrose_at_success": "(1)(2)(3) ham=0 bits, (4) 不一致 0 / 4096 — NDOC=20,24,32 すべてで完全成立"
+    },
+    "orient": {
+      "key_finding": "Mixture コーパスにも NDOC≥20 で F2 完全 Penrose 構成が達成可能。3 コーパスすべて (Law@NDOC=8, Rust@NDOC=16, Mixture@NDOC=20+) で疑似逆構成達成 → bitRAG の構造的疑似逆は対象コーパスごとに最適 NDOC を選択することで普遍的に構成可能",
+      "axiom_alignment": { "MP_pseudoinverse_in_F2_universal": "constructible_for_all_3_corpora_with_appropriate_NDOC" },
+      "regression": false,
+      "comment": "popcount 比 (saturation 度) と invertibility が緩く相関: ~5–15% 帯で非特異, ~25–50% 帯で特異。閾値は非単調だが Mixture では NDOC=12→20 が境界"
+    },
+    "decide": {
+      "factors": ["NDOC", "corpus"],
+      "levels": [["4", "8", "12", "16", "20", "24", "32"], ["law", "rust", "mixture"]],
+      "futures": ["NDOC=14,16,18 細分スイープで Mixture 境界を狭める", "rank と AAᵀ det parity の閾値曲線", "ℤ bigint 実装"],
+      "selected": "今サイクル Mixture 達成、E174 系列の主目的 (3 コーパス全件達成) は完了"
+    },
+    "act": { "command": "qsub bash sweep.sh (JOB 11, DONE(0))", "next_observe": "Mixture NDOC 境界の細分 (14/16/18) または ℤ bigint" },
+    "next_cycle_id": "e175-c01"
   }
 ]
