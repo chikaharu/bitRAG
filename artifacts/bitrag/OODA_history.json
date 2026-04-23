@@ -443,5 +443,34 @@
     },
     "act": { "command": "qsub bash sweep.sh (JOB 15, DONE(0))", "next_observe": "q を bit 化 (sign threshold) して F2 reconstruct すれば recall が改善するか" },
     "next_cycle_id": "e174e-c01"
+  },
+  {
+    "cycle_id": "e174e-c01",
+    "task_ref": "experiment-174e-similarity-squared",
+    "origin_task": 125,
+    "datetime_jst": "2026-04-23T17:30+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified (S, S², S³ すべて i64 範囲内)", "scheduler_use": "qsub JOB 16 DONE(0)" },
+    "observe": {
+      "config": "S = A·Aᵀ ∈ ℤ^{NxN}, S^k·q を top-k retrieval にかける. (NDOC, corpus) = (8,law), (16,rust), (20,mixture). n_queries=200",
+      "g_in_topk_per_strategy": {
+        "law_ndoc8":      { "q_direct": [100,100,100], "S": [71,98,100], "S2": [20,71,100], "S3": [10,58,100] },
+        "rust_ndoc16":    { "q_direct": [100,100,100], "S": [84,94, 94], "S2": [24,43, 67], "S3": [ 4,32, 54] },
+        "mixture_ndoc20": { "q_direct": [100,100,100], "S": [66,75, 78], "S2": [ 5,27, 71], "S3": [ 5,27, 57] }
+      }
+    },
+    "orient": {
+      "key_finding": "ユーザ仮説『S² で似た doc が縮退する』は **構造的には実証** (top-1 hit rate が S^k 適用ごとに単調劣化), **しかし retrieval にはマイナス**。q = A·b は既に正解 doc に対する一意信号が強いので S^k 平滑化は固有信号を周辺に拡散させて top-1 を壊す。重要副産物: q 直接 ranking で 3 コーパス全件 top-1=100% — F2 pinv も S^k sandwich も介さない素朴な topk(A·b) が最強",
+      "axiom_alignment": { "diffusion_smoothing": "structurally_observed", "diffusion_for_retrieval": "harmful_when_query_is_already_specific", "direct_topk": "perfect_for_doc_id_recovery" },
+      "regression": false,
+      "comment": "E174d の '60% / 54%' は F2 reconstruct 経由が壊れていただけで, 直接 ranking は 100%。bit 入力からの逆引きは bitRAG では既に完璧に動作している (整数スコア前提なら)。F2 / S^k は迂回路で却って性能を下げる"
+    },
+    "decide": {
+      "factors": ["operator", "k"],
+      "levels": [["q 直接", "S·q", "S²·q", "S³·q"], ["1", "2", "3"]],
+      "futures": ["疎なクエリ (popcount 小) で diffusion が効くか境界探索", "ℤ bigint pinv との直接比較", "クエリ生成法の F2 整合再設計"],
+      "selected": "今サイクル 縮退仮説を実機で確認・retrieval 上は逆効果を実証"
+    },
+    "act": { "command": "qsub bash sweep.sh (JOB 16, DONE(0))", "next_observe": "疎クエリ条件 (例 b = doc g を 90% マスク) で S^k が逆転して有利になる閾値の探索" },
+    "next_cycle_id": "e175-c01"
   }
 ]

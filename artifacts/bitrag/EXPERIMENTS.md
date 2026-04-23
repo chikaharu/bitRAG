@@ -29,6 +29,7 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E174b | 疑似逆行列の検証 (GF(2), NDOC=8 = E163b 互換) | — | — | — | 法律・Rust・Mixture |
 | E174c | Mixture NDOC スイープ (∈ {4,12,20,24,32}) | — | — | — | Mixture |
 | E174d | F2 単独 逆引き recall@k 実機測定 (n=200) | — | — | — | 法律@8・Rust@16・Mixture@20 |
+| E174e | 類似度行列 sandwich (S^k·q, k∈{1,2,3}) ℤ retrieval | — | — | — | 法律@8・Rust@16・Mixture@20 |
 
 > **E174 系列補足**: 順方向 bit 行列 $A \in \{0,1\}^{N \times V}$ ($V=2^{16}$) について, $AA^\top \in \mathrm{GF}(2)^{N \times N}$ が非特異なら $A^+ := A^\top (AA^\top)^{-1}$ が Penrose 4 条件を **F2 上で完全に** 満たすこと (条件 1–3 はハミング差異 0 bit, 条件 4 は 4096 サンプル対称性 0/4096 不一致) を実機構成的に確認。コーパスと NDOC の組合せ別:
 > - **法律 (Law)**: NDOC=8 ✓ (E174b), NDOC=16 ✗ (E174)
@@ -45,7 +46,25 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 > | (16, Rust) | 1,542 | 10,233 | **5%** | 27% | 58% | **60%** (120/200) |
 > | (20, Mixture) | 6,258 | 29,698 | **7%** | 27% | 57% | **54%** (108/200) |
 >
-> ham(b, b̂) > |b| となるのは クエリ q が ℤ スコアで生成されるのに F2 reconstruct は q & 1 (mod 2) しか採用しないため。$A \cdot A^+ = I$ は F2 上で成立しても, ℤ→F2 の入力ブリッジが未整備で実用 recall (g-truth ∈ top-10) は **ランダム baseline (10/N = Rust 62.5%, Mixture 50%) と統計的有意差なし** (n=200, 95% CI ±~7pt 内に収まる: Rust 60% vs 62.5% = -2.5pt, Mixture 54% vs 50% = +4pt)。**Penrose 4 条件成立 ≠ 実用 recall** という重要な乖離を実証。詳細: `experiment-174d-f2-recall/results/recall.txt`。次回方針: q の bit 化 (E174e), ℤ bigint pinv (E175), n=1000+ で Wilson CI 付き再評価。
+> ham(b, b̂) > |b| となるのは クエリ q が ℤ スコアで生成されるのに F2 reconstruct は q & 1 (mod 2) しか採用しないため。$A \cdot A^+ = I$ は F2 上で成立しても, ℤ→F2 の入力ブリッジが未整備で実用 recall (g-truth ∈ top-10) は **ランダム baseline (10/N = Rust 62.5%, Mixture 50%) と統計的有意差なし** (n=200, 95% CI ±~7pt 内に収まる: Rust 60% vs 62.5% = -2.5pt, Mixture 54% vs 50% = +4pt)。**Penrose 4 条件成立 ≠ 実用 recall** という重要な乖離を実証。詳細: `experiment-174d-f2-recall/results/recall.txt`。
+>
+> **E174e 補足 (類似度行列 sandwich, ℤ retrieval, n=200)**: ユーザ仮説『$S^2$ で似た doc が縮退するのでは』を実機検証。$S = A A^\top \in \mathbb{Z}^{N \times N}$, $S^k \cdot q$ で top-k retrieval を比較 (ground-truth doc が top-k に入る率 %):
+>
+> | 戦略 | Law@8 (1/5/10) | Rust@16 (1/5/10) | Mixture@20 (1/5/10) |
+> |---|---:|---:|---:|
+> | **q 直接 (oracle)** | **100/100/100** | **100/100/100** | **100/100/100** |
+> | $S \cdot q$ | 71/98/100 | 84/94/94 | 66/75/78 |
+> | $S^2 \cdot q$ (提案) | 20/71/100 | 24/43/67 | 5/27/71 |
+> | $S^3 \cdot q$ | 10/58/100 | 4/32/54 | 5/27/57 |
+>
+> **「縮退」仮説は構造的に実証** (top-1 が S^k 適用ごとに単調劣化: 100→71→20→10), **ただし retrieval にはマイナス**。q = A·b に既に含まれる正解 doc への一意信号が, $S^k$ 平滑化で周辺に拡散して薄まり top-1 が壊れる。古典 diffusion / spectral clustering と整合。**重要副産物: q 直接 ranking で 3 コーパス全件 top-1 = 100%** — つまり「bit 入力 → 正解 doc 特定」は **F2 pinv も $S^k$ sandwich も介さない素朴な topk(A·b) で完璧に達成**されており, E174d の 60% / 54% は F2 reconstruct 経由が壊れていただけだった。詳細: `experiment-174e-similarity-squared/results/diffusion.txt`。
+>
+> 次回方針: 疎クエリ条件 (b を 90% マスクなど) で diffusion が逆転して有利になる閾値の探索, ℤ bigint pinv (E175)。
+>
+> **E174e スコープ注記** (architect レビュー反映):
+> - **Law@8 の top-10 = 100% は自明** (k=10 ≥ N=8 のため必ず全 doc が含まれる)。表中ランダム基準の "125% (top-10)" もこのアーティファクト。Law は top-1/top-5 のみ有意。
+> - **クエリ生成は in-distribution**: 各 query b は `random_subset(docs[g], 2)` で正解 doc 自身の部分集合から作られる。よって「q 直接 ranking で top-1 = 100%」は **このオラクル条件下での結果** であり, ノイズ付き / OOD クエリでの頑健性は別途検証要 (E175 候補)。
+> - **算術オーバーフロー検査未実施**: S², S³ の i64 累積は理論上 N·V² ≈ 2³⁶ で安全だが checked_mul/i128 累積でのフォーマル検証は未済。観測値からの max bound は今回ログ出力していない。
 
 ---
 
