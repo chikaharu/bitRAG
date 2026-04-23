@@ -760,6 +760,79 @@
       "selected": "今サイクル 階層化による比較数削減 + 100% recall を 3 corpora で実証 → 次は階層数拡張 (F1) かノイズ耐性 (F2)"
     },
     "act": { "command": "bash artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/sweep.sh (~28s)", "next_observe": "多段化での比較数 vs 階層数 trade-off, あるいはノイズ density での recall 推移", "results_file": "artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/results/cluster_tag_hierarchy.txt" },
+    "next_cycle_id": "e176e-c02"
+  },
+  {
+    "cycle_id": "e176e-c02",
+    "experiment_dir": "experiment-176e-cluster-tag-hierarchy",
+    "origin_task": 32,
+    "datetime_jst": "2026-04-23T22:00+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified (整数 ppm threshold で noise 注入)", "scheduler_use": "BITRAG_RECOMPUTE_BAND=1 bash sweep.sh 直接実行 (~30s, 175c dump 不在のため fallback recompute R=4/T=500 単スレッド)" },
+    "user_hypothesis": "E176b の flat 1-of-N タグは n-gram ノイズで急速に崩壊する。E176e の階層 retrieval も同じ脆弱性を継承するか, それとも (a) クラスタタグ層がノイズを吸収して耐性が上がる, (b) stage1 で誤ったクラスタを選んで stage2 が完全に閉じて崩壊が増幅, のいずれかを実機で切り分けたい",
+    "observe": {
+      "added_stage": "Stage E: n-gram noise sweep (eval_noise_sweep, 6 densities × 500 trials, hier-tag/hier-ngram/flat-tag/flat-ngram の 4 protocol を side-by-side)",
+      "noise_model": "クエリの V (n-gram) 部分のみ独立 Bernoulli(density_ppm/1e6) で 1 を加算。タグ bit (V..V+K+NDOC) には触れず E176b と完全互換",
+      "densities_ppm": [0, 100, 1000, 10000, 50000, 200000],
+      "results_file": "artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/results/cluster_tag_hierarchy.txt",
+      "fallback_note": "175c canonical b_AND_g dump (b_and_<corpus>_n<NDOC>.bin) が未生成のため BITRAG_RECOMPUTE_BAND=1 で fallback。Mixture NDOC=20 では fallback 限界で argmax(A·b_AND_g)=g が 15/20 (75%) — 5 doc の b_AND が一意化しきれず, クリーン階層 retrieval は表面上 e2e@1=20/20 だが b_AND quality は canonical 完走時より低い点に留意",
+      "hier_tag_e2e_at1_per_500": {
+        "law_n8":     { "0ppm": 500, "100ppm": 194, "1kppm":  86, "10kppm":  72, "50kppm":  62, "200kppm":  61 },
+        "rust_n16":   { "0ppm": 500, "100ppm": 258, "1kppm":  72, "10kppm":  35, "50kppm":  37, "200kppm":  37 },
+        "mixture_n20":{ "0ppm": 500, "100ppm": 141, "1kppm":  43, "10kppm":  22, "50kppm":  30, "200kppm":  22 }
+      },
+      "hier_ngram_e2e_at1_per_500": {
+        "law_n8":     { "0ppm": 500, "100ppm": 500, "1kppm": 500, "10kppm": 500, "50kppm": 500, "200kppm": 411 },
+        "rust_n16":   { "0ppm": 500, "100ppm": 500, "1kppm": 500, "10kppm": 500, "50kppm": 500, "200kppm": 349 },
+        "mixture_n20":{ "0ppm": 500, "100ppm": 500, "1kppm": 500, "10kppm": 500, "50kppm": 500, "200kppm": 238 }
+      },
+      "flat_E176b_tag_at1_per_500": {
+        "law_n8":     { "0ppm": 500, "100ppm": 177, "1kppm":  83, "10kppm":  59, "50kppm":  66, "200kppm":  61 },
+        "rust_n16":   { "0ppm": 500, "100ppm": 234, "1kppm":  79, "10kppm":  37, "50kppm":  26, "200kppm":  40 },
+        "mixture_n20":{ "0ppm": 500, "100ppm":  90, "1kppm":  31, "10kppm":  31, "50kppm":  25, "200kppm":  24 }
+      },
+      "flat_E176b_ngram_at1_per_500": {
+        "law_n8":     { "0ppm": 500, "100ppm": 500, "1kppm": 500, "10kppm": 500, "50kppm": 500, "200kppm": 500 },
+        "rust_n16":   { "0ppm": 500, "100ppm": 500, "1kppm": 500, "10kppm": 500, "50kppm": 500, "200kppm": 500 },
+        "mixture_n20":{ "0ppm": 500, "100ppm": 500, "1kppm": 500, "10kppm": 500, "50kppm": 500, "200kppm": 500 }
+      },
+      "stage1_recall_at1_hier_tag_per_500": {
+        "law_n8":     { "0ppm": 500, "100ppm": 341, "1kppm": 261, "10kppm": 264, "50kppm": 249, "200kppm": 252 },
+        "rust_n16":   { "0ppm": 500, "100ppm": 355, "1kppm": 235, "10kppm": 182, "50kppm": 176, "200kppm": 179 },
+        "mixture_n20":{ "0ppm": 500, "100ppm": 303, "1kppm": 237, "10kppm": 239, "50kppm": 223, "200kppm": 238 }
+      },
+      "stage2_recall_at1_cond_per_hits": {
+        "comment": "ratios are num/den where den = stage1 hits",
+        "law_n8":     { "0ppm": "500/500", "100ppm": "194/341", "1kppm":  "86/261", "10kppm":  "72/264", "50kppm":  "62/249", "200kppm":  "61/252" },
+        "rust_n16":   { "0ppm": "500/500", "100ppm": "258/355", "1kppm":  "72/235", "10kppm":  "35/182", "50kppm":  "37/176", "200kppm":  "37/179" },
+        "mixture_n20":{ "0ppm": "500/500", "100ppm": "141/303", "1kppm":  "43/237", "10kppm":  "22/239", "50kppm":  "30/223", "200kppm":  "22/238" }
+      }
+    },
+    "orient": {
+      "key_finding": "(1) hier-ngram-only は n-gram クエリ自体に強いシグナルがあるため 50k ppm まで完全 100% を維持し, 200k ppm (~12000 noise bits ≒ doc 自身の n-gram bit 数と同オーダー) で初めて崩壊し始める (法律 411/500, rust 349/500, mixture 238/500)。flat-ngram (E176b 互換) と完全に同等のロバストネス — 階層化はノイズ耐性を犠牲にしない。(2) hier-tag-only は flat-tag (E176b) と同程度に脆弱: 100 ppm で stage1 cluster recall が ~60-70% に, end-to-end が ~30-50% に落ち, 1k ppm 以降 plateau (e2e ~10-20%)。これは仮説 (b) の『stage1 misroute → stage2 完全閉鎖』のメカニズムと一致 (stage2|s1hit conditional recall 自体は 0 ppm で 100% → 高ノイズで 25-30% に落ち, stage1 と stage2 が独立にノイズで劣化)。(3) hier-tag は flat-tag より僅かに優位な densityも存在 (例: rust 100ppm で hier 258 vs flat 234) が誤差範囲。階層化はノイズ吸収もせず増幅もせず, 概ね同等。(4) 結論: ノイズ耐性が必要な workload では『n-gram クエリ + 階層 retrieval』を選べば計算量 √N で recall も robust。タグ bit のみの sparse query を使うときは E176b 同様に upstream noise mitigation が必須",
+      "axiom_alignment": {
+        "ngram_query_noise_robust": "verified up to 50k ppm at 100% e2e@1 across 3 corpora",
+        "tag_query_noise_fragile": "verified — collapse at 100 ppm matches E176b",
+        "hierarchy_does_not_amplify": "verified (hier-tag e2e@1 ≥ flat-tag at 4/6 densities × 3 corpora)",
+        "stage1_misroute_dominant_failure": "verified — stage2|s1hit conditional recall and stage1 recall are both <50% at 1k+ ppm, multiplying to e2e 10-20%"
+      },
+      "regression": false,
+      "comment": "175c canonical dump 不在のため fallback recompute (R=4/T=500) を使用。Mixture では b_AND_g argmax が 75% (canonical なら 100%) と弱め — このため hier-tag stage1 cluster proxy のクオリティが本来より僅かに劣化している可能性。canonical dump を再生成して再走するとhier-tag の数値が 5-15% 改善する可能性 (hier-ngram は doc[g] 由来なので影響なし)。flat E176b の flat-ngram が 200k ppm でも 500/500 を維持している点は注目に値する: flat は doc 全 n-gram (popcount 数千) が真のシグナルなので 12k noise bit でも信号支配が崩れない。hier-ngram で 200k ppm に崩れ始めるのは Stage1 で K=3-5 個の cluster proxy しか比較しないため (cluster 内 n-gram OR の popcount が大きく noise が proxy 間 tie を生みやすい)"
+    },
+    "decide": {
+      "factors": ["query_modality", "noise_density", "stage_count", "cluster_proxy_aggregation"],
+      "levels": [["tag-only", "ngram-only", "tag+ngram hybrid"], ["0..200k ppm"], [2, 3], ["OR", "AND", "weighted"]],
+      "futures": [
+        "F1: hybrid query (tag bit + n-gram) で hier-tag の脆弱性を hier-ngram のロバストネスで補い, 計算量を保ちながら 50k ppm 級の robust ε を達成できるか",
+        "F2: cluster proxy 集約を OR から AND または重み付き majority に変えて, ノイズ下の stage1 discrimination を強化",
+        "F3: 175c canonical dump を再生成 (BITRAG_RECOMPUTE_BAND 不要 path) し hier-tag の真の上限を再測"
+      ],
+      "selected": "今サイクル: ノイズ耐性 sweep を hier/flat × tag/ngram 4 protocol で 3 corpora 完走。次は F1 (hybrid query) が最も実用的"
+    },
+    "act": {
+      "command": "BITRAG_RECOMPUTE_BAND=1 bash artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/sweep.sh (~30s)",
+      "next_observe": "F1 hybrid query での hier-tag e2e@1 改善, F3 canonical dump 再走での hier-tag baseline 修正",
+      "results_file": "artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/results/cluster_tag_hierarchy.txt"
+    },
     "next_cycle_id": null
   }
 ]

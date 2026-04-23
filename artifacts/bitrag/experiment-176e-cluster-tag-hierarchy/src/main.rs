@@ -440,6 +440,185 @@ fn eval_hierarchical(label: &str, docs: &[Bitmap], assign: &[usize],
     row
 }
 
+// ─────────────────────────────────────────────────────
+// n-gram ノイズ耐性 sweep (E176b と同じ density セットで side-by-side)
+//   noise model (E176b に揃える):
+//     - 各クエリ b の V (n-gram) 部分の各 bit を独立に density_ppm/1e6 で 1 にする。
+//     - V..V+K+NDOC のタグ bit には触れない (tag は意図のシグナルとして温存)。
+//   評価:
+//     - hier-tag-only / hier-ngram-only の stage1@1, stage2@1|s1hit, e2e@1, e2e@3
+//     - flat-tag-only / flat-ngram-only (E176b 互換, 1-of-N 直交タグのみ)
+//   各 density で n_trials 回 doc を一様サンプル。
+// ─────────────────────────────────────────────────────
+fn add_ngram_noise_ext(b: &mut [u64], density_per_million: u64, rng: &mut Rng) -> u32 {
+    let mut added = 0u32;
+    for w in 0..WORDS {
+        for bit in 0..64 {
+            if rng.rand_range(1_000_000) < density_per_million {
+                let m = 1u64 << bit;
+                if (b[w] & m) == 0 { added += 1; }
+                b[w] |= m;
+            }
+        }
+    }
+    added
+}
+
+struct NoiseRow {
+    density_ppm: u64,
+    added_avg: u64,
+    // hier-tag
+    ht_s1_at1: u64,
+    ht_s2_at1_num: u64,
+    ht_s2_at1_den: u64,
+    ht_e2e_at1: u64,
+    ht_e2e_at3: u64,
+    // hier-ngram
+    hn_s1_at1: u64,
+    hn_s2_at1_num: u64,
+    hn_s2_at1_den: u64,
+    hn_e2e_at1: u64,
+    hn_e2e_at3: u64,
+    // flat E176b 互換
+    ft_at1: u64,
+    fn_at1: u64,
+    fn_at3: u64,
+    n_trials: u64,
+}
+
+fn eval_noise_sweep(label: &str, docs: &[Bitmap], assign: &[usize], k_clusters: usize,
+                    n_trials: usize, seed: u64) -> Vec<NoiseRow> {
+    let docs_ext = build_docs_ext(docs, assign, k_clusters);
+    let clusters_ext = build_clusters_ext(docs, assign, k_clusters);
+    let cluster_members: Vec<Vec<usize>> = (0..k_clusters)
+        .map(|c| (0..NDOC).filter(|&i| assign[i] == c).collect())
+        .collect();
+    // E176b 互換 flat docs_ext (V+NDOC)
+    let words_flat = WORDS + (NDOC + 63) / 64;
+    let mut docs_flat: Vec<Vec<u64>> = Vec::with_capacity(NDOC);
+    for i in 0..NDOC {
+        let mut e = vec![0u64; words_flat];
+        e[..WORDS].copy_from_slice(&docs[i]);
+        let pos = V + i;
+        e[pos >> 6] |= 1u64 << (pos & 63);
+        docs_flat.push(e);
+    }
+    let densities_ppm: [u64; 6] = [0, 100, 1_000, 10_000, 50_000, 200_000];
+    println!(
+        "  E176e × n-gram noise sweep ({}, NDOC={}, K={}, n_trials={}):",
+        label, NDOC, k_clusters, n_trials
+    );
+    println!("    density | added | hier-tag (s1@1 s2@1|h e2e@1 e2e@3) | hier-ng (s1@1 s2@1|h e2e@1 e2e@3) | flat-E176b (tag@1 ng@1 ng@3)");
+    let mut rows: Vec<NoiseRow> = Vec::with_capacity(densities_ppm.len());
+    for &dppm in &densities_ppm {
+        let mut row = NoiseRow {
+            density_ppm: dppm, added_avg: 0,
+            ht_s1_at1: 0, ht_s2_at1_num: 0, ht_s2_at1_den: 0, ht_e2e_at1: 0, ht_e2e_at3: 0,
+            hn_s1_at1: 0, hn_s2_at1_num: 0, hn_s2_at1_den: 0, hn_e2e_at1: 0, hn_e2e_at3: 0,
+            ft_at1: 0, fn_at1: 0, fn_at3: 0,
+            n_trials: n_trials as u64,
+        };
+        let mut rng = Rng::new(seed.wrapping_add(dppm).wrapping_mul(0x9e37_79b9));
+        let mut sum_added: u64 = 0;
+        for _ in 0..n_trials {
+            let g = (rng.rand_range(NDOC as u64)) as usize;
+            let true_c = assign[g];
+
+            // ── hier-tag ────────────────────────────
+            let mut q1 = input_cluster_tag(true_c, k_clusters);
+            let added1 = add_ngram_noise_ext(&mut q1, dppm, &mut rng);
+            sum_added += added1 as u64;
+            let s1: Vec<i64> = (0..k_clusters)
+                .map(|c| ext_andpop(&clusters_ext[c], &q1) as i64).collect();
+            let tk1 = topk_idx(&s1, k_clusters.min(2));
+            if tk1[0] == true_c { row.ht_s1_at1 += 1; }
+            let pred_c = tk1[0];
+            let mut q2 = input_doc_tag(g, k_clusters);
+            let added2 = add_ngram_noise_ext(&mut q2, dppm, &mut rng);
+            sum_added += added2 as u64;
+            let members = &cluster_members[pred_c];
+            let s2: Vec<i64> = members.iter()
+                .map(|&i| ext_andpop(&docs_ext[i], &q2) as i64).collect();
+            let order = topk_idx(&s2, members.len().min(3));
+            let pred_top1 = if order.is_empty() { usize::MAX } else { members[order[0]] };
+            let pred_top3: Vec<usize> = order.iter().map(|&oi| members[oi]).collect();
+            if pred_c == true_c {
+                row.ht_s2_at1_den += 1;
+                if pred_top1 == g { row.ht_s2_at1_num += 1; }
+            }
+            if pred_top1 == g { row.ht_e2e_at1 += 1; }
+            if pred_top3.contains(&g) { row.ht_e2e_at3 += 1; }
+
+            // ── hier-ngram ──────────────────────────
+            let mut q1n = input_ngram_only(&docs[g], k_clusters);
+            let added3 = add_ngram_noise_ext(&mut q1n, dppm, &mut rng);
+            sum_added += added3 as u64;
+            let s1n: Vec<i64> = (0..k_clusters)
+                .map(|c| ext_andpop(&clusters_ext[c], &q1n) as i64).collect();
+            let tk1n = topk_idx(&s1n, k_clusters.min(2));
+            if tk1n[0] == true_c { row.hn_s1_at1 += 1; }
+            let pred_cn = tk1n[0];
+            let mut q2n = input_ngram_only(&docs[g], k_clusters);
+            let added4 = add_ngram_noise_ext(&mut q2n, dppm, &mut rng);
+            sum_added += added4 as u64;
+            let members_n = &cluster_members[pred_cn];
+            let s2n: Vec<i64> = members_n.iter()
+                .map(|&i| ext_andpop(&docs_ext[i], &q2n) as i64).collect();
+            let order_n = topk_idx(&s2n, members_n.len().min(3));
+            let pred_top1_n = if order_n.is_empty() { usize::MAX } else { members_n[order_n[0]] };
+            let pred_top3_n: Vec<usize> = order_n.iter().map(|&oi| members_n[oi]).collect();
+            if pred_cn == true_c {
+                row.hn_s2_at1_den += 1;
+                if pred_top1_n == g { row.hn_s2_at1_num += 1; }
+            }
+            if pred_top1_n == g { row.hn_e2e_at1 += 1; }
+            if pred_top3_n.contains(&g) { row.hn_e2e_at3 += 1; }
+
+            // ── flat E176b: tag-only ────────────────
+            let mut qf = vec![0u64; words_flat];
+            let pos = V + g;
+            qf[pos >> 6] |= 1u64 << (pos & 63);
+            let added5 = add_ngram_noise_ext(&mut qf, dppm, &mut rng);
+            sum_added += added5 as u64;
+            let sf: Vec<i64> = (0..NDOC).map(|i| {
+                let mut x = 0u32;
+                for w in 0..words_flat { x += (docs_flat[i][w] & qf[w]).count_ones(); }
+                x as i64
+            }).collect();
+            if topk_idx(&sf, 1)[0] == g { row.ft_at1 += 1; }
+
+            // ── flat E176b: ngram-only ──────────────
+            let mut qfn = vec![0u64; words_flat];
+            qfn[..WORDS].copy_from_slice(&docs[g]);
+            let added6 = add_ngram_noise_ext(&mut qfn, dppm, &mut rng);
+            sum_added += added6 as u64;
+            let sfn: Vec<i64> = (0..NDOC).map(|i| {
+                let mut x = 0u32;
+                for w in 0..words_flat { x += (docs_flat[i][w] & qfn[w]).count_ones(); }
+                x as i64
+            }).collect();
+            let tkfn = topk_idx(&sfn, 3);
+            if tkfn[0] == g { row.fn_at1 += 1; }
+            if tkfn.contains(&g) { row.fn_at3 += 1; }
+        }
+        // 6 ノイズ injection / trial → 平均 added は 6 で割る
+        row.added_avg = sum_added / (n_trials as u64 * 6);
+        let nt = row.n_trials;
+        let den_t = row.ht_s2_at1_den.max(1);
+        let den_n = row.hn_s2_at1_den.max(1);
+        println!(
+            "    {:>7} | {:>5} | ({:>3}/{} {:>3}/{:<3} {:>3}/{} {:>3}/{}) | ({:>3}/{} {:>3}/{:<3} {:>3}/{} {:>3}/{}) | ({:>3}/{} {:>3}/{} {:>3}/{})",
+            row.density_ppm, row.added_avg,
+            row.ht_s1_at1, nt, row.ht_s2_at1_num, den_t, row.ht_e2e_at1, nt, row.ht_e2e_at3, nt,
+            row.hn_s1_at1, nt, row.hn_s2_at1_num, den_n, row.hn_e2e_at1, nt, row.hn_e2e_at3, nt,
+            row.ft_at1, nt, row.fn_at1, nt, row.fn_at3, nt,
+        );
+        rows.push(row);
+    }
+    let _ = label;
+    rows
+}
+
 // 比較対象: E176b 互換 (1-of-N 直交タグのみ, クラスタ軸なし)
 //   Stage なし flat retrieval を doc tag-only / ngram-only で測定.
 fn eval_flat_e176b(_label: &str, docs: &[Bitmap]) -> (u64, u64, u64) {
@@ -581,6 +760,11 @@ fn run_corpus(label: &str, text: &str) {
              flat_ng_t1, NDOC, flat_ng_t1 * 100 / NDOC as u64);
     println!("    flat ngram-only top-3          : {}/{} ({}%)",
              flat_ng_t3, NDOC, flat_ng_t3 * 100 / NDOC as u64);
+
+    // 4.5 ノイズ耐性 sweep (新規, vs E176b 同 density)
+    println!("\n─── Stage E: n-gram noise sweep (vs E176b 同 density, n_trials=500) ───");
+    let noise_rows = eval_noise_sweep(label, &docs, &assign, k_clusters, 500, 0xa176_e_001);
+    let _ = noise_rows;
 
     // 5. サマリ表
     println!("\n─── Summary ({}, NDOC={}, K={}) ───", label, NDOC, k_clusters);
