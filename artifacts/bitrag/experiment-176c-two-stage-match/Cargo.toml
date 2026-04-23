@@ -1,0 +1,12 @@
+[package]
+name = "experiment-176c-two-stage-match"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "experiment-176c-two-stage-match"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
