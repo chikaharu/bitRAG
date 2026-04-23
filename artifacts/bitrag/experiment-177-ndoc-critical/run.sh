@@ -1,25 +1,13 @@
 #!/usr/bin/env bash
+# E177: scheduler 経由で sweep.sh を qsub し qwait で完了を待つ
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# env.sh を source することで qrun / qsub / qstat / qlog / qwait / qwait-mark が
-# フルパスなしで使えるようになる。
 SCHEDULER_DIR="$(cd "../scheduler" && pwd)"
 # shellcheck source=../scheduler/env.sh
 source "$SCHEDULER_DIR/env.sh"
 
-# ------------------------------------------------------------
-# ビルド
-# ------------------------------------------------------------
-# cargo build --release
-
-# ------------------------------------------------------------
-# 実験実行
-# ------------------------------------------------------------
-mkdir -p results
-
-# 典型的な実行パターン:
-#   ./target/release/<experiment-binary> > results/result.txt 2>&1
-#
-# qrun を使って非同期ジョブとして投入する場合:
-#   qrun -- ./target/release/<experiment-binary>
+JOB=$(qsub bash "$(pwd)/sweep.sh")
+echo "[submit] job=${JOB}"
+qwait "${JOB}"
+qlog "${JOB}" || true
