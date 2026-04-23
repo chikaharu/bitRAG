@@ -672,6 +672,160 @@ fn eval_noise_sweep(label: &str, docs: &[Bitmap], assign: &[usize], k_clusters: 
     rows
 }
 
+// ─────────────────────────────────────────────────────
+// Task 55: realistic upstream tag-classifier noise sweep
+//   Tag bit には独立に 2 つのノイズチャネルを通す:
+//     - drop  : 確率 p で意図したタグ bit を立てない (classifier miss)
+//     - flip  : 確率 q で誤ったタグ bit (cluster 帯または doc 帯の他の位置)
+//               を OR で立てる (classifier mis-fire)
+//   これに加え既存の n-gram ノイズ (density_ppm) も V 部分に重畳する。
+//   3 mode (tag-only / ngram-only / hybrid) × 小グリッド (p, q) を sweep し,
+//   hybrid が tag-only と ngram-only を同時に上回る regime を示す。
+// ─────────────────────────────────────────────────────
+fn maybe_set_tag(b: &mut [u64], pos: usize, drop_ppm: u64, rng: &mut Rng) {
+    if rng.rand_range(1_000_000) >= drop_ppm { ext_set(b, pos); }
+}
+fn maybe_or_wrong_tag(b: &mut [u64], lo: usize, hi: usize,
+                      true_pos: usize, flip_ppm: u64, rng: &mut Rng) {
+    if rng.rand_range(1_000_000) >= flip_ppm { return; }
+    let span = (hi - lo) as u64;
+    if span <= 1 { return; }
+    for _ in 0..32 {
+        let pick = lo + rng.rand_range(span) as usize;
+        if pick != true_pos { ext_set(b, pick); return; }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TagNoise { drop_ppm: u64, flip_ppm: u64, ngram_ppm: u64 }
+
+struct TagFlipRow {
+    p_ppm: u64,
+    q_ppm: u64,
+    ng_ppm: u64,
+    // hier-tag (e2e@1)
+    ht_e2e_at1: u64,
+    // hier-ngram (e2e@1)
+    hn_e2e_at1: u64,
+    // hier-hybrid (e2e@1)
+    hh_e2e_at1: u64,
+    n_trials: u64,
+}
+
+fn eval_tag_flip_sweep(label: &str, docs: &[Bitmap], assign: &[usize], k_clusters: usize,
+                       grid_p_ppm: &[u64], grid_q_ppm: &[u64], ng_levels_ppm: &[u64],
+                       n_trials: usize, seed: u64) -> Vec<TagFlipRow> {
+    let docs_ext = build_docs_ext(docs, assign, k_clusters);
+    let clusters_ext = build_clusters_ext(docs, assign, k_clusters);
+    let cluster_members: Vec<Vec<usize>> = (0..k_clusters)
+        .map(|c| (0..NDOC).filter(|&i| assign[i] == c).collect())
+        .collect();
+    let cluster_lo = V;
+    let cluster_hi = V + k_clusters;
+    let doc_lo = V + k_clusters;
+    let doc_hi = V + k_clusters + NDOC;
+
+    println!(
+        "  Task55 tag-flip sweep ({}, NDOC={}, K={}, n_trials={}):",
+        label, NDOC, k_clusters, n_trials
+    );
+    println!("    ng_ppm |  p (drop) |  q (flip) | hier-tag e2e@1 | hier-ng e2e@1 | hier-hy e2e@1 | hy>tag&ng?");
+    let mut rows: Vec<TagFlipRow> = Vec::new();
+
+    for &ng_ppm in ng_levels_ppm {
+        for &p_ppm in grid_p_ppm {
+            for &q_ppm in grid_q_ppm {
+                let noise = TagNoise { drop_ppm: p_ppm, flip_ppm: q_ppm, ngram_ppm: ng_ppm };
+                let mut row = TagFlipRow {
+                    p_ppm, q_ppm, ng_ppm,
+                    ht_e2e_at1: 0, hn_e2e_at1: 0, hh_e2e_at1: 0,
+                    n_trials: n_trials as u64,
+                };
+                let mix_seed = seed
+                    .wrapping_add(p_ppm.wrapping_mul(0x9e37))
+                    .wrapping_add(q_ppm.wrapping_mul(0xbf58))
+                    .wrapping_add(ng_ppm.wrapping_mul(0x94d0));
+                let mut rng = Rng::new(mix_seed);
+
+                for _ in 0..n_trials {
+                    let g = (rng.rand_range(NDOC as u64)) as usize;
+                    let true_c = assign[g];
+                    let true_cluster_pos = cluster_lo + true_c;
+                    let true_doc_pos = doc_lo + g;
+
+                    // ── hier-tag ────────────────────────────
+                    let mut q1 = make_ext(k_clusters);
+                    maybe_set_tag(&mut q1, true_cluster_pos, noise.drop_ppm, &mut rng);
+                    maybe_or_wrong_tag(&mut q1, cluster_lo, cluster_hi,
+                                       true_cluster_pos, noise.flip_ppm, &mut rng);
+                    add_ngram_noise_ext(&mut q1, noise.ngram_ppm, &mut rng);
+                    let s1: Vec<i64> = (0..k_clusters)
+                        .map(|c| ext_andpop(&clusters_ext[c], &q1) as i64).collect();
+                    let pred_c = topk_idx(&s1, 1)[0];
+                    let mut q2 = make_ext(k_clusters);
+                    maybe_set_tag(&mut q2, true_doc_pos, noise.drop_ppm, &mut rng);
+                    maybe_or_wrong_tag(&mut q2, doc_lo, doc_hi,
+                                       true_doc_pos, noise.flip_ppm, &mut rng);
+                    add_ngram_noise_ext(&mut q2, noise.ngram_ppm, &mut rng);
+                    let members = &cluster_members[pred_c];
+                    let s2: Vec<i64> = members.iter()
+                        .map(|&i| ext_andpop(&docs_ext[i], &q2) as i64).collect();
+                    let order = topk_idx(&s2, members.len().min(1));
+                    let pred_top1 = if order.is_empty() { usize::MAX } else { members[order[0]] };
+                    if pred_top1 == g { row.ht_e2e_at1 += 1; }
+
+                    // ── hier-ngram (タグなしなので tag noise の影響を受けない) ─
+                    let mut q1n = input_ngram_only(&docs[g], k_clusters);
+                    add_ngram_noise_ext(&mut q1n, noise.ngram_ppm, &mut rng);
+                    let s1n: Vec<i64> = (0..k_clusters)
+                        .map(|c| ext_andpop(&clusters_ext[c], &q1n) as i64).collect();
+                    let pred_cn = topk_idx(&s1n, 1)[0];
+                    let mut q2n = input_ngram_only(&docs[g], k_clusters);
+                    add_ngram_noise_ext(&mut q2n, noise.ngram_ppm, &mut rng);
+                    let members_n = &cluster_members[pred_cn];
+                    let s2n: Vec<i64> = members_n.iter()
+                        .map(|&i| ext_andpop(&docs_ext[i], &q2n) as i64).collect();
+                    let order_n = topk_idx(&s2n, members_n.len().min(1));
+                    let pred_top1_n = if order_n.is_empty() { usize::MAX } else { members_n[order_n[0]] };
+                    if pred_top1_n == g { row.hn_e2e_at1 += 1; }
+
+                    // ── hier-hybrid (tag bit + n-gram, both 同時に corrupted) ──
+                    let mut q1h = input_ngram_only(&docs[g], k_clusters);
+                    maybe_set_tag(&mut q1h, true_cluster_pos, noise.drop_ppm, &mut rng);
+                    maybe_or_wrong_tag(&mut q1h, cluster_lo, cluster_hi,
+                                       true_cluster_pos, noise.flip_ppm, &mut rng);
+                    add_ngram_noise_ext(&mut q1h, noise.ngram_ppm, &mut rng);
+                    let s1h: Vec<i64> = (0..k_clusters)
+                        .map(|c| ext_andpop(&clusters_ext[c], &q1h) as i64).collect();
+                    let pred_ch = topk_idx(&s1h, 1)[0];
+                    let mut q2h = input_ngram_only(&docs[g], k_clusters);
+                    maybe_set_tag(&mut q2h, true_doc_pos, noise.drop_ppm, &mut rng);
+                    maybe_or_wrong_tag(&mut q2h, doc_lo, doc_hi,
+                                       true_doc_pos, noise.flip_ppm, &mut rng);
+                    add_ngram_noise_ext(&mut q2h, noise.ngram_ppm, &mut rng);
+                    let members_h = &cluster_members[pred_ch];
+                    let s2h: Vec<i64> = members_h.iter()
+                        .map(|&i| ext_andpop(&docs_ext[i], &q2h) as i64).collect();
+                    let order_h = topk_idx(&s2h, members_h.len().min(1));
+                    let pred_top1_h = if order_h.is_empty() { usize::MAX } else { members_h[order_h[0]] };
+                    if pred_top1_h == g { row.hh_e2e_at1 += 1; }
+                }
+                let win = row.hh_e2e_at1 > row.ht_e2e_at1 && row.hh_e2e_at1 > row.hn_e2e_at1;
+                println!(
+                    "    {:>6} | {:>9} | {:>9} | {:>5}/{:<5} | {:>5}/{:<5} | {:>5}/{:<5} | {}",
+                    row.ng_ppm, row.p_ppm, row.q_ppm,
+                    row.ht_e2e_at1, n_trials,
+                    row.hn_e2e_at1, n_trials,
+                    row.hh_e2e_at1, n_trials,
+                    if win { "YES" } else { "no " }
+                );
+                rows.push(row);
+            }
+        }
+    }
+    rows
+}
+
 // 比較対象: E176b 互換 (1-of-N 直交タグのみ, クラスタ軸なし)
 //   Stage なし flat retrieval を doc tag-only / ngram-only で測定.
 fn eval_flat_e176b(_label: &str, docs: &[Bitmap]) -> (u64, u64, u64) {
@@ -819,6 +973,34 @@ fn run_corpus(label: &str, text: &str) {
     println!("\n─── Stage E: n-gram noise sweep (vs E176b 同 density, n_trials=500) ───");
     let noise_rows = eval_noise_sweep(label, &docs, &assign, k_clusters, 500, 0xa176_e_001);
     let _ = noise_rows;
+
+    // 4.6 Task 55: realistic upstream tag-classifier noise sweep
+    println!("\n─── Stage F: tag-classifier noise sweep (Task 55, drop p × flip q × n-gram) ───");
+    // 小グリッド: p, q ∈ {0%, 30%, 60%}, ng ∈ {50000, 200000} ppm
+    let grid_p_ppm: [u64; 3] = [0, 300_000, 600_000];
+    let grid_q_ppm: [u64; 3] = [0, 300_000, 600_000];
+    let ng_levels_ppm: [u64; 2] = [50_000, 200_000];
+    let tf_rows = eval_tag_flip_sweep(label, &docs, &assign, k_clusters,
+                                      &grid_p_ppm, &grid_q_ppm, &ng_levels_ppm,
+                                      300, 0xa176_e_055);
+    // Hybrid 勝利 cell の集計
+    let mut win_cells = 0usize;
+    let mut total_cells = 0usize;
+    let mut hy_min_minus_max_baseline: i64 = i64::MAX;
+    let mut tied_or_winning = 0usize;
+    for r in &tf_rows {
+        total_cells += 1;
+        let max_base = r.ht_e2e_at1.max(r.hn_e2e_at1) as i64;
+        let hy = r.hh_e2e_at1 as i64;
+        if hy > max_base { win_cells += 1; }
+        if hy >= max_base { tied_or_winning += 1; }
+        let diff = hy - max_base;
+        if diff < hy_min_minus_max_baseline { hy_min_minus_max_baseline = diff; }
+    }
+    println!(
+        "  Task55 sweep summary ({}): hybrid > max(tag, ngram) を満たす cells = {}/{}, hybrid >= max = {}/{}, hy - max(baseline) の最小値 = {}",
+        label, win_cells, total_cells, tied_or_winning, total_cells, hy_min_minus_max_baseline
+    );
 
     // 5. サマリ表
     println!("\n─── Summary ({}, NDOC={}, K={}) ───", label, NDOC, k_clusters);

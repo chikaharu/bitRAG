@@ -1228,6 +1228,57 @@
       "next_observe": "F2 — noise 注入下での Stage B FP 削減量, または F3 — prune target_pop sweep の閾値曲線",
       "results_file": "artifacts/bitrag/experiment-206-sign2-multiplane-bitrag/results/{result,sign2_multiplane,stage_b_fp_reduction,prune_popcount50,ablation_noise_sweep,qlog}.txt"
     },
+    "next_cycle_id": "e176e-c06"
+  },
+  {
+    "cycle_id": "e176e-c06",
+    "task_ref": "task-55-tag-classifier-noise-channel",
+    "origin_task": 55,
+    "observe": {
+      "summary": "Task 55 (F3 follow-up of e176e-c05): タグ bit に独立な classifier noise (drop p, flip q) を追加し, n-gram noise と同時印加した上で hier-tag-only / hier-ngram-only / hier-hybrid の e2e@1 を比較。",
+      "command": "BITRAG_RECOMPUTE_BAND fallback (175c dump 未生成) で sweep.sh 実行 (~70s)",
+      "grid": {
+        "p_drop_ppm": [0, 300000, 600000],
+        "q_flip_ppm": [0, 300000, 600000],
+        "ngram_density_ppm": [50000, 200000],
+        "n_trials_per_cell": 300,
+        "corpora_ndoc": { "law": 8, "rust": 16, "mixture": 20 }
+      },
+      "results_per_corpus_e2e_at1_per_300": {
+        "law_n8":     { "max_hy_minus_max_baseline": 2,  "min_hy_minus_max_baseline": -3, "hy_strict_win_cells": "2/18", "hy_geq_max_cells": "12/18" },
+        "rust_n16":   { "max_hy_minus_max_baseline": 0,  "min_hy_minus_max_baseline":  0, "hy_strict_win_cells": "0/18", "hy_geq_max_cells": "18/18" },
+        "mixture_n20":{ "max_hy_minus_max_baseline": 1,  "min_hy_minus_max_baseline": -2, "hy_strict_win_cells": "5/18", "hy_geq_max_cells": "15/18" }
+      },
+      "ngram_only_baseline_e2e_at1_per_300": {
+        "law_n8":     { "ng=50k": 300, "ng=200k": "292..299" },
+        "rust_n16":   { "ng=50k": 300, "ng=200k": "135..167" },
+        "mixture_n20":{ "ng=50k": "278..289", "ng=200k": "196..219" }
+      },
+      "tag_only_baseline_e2e_at1_per_300": {
+        "law_n8":     "27..49 (clean tag でも 41/300 ≈ 14%)",
+        "rust_n16":   "12..28",
+        "mixture_n20":"7..25"
+      }
+    },
+    "orient": {
+      "key_finding": "(1) タグ bit に classifier noise を独立に注入しても hybrid が n-gram-only を strict に上回る regime は本セットアップでは現れなかった。3 corpora × 18 cells = 54 cell の中で hybrid が strict に勝った cell は 7/54 (law 2, rust 0, mixture 5) で, 勝ち幅は最大 +2 trials/300 (~0.7pp), 負け幅は最大 -3 trials/300 (~1pp) — どれも 300-trial sampling noise (1σ ≈ √(p(1-p)·300) ≈ 8 trials) の中に完全に収まる。(2) 構造的理由: hier-hybrid のスコアは popcount(d ∩ q) で, n-gram 部分の popcount は ~4000 オーダー (doc 全体の n-gram bit 数), 一方 cluster/doc tag は 1 bit。クリーン tag が +1 contribute するのに対し n-gram noise が doc に重なる擬陽性は数十〜数千 bit。タグ classifier の drop/flip がさらに削っても, hybrid と ngram-only の差は 1 bit 未満で sampling noise に埋もれる。(3) hier-tag-only は p=q=0 (clean tag) でも 14%/8%/8% (法律/Rust/Mixture) しか出ない — これは Stage1 cluster proxy が全 doc の n-gram OR を含むため, 正しい cluster を選べても Stage2 で 'tag bit のみ' query では doc_ext 同士の score が均一化して top-1 が運になるため (cluster size 2-7 のうちランダム選択 → 14-50%)。p,q を加えても下限は変わらない。(4) 当初仮説 'hybrid は tag noise 下で strict に hier-ngram を超える' は本構成 (1-bit orthogonal cluster/doc tags, V=65536 n-gram) では falsified。タグ重みを n-gram と釣り合うレベル (例: tag bit を ×N 個複製 = 冗長符号) に上げないと, tag classifier noise の有無に関わらず hybrid ≈ ngram-only。"
+    },
+    "decide": {
+      "factors": ["tag_signal_weight_ratio", "tag_drop_p", "tag_flip_q", "ngram_density"],
+      "levels": [["1bit", "k×rep", "n-gram-scale"], ["0%, 30%, 60%"], ["0%, 30%, 60%"], ["50k, 200k ppm"]],
+      "futures": [
+        "G1: タグ bit を rep 個複製 (例 rep=64, 256, 1024) して n-gram と同 popcount オーダーに揃え, classifier noise 下で hybrid > ngram-only の strict 優位 regime が出るか検証 — 本サイクルで falsified の根本原因を直接攻める",
+        "G2: hier-tag-only stage2 を 'doc tag bit のみ' から 'doc tag + cluster centroid n-gram' に変えて clean baseline を 100% に戻し, それでも tag noise でどこから崩れるかを測る (現在の 14% 下限が hybrid 評価を歪めている)",
+        "G3: classifier noise を adversarial (常に最も近い wrong cluster へ flip) にして worst-case で hybrid の n-gram fallback がどこまで効くかを測る"
+      ],
+      "selected": "今サイクル: F3 (Task 55) の検証結果として 'hybrid strict 優位 regime は 1-bit tag では存在しない' を結論。G1 の冗長符号化が次の自然な検証対象。"
+    },
+    "act": {
+      "command": "bash artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/sweep.sh (~70s, 175c dump fallback)",
+      "next_observe": "G1 redundant tag encoding (rep=64..1024) で hybrid が tag noise 下で strict に ngram-only を超えるか",
+      "results_file": "artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/results/cluster_tag_hierarchy.txt",
+      "code_added": "src/main.rs: maybe_set_tag, maybe_or_wrong_tag, eval_tag_flip_sweep, Stage F"
+    },
     "next_cycle_id": null
   }
 ]
