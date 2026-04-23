@@ -1032,6 +1032,78 @@
       "selected": "今サイクル 3 段階層が 100% recall + 50-59% 比較削減を 3 corpora × 3 NDOC で実証 → 次は NDOC スケーリング (F1) または balanced clustering (F2)"
     },
     "act": { "command": "bash artifacts/bitrag/experiment-176f-multilevel-hierarchy/sweep.sh (law/rust ~30s + mixture n32 ~120s, BITRAG_RECOMPUTE_BAND=1 強制 / canonical 175c dump 不在のため)", "next_observe": "NDOC=64+ での 3 段 vs 2 段 cmp/q 曲線, あるいは balanced cluster による super 偏り解消後の cmp/q 削減幅", "results_file": "artifacts/bitrag/experiment-176f-multilevel-hierarchy/results/multilevel_hierarchy.txt" },
+    "next_cycle_id": "e176e-c04"
+  },
+  {
+    "cycle_id": "e176e-c04",
+    "experiment_dir": "experiment-176e-core-ngram-decode",
+    "origin_task": 59,
+    "datetime_jst": "2026-04-23T23:30+09:00",
+    "axiom_alignment": {
+      "no_f32_f64": "verified (u64 / i64 / u32 / u16 / u8 / usize のみ; tf-idf スコアも整数比 1000·fg/(1+sum_other))",
+      "scheduler_use": "qsub bash sweep.sh → JOB 1 DONE(0) (実測 ~85s wall-clock; Mixture@20 探索 70s が支配的)"
+    },
+    "user_hypothesis": "E176d で得た k=50/100/200 の core bit (greedy 削除済 b_and) を実 4-gram に逆引きし, doc 内出現頻度 (fg) と他 doc 合計 (sum_other) で識別力スコア (簡易 tf-idf) を計算すれば, punch card 上の 1 bit ↔ 自然言語 4-gram の対応関係が直接 decode 可能なはず。さらに E176b 形式の拡張行列 V'=V+NDOC 上で『core k bit ∪ V+g タグ bit』ハイブリッド入力 b' を作っても argmax(A'·b')=g が 100% で破綻しないことを確認したい (両軸の冗長化検証)",
+    "observe": {
+      "config": "WORDS=1024 (V=65536), N_GRAM=4, R=8, T_max=2000, threads=4, seed=0x9d65, KS=[50,100,200], NDOC ∈ {8,16,20} (sed で書換), 拡張行列 V'=V+NDOC で末尾 NDOC bit がモジュールタグ軸 (E176b 互換)",
+      "results_file": "artifacts/bitrag/experiment-176e-core-ngram-decode/results/core_ngram_decode.txt + core_4grams_<corpus>_k{50,100,200}.txt",
+      "search_b_and": {
+        "law_n8":      "argmax 8/8 (100%), avg gap 799, b_and avg pop 1879, search 270 ms",
+        "rust_n16":    "argmax 16/16 (100%), avg gap 1112, b_and avg pop 1595, search 4026 ms",
+        "mixture_n20": "argmax 20/20 (100%), avg gap 1114, b_and avg pop 1934, search 70233 ms"
+      },
+      "greedy_prune_argmax": {
+        "law_n8":      { "k50": "8/8 (gap 37)",  "k100": "8/8 (gap 69)",  "k200": "8/8 (gap 131)" },
+        "rust_n16":    { "k50": "16/16 (gap 50)", "k100": "16/16 (gap 100)", "k200": "16/16 (gap 200)" },
+        "mixture_n20": { "k50": "20/20 (gap 42)", "k100": "20/20 (gap 84)",  "k200": "20/20 (gap 167)" }
+      },
+      "ngram_decode": {
+        "comment": "unique_4grams = コーパス全体の異なる 4-gram 数, occupied_buckets = それらが衝突して埋まる V=65536 中の bit 数, 衝突倍率 = unique/occupied",
+        "law_n8":      { "unique": 130065, "buckets": 56582, "collision": "2.2x" },
+        "rust_n16":    { "unique":  24403, "buckets": 20431, "collision": "1.1x" },
+        "mixture_n20": { "unique": 154464, "buckets": 59318, "collision": "2.6x" }
+      },
+      "g_dominant_4grams_per_k": {
+        "comment": "(fg > sum_other) を満たす 4-gram 数 / 全 4-gram 数 (k 個 core bit に衝突する 4-gram 全体). g-dominant 比率がそのまま decode の解釈精度",
+        "law_n8":      { "k50": "312/785 (39%)",  "k100": "632/1692 (37%)",   "k200": "1262/3501 (36%)" },
+        "rust_n16":    { "k50": "808/808 (100%)", "k100": "1612/1612 (100%)", "k200": "3225/3225 (100%)" },
+        "mixture_n20": { "k50": "803/2223 (36%)", "k100": "1583/4602 (34%)",  "k200": "3143/9629 (32%)" }
+      },
+      "hybrid_argmax": {
+        "comment": "V'=V+NDOC 拡張行列で (a) tag-only b'=e_{V+g}, (b) core-only b'=core_g_k (V 部のみ), (c) hybrid b'=core_g_k ∪ e_{V+g}. 全モード全 k で argmax=g 100% 維持。avg gap は (c) hybrid が (b) core-only に+1 (タグ bit 由来)",
+        "law_n8":      { "tag": "8/8",   "core_k50": "8/8 (gap 37)",  "hybrid_k50": "8/8 (gap 38)",  "core_k100": "8/8 (gap 69)",  "hybrid_k100": "8/8 (gap 70)",  "core_k200": "8/8 (gap 131)",  "hybrid_k200": "8/8 (gap 132)" },
+        "rust_n16":    { "tag": "16/16", "core_k50": "16/16 (gap 50)", "hybrid_k50": "16/16 (gap 51)", "core_k100": "16/16 (gap 100)", "hybrid_k100": "16/16 (gap 101)", "core_k200": "16/16 (gap 200)", "hybrid_k200": "16/16 (gap 201)" },
+        "mixture_n20": { "tag": "20/20", "core_k50": "20/20 (gap 42)", "hybrid_k50": "20/20 (gap 43)", "core_k100": "20/20 (gap 84)",  "hybrid_k100": "20/20 (gap 85)",  "core_k200": "20/20 (gap 167)", "hybrid_k200": "20/20 (gap 168)" }
+      },
+      "cluster_tag_consistency_skip_reason": "現状の bitrag (E176 系列) に AND クラスタタグ生成器 (Task #10 系の階層 ID bit 付与) は未統合で docs に階層タグが乗っていないため, 整合性検証は本サイクルでは構造的に不可能。代替として E176b 形式のモジュールタグ bit (V+g) との互換性を hybrid_argmax 列で確認 — 階層タグ統合後 (将来 task) に再評価する"
+    },
+    "orient": {
+      "key_finding": "(1) E176d core bit (k=50/100/200) を逆引きすると, 各 g に対し top-20 4-gram は概ね sum_other=0 (g にしか出ない) か fg ≫ sum_other で並び (例 法律 g=0: '苗又は肥' fg=7/so=0, '法定果実' fg=3/so=0; Rust g=0: 'l_ho' fg=8/so=0, 'Hmac' fg=3/so=0), punch card 上の 1 bit ↔ 自然言語 4-gram の対応が実機で確立。(2) g-dominant 比率はコーパス密度と逆相関: Rust@16 (164k chars) は unique 24k で V=65536 に対し疎, 衝突 1.1x → 100% g-dominant。Law@8 (685k) と Mixture@20 (849k) は衝突 2.2-2.6x → 32-39% g-dominant に圧縮 (1 bucket に複数 doc の 4-gram が同居)。(3) ハイブリッド入力 b'=core ∪ {V+g} は 3 corpora × 3 k 全 9 ケースで argmax=g 100%, avg gap が core-only 比 +1 (タグ bit が doc[g] のみ立てる構造から来る +1) — タグ軸と core 軸は破綻なく重畳可能で, transmission noise に対する冗長性が punch card プロトコルに付与可能。(4) クラスタタグ整合性は階層 ID bit 未統合のため skip — 構造的不可で reason 記録のみ",
+      "axiom_alignment": {
+        "core_bit_to_4gram_decoding": "verified — 9/9 ケース (3 corpora × 3 k) で decode 表生成完了",
+        "g_dominant_4gram_correlation": "constructive — Rust@16 で 100%, 高密度 Law/Mixture で ~36% (collision rate 1/2.2-2.6 = 38-45% と整合)",
+        "hybrid_b_prime_argmax_100pct": "verified across 3 corpora × 3 k × 2 modes (core / hybrid)",
+        "tag_only_argmax_100pct": "verified (E176b 再現)",
+        "axiom_a0_no_f64": "verified (tf-idf も整数比, sweep.sh 内部 sed 操作含め f32/f64 不使用)"
+      },
+      "regression": false,
+      "comment": "クラスタタグ整合性が skip になったのは仕様上の制約 (Task #10 系の階層タグ生成器が bitrag に未統合) で本実験の不備ではない。階層タグ統合は別 task で扱うべき。core bit 1 bit あたりの『情報量』として fg/sum_other の分布をヒストグラム化すると, Rust は明瞭な 1-mode (全部 g-dominant), Law/Mixture は二峰 (g-dominant + ノイズ peak) — punch card 設計上は『core bit を 1 個立てる前に decode 表を見て該当 4-gram が g に固有か確認する』という post-hoc filter が Law/Mixture では推奨される (Rust は不要)。"
+    },
+    "decide": {
+      "factors": ["core_k", "corpus_density", "tag_axis_overlay", "decode_filter"],
+      "levels": [["50", "100", "200", "500"], ["sparse(rust)", "dense(law/mixture)"], ["off", "on"], ["raw", "tfidf-thresholded"]],
+      "futures": [
+        "F1: core bit を decode 後 tf-idf threshold (例 fg > sum_other) で絞った subset core_k_filt で argmax=g がまだ維持されるか確認 (Law/Mixture の 36% 残存 4-gram のみで punch card を構成できるか)",
+        "F2: 階層クラスタタグ生成器 (Task #10 系) を bitrag に統合し, core bit ∪ クラスタタグ bit ∪ doc タグ bit の 3 軸ハイブリッドを評価 (本サイクルで skip した部分の本格実装)",
+        "F3: punch card 物理プロトコル設計: k=50 の bit 配置 + tag bit + ECC bit (E176c の冗長 R 解析と統合) を 1 枚のレイアウトに落とす"
+      ],
+      "selected": "今サイクル: core bit decode + ハイブリッド入力検証を完走 → 次は F1 (tfidf-thresholded core) が punch card 解釈精度を直接改善する観点で最も価値が高い"
+    },
+    "act": {
+      "command": "source artifacts/bitrag/scheduler/env.sh && qsub bash $(pwd)/artifacts/bitrag/experiment-176e-core-ngram-decode/sweep.sh && qwait <JOBID> (~85s)",
+      "next_observe": "F1 tfidf-thresholded core での argmax 維持率, F2 階層タグ統合後の 3 軸ハイブリッド整合性",
+      "results_file": "artifacts/bitrag/experiment-176e-core-ngram-decode/results/core_ngram_decode.txt と core_4grams_<corpus>_k{50,100,200}.txt"
+    },
     "next_cycle_id": null
   }
 ]

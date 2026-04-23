@@ -26,7 +26,7 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E159 | 環状木 w スイープ (w∈{2,3,4} 総当たり) | — | 8 | ≥4/7 | 法律・Rust・Mixture |
 | E160 | 16層膜 × 4段ルーティング (NSEG=16, K=7) | 7 | 16 | ≥4/7 | 法律・Rust・Mixture |
 | E174 | 疑似逆行列の検証 (GF(2) Aᵀ(AAᵀ)⁻¹, NDOC=16) | — | — | — | 法律・Rust・Mixture |
-| E174b | 疑似逆行列の検証 (GF(2), NDOC=8 = E163b 互換) | — | — | — | 法律・Rust・Mixture |
+| E174b | 疑似逆行列の検証 (GF(2), ふNDOC=8 = E163b 互換) | — | — | — | 法律・Rust・Mixture |
 | E174c | Mixture NDOC スイープ (∈ {4,12,20,24,32}) | — | — | — | Mixture |
 | E174d | F2 単独 逆引き recall@k 実機測定 (n=200) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E174e | 類似度行列 sandwich (S^k·q, k∈{1,2,3}) ℤ retrieval | — | — | — | 法律@8・Rust@16・Mixture@20 |
@@ -37,6 +37,7 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E176b | ハイブリッドモジュール bit 軸 (V'=V+NDOC 拡張行列, 末尾タグ bit) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E176c | AND 合成の R 感度分析 (R∈{2,4,8,16,32} × 3 コーパス = 15 ジョブ qsub) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E176d | F2 制約付き AND で b_and popcount を絞る (row-space 投影 / null 補 / popcount=k greedy 削除) | — | — | — | 法律@8・Rust@16・Mixture@20 |
+| E176e | コア bit (k=50/100/200) の 4-gram 解読 + tf-idf 識別力 + ハイブリッド (E176b モジュールタグ ∪ コア bit) 入力 b' の argmax 検証 | 100% / 100% / 100% (core/hybrid 両方) | 100% / 100% / 100% | 100% / 100% / 100% | 法律@8・Rust@16・Mixture@20 |
 | E206  | Sign2 多平面 (B+/B−/B*) bitRAG 統合: 符号付き AND (E175c 拡張) + Spare マスク差 (E172) + 平面ごと F2 投票 (E176d) | 100% | 100% | 100% | 3 corpus × NDOC∈{8,16,24,32} self-recall |
 | E184  | パッチワーク (b_AND_g ~100bit を OR/AND/XOR/DIFF で全 C(N,k) 合成, k=2..5) と新規性測定 | — | — | — | 法律@8・Rust@16・Mixture@20 |
 
@@ -112,6 +113,25 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 > 5. **新規性 100% が示すこと**: punch card レベルでの組合せは「訓練 doc 集合から離れた未踏 bit パターン」を生成可能。生成側 (E185 beam search 等) が patchwork カードを query として使えば, 訓練分布外を狙った検索/合成が成立する素地がある。
 >
 > **再現手順 (E184)**: `source artifacts/bitrag/scheduler/env.sh && qsub "bash $(pwd)/artifacts/bitrag/experiment-184-patchwork/sweep.sh" && qwait <JOBID>`。設定: `WORDS=1024 (V=65536), N_GRAM=4, NDOC=8/16/20 (sed 切替), R=8, T_MAX=2000, K_REDUCE=100, K_MAX_CAP=5, NOVELTY_JACCARD < 1/10, seed=0x9d65 ^ corpus_label_len`。axiom A0 遵守 (整数のみ, f32/f64 不使用)。実測 wall ~70s (Mixture@20 k=5 が支配的, C(20,5)=15504 patchwork カード × 4 op)。出力: `experiment-184-patchwork/results/patchwork.txt`。
+>
+> **E176e 補足 (コアbit n-gram 解読 + ハイブリッド入力 b' 評価)**: E176d で得た k ∈ {50,100,200} のコア bit 集合を実 4-gram に逆引きし, doc 内出現頻度 (fg) と他 doc 合計 (sum_other) から簡易 tf-idf スコア `tfidf=1000·fg/(1+sum_other)` を算出。さらに E176b と同形式の拡張行列 `V'=V+NDOC` (末尾 NDOC bit がモジュールタグ軸) 上で 3 種の入力を比較:
+>
+> | Corpus (NDOC) | unique 4-grams / occupied buckets / 衝突倍率 | k=50 g-dominant (fg>sum_other) | k=100 | k=200 | tag-only argmax | core-only argmax @k=100 | hybrid argmax @k=100 |
+> |---|---|:---:|:---:|:---:|:---:|:---:|:---:|
+> | Law@8     | 130,065 / 56,582 / 2.2 | 312/785 (39%)   | 632/1692 (37%) | 1262/3501 (36%) | 8/8 (100%)   | **8/8 (100%, gap=69)**   | **8/8 (100%, gap=70)**   |
+> | Rust@16   |  24,403 / 20,431 / 1.1 | 808/808 (100%)  | 1612/1612 (100%) | 3225/3225 (100%) | 16/16 (100%) | **16/16 (100%, gap=100)** | **16/16 (100%, gap=101)** |
+> | Mixture@20| 154,464 / 59,318 / 2.6 | 803/2223 (36%)  | 1583/4602 (34%) | 3143/9629 (32%) | 20/20 (100%) | **20/20 (100%, gap=84)**  | **20/20 (100%, gap=85)**  |
+>
+> **結論**: コア bit が拾うのは bucket 単位なので衝突 (Law/Mixture: 2.2–2.6 倍) を経ても **g-dominant な 4-gram が 32–39% 残存**, Rust では衝突 1.1 倍と疎で **100% が g-dominant**。punch card 上の `1` bit が「g 識別 4-gram に対応する」と直接 decode 可能。ハイブリッド入力 `b' = (core k bit) ∪ (V+g 1bit)` は core-only / tag-only と同じ 100% を達成し avg gap が +1 (タグ bit 由来の +1 寄与) — 構造的に互換であり、両軸の併用が冗長性 (片方に伝送ノイズが乗っても他方で復元可能) を持つ.
+>
+> - `k=50` でも全 g, 全コーパスで argmax=g 100% 維持 (E176d 再確認)。
+> - 法律/Mixture では 1 bucket あたり ~2 個の 4-gram が衝突するが, tf-idf top-20 を見るとほぼ常に doc g にしか現れない (sum_other=0) 表現が並ぶ (例 法律 g=0: '苗又は肥', '行の不能', '法定果実', Mixture g 別に正解 4-gram が並ぶ)。
+> - Rust@16 はコーパス長 164k (法律 685k / Mixture 849k の 1/4–1/5) で 4-gram 全体で 24k しか出ず V=65536 に対し疎 — 衝突 1.1 倍に留まる。core bit decode の解釈精度はコーパス密度に逆比例.
+> - **クラスタタグ整合性 (origin task #10) は skip**: 現状の bitrag に AND クラスタタグ生成器 (Task #10 系) は未統合で階層 ID bit が docs に未付与のため, 代替として E176b モジュールタグ bit との互換性のみ確認 (上表 hybrid 列)。階層タグ統合後に再評価予定.
+>
+> **意義**: punch card プロトコルの「物理 1 bit ↔ 自然言語 4-gram」対応関係が実機で構築済み。punch card に `g` 識別 ID (タグ bit) を追加するだけで `g` 推定が冗長化 (core 単独で既に 100% だが転送ノイズ耐性が向上) — E176c の R 感度分析と E176b のモジュール bit 設計を統合した punch card プロトコルの最終確認。詳細: `experiment-176e-core-ngram-decode/results/core_ngram_decode.txt` と `core_4grams_<corpus>_k{50,100,200}.txt` (各 g の top-20 4-gram + tf-idf 表)。
+>
+> **再現手順 (E176e)**: `source artifacts/bitrag/scheduler/env.sh && qsub bash $(pwd)/artifacts/bitrag/experiment-176e-core-ngram-decode/sweep.sh && qwait <JOBID>` (実測 ~85s, Mixture@20 探索 70s が支配的)。設定は E176d 準拠 (`WORDS=1024, V=65536, N_GRAM=4, R=8, T_max=2000, threads=4, seed=0x9d65, KS=[50,100,200]`); 追加で `BITRAG_OUT_DIR` で出力先指定可。NDOC は sweep.sh が `sed` で 8/16/20 に切替え。出力: `results/core_ngram_decode.txt` (集計) と `results/core_4grams_<law|rust|mixture>_k{50,100,200}.txt` (decode 表)。
 >
 > **E176c 補足 (AND 合成の R 感度分析, R∈{2,4,8,16,32} × 3 コーパス = 15 ジョブ qsub)**: punch card 入力プロトコル設計時のコスト見積りに必須。E176a clone の `evaluate_discrete_gd_simd_merge` 呼び出しを `BITRAG_R` 環境変数で切替え可能にし, NDOC ごとに別 `target-dir` で 3 バイナリビルド (Law=8, Rust=16, Mixture=20)。15 個の wrapper script を `qsub --owner e176c --max-parallel 4` で並列投入, `qwait` で同期。集計表 (R × corpus → AND 成功率, 平均 gap, 平均 b_and popcount):
 >
