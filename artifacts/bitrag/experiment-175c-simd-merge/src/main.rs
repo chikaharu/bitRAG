@@ -1388,6 +1388,8 @@ fn evaluate_discrete_gd_simd_merge(label: &str, docs: &[Bitmap],
     let mut gap_xor_sum = 0i128;
     let mut gap_and_sum = 0i128;
     let mut gap_best_sum = 0i128;
+    // E176e 連携: AND 合成された b_and_g を Vec<Bitmap> に保存し最後に dump
+    let mut b_and_per_g: Vec<Bitmap> = Vec::with_capacity(NDOC);
 
     for g in 0..NDOC {
         let bs = &by_g[g];
@@ -1401,6 +1403,7 @@ fn evaluate_discrete_gd_simd_merge(label: &str, docs: &[Bitmap],
                 b_and[w] &= b[w];
             }
         }
+        b_and_per_g.push(b_and);
         let (s_or,  gap_or)  = argmax_is_g(docs, &b_or,  g);
         let (s_xor, gap_xor) = argmax_is_g(docs, &b_xor, g);
         let (s_and, gap_and) = argmax_is_g(docs, &b_and, g);
@@ -1430,6 +1433,26 @@ fn evaluate_discrete_gd_simd_merge(label: &str, docs: &[Bitmap],
              succ_xor, NDOC, succ_xor * 100 / NDOC as u64, gap_xor_sum / nd);
     println!("    AND 合成  → argmax=g         : {}/{} ({}%)  平均 gap = {}",
              succ_and, NDOC, succ_and * 100 / NDOC as u64, gap_and_sum / nd);
+
+    // ── E176e 連携: b_and_g を binary dump (results/b_and_<corpus>_n<NDOC>.bin) ──
+    // フォーマット: little-endian u64 を NDOC * WORDS 個直書き。
+    // 読み手 (E176e) は (NDOC, WORDS) を const で持つので header は持たない。
+    let corpus = std::env::var("BITRAG_CORPUS").unwrap_or_else(|_| "unknown".to_string());
+    let path = format!(
+        "{}/results/b_and_{}_n{}.bin",
+        env!("CARGO_MANIFEST_DIR"), corpus, NDOC
+    );
+    let mut bytes: Vec<u8> = Vec::with_capacity(NDOC * WORDS * 8);
+    for g in 0..NDOC {
+        for w in 0..WORDS {
+            bytes.extend_from_slice(&b_and_per_g[g][w].to_le_bytes());
+        }
+    }
+    match std::fs::write(&path, &bytes) {
+        Ok(()) => println!("  ── E176e 連携: b_and_g dump → {} ({} bytes, NDOC={}, WORDS={}) ──",
+                           path, bytes.len(), NDOC, WORDS),
+        Err(e) => println!("  ── E176e 連携: b_and_g dump 失敗: {} ──", e),
+    }
 }
 
 // E174f: 逆問題  ターゲット doc g を狙う入力 b̂ = A⁺_F2 · e_g

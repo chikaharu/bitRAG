@@ -646,7 +646,7 @@
       "selected": "今サイクル 軸拡張による完全 retrieval の存在性を実証 → 次サイクル 二段照合プロトタイプ評価 or ノイズ耐性付きタグ符号化"
     },
     "act": { "command": "qsub bash sweep.sh (JOB 1, DONE(0), 28s)", "next_observe": "タグ bit + n-gram 二段照合の実用 recall, あるいはタグ bit を doc クラスタ軸に拡張した場合の retrieval 性能" },
-    "next_cycle_id": "e177-c01"
+    "next_cycle_id": "e176d-c01"
   },
   {
     "cycle_id": "e176d-c01",
@@ -683,6 +683,44 @@
       "selected": "F1 を次サイクルへ (k=100 を punch card 標準値として採択)"
     },
     "act": { "command": "qsub bash $(pwd)/artifacts/bitrag/experiment-176d-f2-constrained-and/sweep.sh (JOB 4, DONE(0), ~120s)", "next_observe": "punch card 物理仕様 (NDOC=20 で k=100 bit, gap=+87) を E176c の R 感度分析と統合" },
-    "next_cycle_id": "e176c-c01"
+    "next_cycle_id": "e176e-c01"
+  },
+  {
+    "cycle_id": "e176e-c01",
+    "experiment_dir": "experiment-176e-cluster-tag-hierarchy",
+    "origin_task": 10,
+    "datetime_jst": "2026-04-23T20:00+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified (u64/i64/u32/u8/usize のみ; ceil(sqrt(N)) も整数演算)", "scheduler_use": "bash sweep.sh 直接実行 (~28s 合計)" },
+    "user_hypothesis": "E175c で各 doc 固有の b_AND_g が得られる。これを Jaccard でクラスタリングし K=ceil(sqrt(N)) 個のクラスタ ID をタグ bit に昇格して拡張行列 A''=V+K+N を作れば, 階層 retrieval (クラスタ top-1 → クラスタ内 doc top-k) が flat 1-of-N (E176b) 同等 recall を K+|cluster| ≪ N の比較数で実現可能",
+    "observe": {
+      "config": "Stage A: E175c (R=8/T=2000/4-thread, canonical) で生成済み b_AND_g を experiment-175c-simd-merge/results/b_and_<corpus>_n<NDOC>.bin から little-endian u64 で直接 load (3 corpora 全て 0 ms 読込, NDOC*WORDS*8 bytes)。Stage B: farthest-first 初期化 + 最近 Jaccard 重心割当で K=⌈√N⌉ クラスタ。Stage C: 拡張 doc [n-gram(V) | cluster_tag c(g) | doc_tag g] / クラスタ proxy = members n-gram OR + cluster_tag。クエリは tag-only と n-gram-only の 2 mode で評価。BITRAG_RECOMPUTE_BAND=1 で非 canonical fallback (R=4/T=500 単スレッド) も用意",
+      "b_and_source": "canonical = E175c sweep の dump (R=8, T_max=2000, 4 threads, full)",
+      "b_and_argmax_succ": { "law_ndoc8": "8/8 (100%)", "rust_ndoc16": "16/16 (100%)", "mixture_ndoc20": "20/20 (100%)" },
+      "b_and_popcount_min_avg_max": { "law": "1182/2292/3172", "rust": "1050/1703/2215", "mixture": "1476/1879/2828" },
+      "k_clusters": { "law": 3, "rust": 4, "mixture": 5 },
+      "cluster_sizes": {
+        "law":     "c0=1, c1=2, c2=5",
+        "rust":    "c0=4, c1=3, c2=8, c3=1",
+        "mixture": "c0=1, c1=3, c2=3, c3=5, c4=8"
+      },
+      "stage1_recall_at1_cluster": { "law_tag": "8/8", "law_ngram": "8/8", "rust_tag": "16/16", "rust_ngram": "16/16", "mix_tag": "20/20", "mix_ngram": "20/20" },
+      "stage2_recall_at1_doc_within_cluster": { "law_tag": "8/8", "law_ngram": "8/8", "rust_tag": "16/16", "rust_ngram": "16/16", "mix_tag": "20/20", "mix_ngram": "20/20" },
+      "end_to_end_recall_at1": { "law": "8/8 (100%)", "rust": "16/16 (100%)", "mixture": "20/20 (100%)" },
+      "doc_compares_per_query": { "law": "6 (vs flat 8, 25% 削減)", "rust": "9 (vs flat 16, 44% 削減)", "mixture": "10 (vs flat 20, 50% 削減)" }
+    },
+    "orient": {
+      "key_finding": "E175c canonical b_AND_g (R=8/T=2000/4-thread) を直接 ingest した本実験は, K=⌈√N⌉ クラスタタグ bit を A'' の中段に挿入する階層 retrieval が 3 corpora × tag-only/ngram-only 全モードで flat E176b と同じ 100% recall を達成し, doc 比較数を K+|cluster| に削減 (law 6/8, rust 9/16, mixture 10/20)。NDOC=20 では実比較数がちょうど半分 (理論上限 ⌈√N⌉+⌈N/K⌉=5+4=9 に近い)。クラスタ ID は disjoint 1-of-K 直交軸として stage1 を, doc tag bit は 1-of-|cluster| 直交軸として stage2 を完全 retrieval。n-gram-only クエリでもクラスタ proxy (member docs n-gram OR) が正しいクラスタを top-1 で当てる。E176b の N 比較に対し √N オーダーへ圧縮可能",
+      "axiom_alignment": { "hierarchical_recall_match": "perfect (3 corpora × 2 mode)", "compare_count_savings": "law 25% / rust 44% / mixture 50% (N と共に増加)", "cluster_tag_orthogonality": "verified (1-of-K disjoint)", "and_module_canonical_argmax": "verified 100% (3 corpora) — canonical E175c artifact 由来", "axiom_a0_no_f64": "verified (⌈√N⌉ も整数演算)" },
+      "regression": false,
+      "comment": "ノイズ耐性は本実験では未測定 (E176b の脆弱性傾向はそのまま継承するはず)。重要なのは『軸の階層化で計算量が log-lin → √N に落ちる』ことを実機で示した点。次は (1) ノイズ環境での階層 retrieval 評価, (2) 多段化 (3 段以上) で N → log N まで圧縮できるか, (3) クラスタ内 collision 時の n-gram 検証フォールバック"
+    },
+    "decide": {
+      "factors": ["clustering_method", "K_choice", "stage_count", "noise_density"],
+      "levels": [["farthest-first+nearest", "k-medoids", "spectral"], ["⌈√N⌉", "⌈log2 N⌉", "fixed"], [2, 3, ">3"], ["0", "100ppm", "1k", "10k"]],
+      "futures": ["F1: 階層数を 3 段以上に拡張 (super-cluster → cluster → doc) で O(log N) 比較を狙う", "F2: ノイズ ρ ∈ {100ppm..200kppm} で階層 retrieval 耐性測定 (E176b との直接比較)", "F3: cluster proxy を OR 集約から AND 集約 / 重み付け majority に変更し discriminability を強化"],
+      "selected": "今サイクル 階層化による比較数削減 + 100% recall を 3 corpora で実証 → 次は階層数拡張 (F1) かノイズ耐性 (F2)"
+    },
+    "act": { "command": "bash artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/sweep.sh (~28s)", "next_observe": "多段化での比較数 vs 階層数 trade-off, あるいはノイズ density での recall 推移", "results_file": "artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/results/cluster_tag_hierarchy.txt" },
+    "next_cycle_id": null
   }
 ]
