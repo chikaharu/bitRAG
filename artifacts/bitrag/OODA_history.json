@@ -647,5 +647,42 @@
     },
     "act": { "command": "qsub bash sweep.sh (JOB 1, DONE(0), 28s)", "next_observe": "タグ bit + n-gram 二段照合の実用 recall, あるいはタグ bit を doc クラスタ軸に拡張した場合の retrieval 性能" },
     "next_cycle_id": "e177-c01"
+  },
+  {
+    "cycle_id": "e176d-c01",
+    "task_ref": "experiment-176d-f2-constrained-and",
+    "origin_task": 12,
+    "datetime_jst": "2026-04-23T20:00+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified", "scheduler_use": "qsub JOB 4 DONE(0) ~120s" },
+    "observe": {
+      "purpose": "E176a で b_and popcount ≈ 1818 (V の 2.7%) と確定。punch card 入力としての可読性を上げるため popcount を 100-200 に絞った状態で argmax=g 100% を維持できるかを検証。3 戦略を sweep: (a) F2 row-space projection, (a') free 列のみ (null 成分), (b) 生 AND から popcount=k greedy 削除 (k ∈ {50,100,200,500}), いずれも 175c+176a と同 seed=0x9d65, R=8, T_max=2000",
+      "raw_and_baseline_pop_avg":  { "law": 2241, "rust": 1733, "mixture": 2080 },
+      "raw_and_baseline_succ":     { "law": "8/8", "rust": "16/16", "mixture": "20/20" },
+      "f2_rowspace_proj_pop_avg":  { "law": 0, "rust": 0, "mixture": 0, "comment": "rank=NDOC で R=8 AND が空に潰れる → projection は AND と相性極悪" },
+      "f2_rowspace_proj_succ":     { "law": "0/8", "rust": "1/16", "mixture": "0/20" },
+      "free_only_pop_avg":         { "law": 2240, "rust": 1731, "mixture": 2079, "comment": "生 AND との差は -1bit 程度 → AND 後 bit はほぼ free col 集中 (= F2 forward 寄与は小数)" },
+      "free_only_succ":            { "law": "8/8", "rust": "16/16", "mixture": "20/20" },
+      "k50_succ":  { "law": "8/8", "rust": "16/16", "mixture": "20/20" },
+      "k50_gap":   { "law": 36, "rust": 50, "mixture": 44 },
+      "k100_succ": { "law": "8/8", "rust": "16/16", "mixture": "20/20" },
+      "k100_gap":  { "law": 68, "rust": 100, "mixture": 87 },
+      "k200_succ": { "law": "8/8", "rust": "16/16", "mixture": "20/20" },
+      "k200_gap":  { "law": 130, "rust": 200, "mixture": 175 },
+      "k500_succ": { "law": "8/8", "rust": "16/16", "mixture": "20/20" },
+      "k500_gap":  { "law": 309, "rust": 496, "mixture": 427 }
+    },
+    "orient": {
+      "key_finding": "greedy 削除のみで 3 コーパス全 g, 全 k ∈ {50,100,200,500} で argmax=g 100% 維持。タスク要請 (popcount 100-200 で 100% 維持) は完全達成。Rust@16 では k=100 で gap=+100 (= popcount 一致) → 削減後 bit が完全に g 専用。F2 row-space projection は R=8 AND と相性極悪 (rank=NDOC で空に潰れる)。F2 forward 制約と punch card 縮約は互いに直交した目的",
+      "axiom_alignment": { "popcount_constrained_argmax_g": "100%_for_k_in_50_500", "f2_rowspace_projection_useful_for_and": "no", "redundancy_quantified": "1700-2200 of 1800 bits in raw AND are removable" },
+      "regression": false,
+      "comment": "punch card 入力の物理的可読性 (≤100 bit) と doc 一意特定 (argmax=g) は両立可能。E176a の 1800 bit 必要観は実情を過大評価で, 実は ~50-100 bit が g-discriminative core で残りはノイズ的冗長"
+    },
+    "decide": {
+      "factors": ["k_choice", "decode_to_ngram"],
+      "futures": ["F1: 削減後 k=50-100 bit を 4-gram に decode し punch card 物理仕様を確定", "F2: モジュール bit (E176b) との互換確認", "F3: タグ bit ヒット → n-gram 検証の二段照合プロトコル (別タスク)"],
+      "selected": "F1 を次サイクルへ (k=100 を punch card 標準値として採択)"
+    },
+    "act": { "command": "qsub bash $(pwd)/artifacts/bitrag/experiment-176d-f2-constrained-and/sweep.sh (JOB 4, DONE(0), ~120s)", "next_observe": "punch card 物理仕様 (NDOC=20 で k=100 bit, gap=+87) を E176c の R 感度分析と統合" },
+    "next_cycle_id": "e176c-c01"
   }
 ]

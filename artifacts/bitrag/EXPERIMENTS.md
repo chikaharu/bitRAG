@@ -35,6 +35,7 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E175c | 離散GD + SIMD パターン辞書 + 並列 + 加法性マージ (R=8, T_max=2000) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E176a | E175c の AND 合成 100% 検証 (b_and popcount + q ベクトル + 競合 j 出力) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E176b | ハイブリッドモジュール bit 軸 (V'=V+NDOC 拡張行列, 末尾タグ bit) | — | — | — | 法律@8・Rust@16・Mixture@20 |
+| E176d | F2 制約付き AND で b_and popcount を絞る (row-space 投影 / null 補 / popcount=k greedy 削除) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 
 > **E175c 補足 (離散 GD + SIMD パターン辞書 + 並列 + 加法性マージ, R=8, T_max=2000)**: ランダム初期 b ∈ {0,1}^V に対し steepest ascent で q[g] - max_{j≠g} q[j] を最大化, R 個の独立解 b_r を OR / XOR / AND で合成。SIMD 化は A^T を NDOC bit パターンに転置しユニークパターン辞書 (Law@8 で 256, Rust@16 で 3449, Mixture@20 で 20447) ごとに 1 度だけ Δgap を評価する SWAR 風実装 (整数のみ, A0 遵守)。**結果**: 個別 best 75/93/65%, **AND 合成 100/100/100%** (3 コーパス全件)。OR / XOR は単独 best より低い。ただし初版で Law と Mixture の AND 平均 gap が同値 1152 で並ぶ偶然があり, bug 疑いを E176a で切り分けた。詳細: `experiment-175c-simd-merge/results/simd_merge.txt`。
 >
@@ -56,6 +57,28 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 > **意義**: ユーザの punch card 目標 (b → 単一 doc 特定) に対し, 「ランダム b で R=8 回の離散 GD + AND 合成」が 3 コーパスで 100% 達成可能。さらに b_and ⊄ doc[g] (完全包含なし) なので b_and は doc[g] の strict subset でなく, doc 識別子そのものを直接埋め込んでいるわけではない真の最適化結果である。次回方針: モジュール bit 軸 (E176b で別途) と F2 制約付き AND の併用で b_and の popcount を更に絞り punch card 入力としての可読性を高める。詳細: `experiment-176a-and-merge-debug/results/and_debug.txt`。
 >
 > **再現手順 (E176a)**: `cd artifacts/bitrag/experiment-176a-and-merge-debug && bash sweep.sh` (NDOC を sed で 8/16/20 に切替えて Law/Rust/Mixture 順に走らせる)。または scheduler 経由で `source artifacts/bitrag/scheduler/env.sh && qsub "cd $(pwd)/artifacts/bitrag/experiment-176a-and-merge-debug && bash sweep.sh" && qwait <JOBID>` (実測 79s)。設定: `WORDS=1024 (V=65536), N_GRAM=4, R=8 再起動, T_max=2000 step, threads=4, seed=0x9d65 (固定, evaluate_discrete_gd_simd_merge 内 hard-coded)`。出力は `results/and_debug.txt` に追記される。
+>
+> **E176d 補足 (F2 制約付き AND で b_and popcount を絞る, 175c+176a clone)**: E176a で b_and popcount ≈ 1818 (V の 2.7%) と確定したが, punch card 入力としての可読性を上げるため 100–200 まで絞った状態で argmax=g 100% を維持できるかを検証。3 戦略を sweep:
+>
+> - **(a) F2 row-space projection** — 各 b_r に, free col bit を全消去し対応 pivot col を toggle して A·b mod 2 を保持する変換 (= null(A) の補空間, 即ち F2 row-space) を適用してから AND。rank(A mod 2) = NDOC なので射影後の popcount ≤ NDOC, R=8 個 AND で **平均 0–1 bit に収縮し argmax=g 0–6%**。projection は AND との相性が極端に悪い (negative result, 期待通り)。
+> - **(a') free 列のみ (null component)** — 各 b_r から pivot col を 0 にして free col bit のみ残す逆射影。生 AND からの差は -1 bit 程度に過ぎず popcount/argmax は実質生 AND と同値 (1731–2240, 100/100/100%)。AND 後の bit はほぼ全て free col に集中していることを示す (= F2 forward 寄与は小数)。
+> - **(b) popcount=k greedy 削除** — 生 AND から「Δgap = A[max_other][v] − A[g][v] が最大の bit」を 1 個ずつ削除し popcount=k に到達するまで繰り返す。各 step で max_other を再計算 (NDOC×P オペ, P~2000 で十分高速)。k ∈ {50,100,200,500} sweep:
+>
+> | Corpus (NDOC) | 生 AND pop / gap | k=50 succ / gap | k=100 succ / gap | k=200 succ / gap | k=500 succ / gap |
+> |---|---:|:---:|:---:|:---:|:---:|
+> | Law@8     | 2241 / +1059 (100%) | **8/8 / +36**  | **8/8 / +68**  | **8/8 / +130** | **8/8 / +309** |
+> | Rust@16   | 1733 / +1207 (100%) | **16/16 / +50** | **16/16 / +100** | **16/16 / +200** | **16/16 / +496** |
+> | Mixture@20| 2080 / +1250 (100%) | **20/20 / +44** | **20/20 / +87**  | **20/20 / +175** | **20/20 / +427** |
+>
+> **結論**: greedy 削除のみで 3 コーパス全 g, 全 k ∈ {50,100,200,500} で **argmax=g 100% 維持**。タスク要請 (popcount 100–200 で 100% 維持) は **完全達成**。
+> - k=50 でも 100% 達成 — 平均 gap は 36–50 と + 維持で十分判別可能。
+> - k=100 では平均 gap が popcount にほぼ等しい (50→62%, 100→78–100% の比率) — 削減後の bit がほぼ「g 専用」(他 doc に被覆されない) であることを意味する。
+> - 生 AND pop ≈ 1800 → k=100 (5–6% の bit 数) でも全件 ✓ なので, 175c+AND 後の b_and には大量の冗長 bit (q[g] 寄与は同じだが他 docs にも被る bit) が含まれていることが定量化された。
+> - F2 row-space projection は AND との相性が極端に悪く実用不能 (rank=NDOC で R=8 AND が空に潰れる); F2 forward 制約と punch card 縮約は互いに直交した目的であることを示す。
+>
+> **意義**: punch card 入力の物理的可読性 (≤100 bit 程度) と doc 一意特定 (argmax=g) は両立可能。E176a の「1800 bit 必要」観は実情を過大評価しており, 実は ~50–100 bit が g-discriminative coreで残りはノイズ的冗長。次回方針: 削減後の k=50–100 bit が「どの 4-gram」に対応するかを decode し, モジュール bit (E176b) や階層 retrieval (タグ bit) との互換を確認。詳細: `experiment-176d-f2-constrained-and/results/f2_constrained_and.txt`。
+>
+> **再現手順 (E176d)**: `source artifacts/bitrag/scheduler/env.sh && qsub bash $(pwd)/artifacts/bitrag/experiment-176d-f2-constrained-and/sweep.sh && qwait <JOBID>`。設定は E176a と同一 (`WORDS=1024, R=8, T_max=2000, threads=4, seed=0x9d65`); 追加で k ∈ {50,100,200,500} を内蔵 sweep。実測 ~120s (greedy 削除分が支配的)。
 
 > **E174 系列補足**: 順方向 bit 行列 $A \in \{0,1\}^{N \times V}$ ($V=2^{16}$) について, $AA^\top \in \mathrm{GF}(2)^{N \times N}$ が非特異なら $A^+ := A^\top (AA^\top)^{-1}$ が Penrose 4 条件を **F2 上で完全に** 満たすこと (条件 1–3 はハミング差異 0 bit, 条件 4 は 4096 サンプル対称性 0/4096 不一致) を実機構成的に確認。コーパスと NDOC の組合せ別:
 > - **法律 (Law)**: NDOC=8 ✓ (E174b), NDOC=16 ✗ (E174)
