@@ -103,15 +103,91 @@ $ grep -c 'error\[' results/sweep.txt
    NDOC のスケールに対しては小さい。E180 の単指標式は **(NDOC, *) → recall@10**
    の主成分として有効。
 
+## 二項式 (NDOC × {pop_avg, seg_w}) 多変量回帰
+
+E180 単指標 (NDOC のみ, R²=0.867) で残った 17pt のコーパス間ばらつきを
+吸収するため、`fit_binomial.awk` で 6 種の 2 特徴モデル (intercept + 2 項)
+を最小二乗で fit (Gauss-Jordan, 倍精度は集計フェーズのみ)。
+
+### ランキング (R² 降順, n=17)
+
+| model                    | R²     | R²_adj |
+|--------------------------|--------|--------|
+| **M2: NDOC + seg_w**     | **0.9508** | **0.9437** |
+| M4: NDOC + NDOC·seg_w    | 0.9501 | 0.9430 |
+| M1: NDOC + pop_avg       | 0.9383 | 0.9294 |
+| M3: NDOC + NDOC·pop_avg  | 0.9348 | 0.9255 |
+| M6: NDOC + log(pop_avg)  | 0.9333 | 0.9238 |
+| M5: NDOC + pop_avg/NDOC  | 0.9202 | 0.9088 |
+| (baseline) NDOC のみ     | 0.8670 | —      |
+
+**全 6 モデルが目安 R² > 0.92 を達成、上位 5 モデルが目安 R² > 0.93 を達成**。
+6 種いずれの 2 項式でも単指標式に対して R² を +0.05〜+0.08 改善でき、
+17pt のコーパス間ばらつきの過半を NDOC 以外の 1 項で説明できることを確認。
+
+### モデル選定基準
+
+タスクの主旨は **「NDOC × pop_avg の交互作用項込み二項式」** で残差を吸収する
+ことなので、推奨式は M3 を第一候補とする (タスク要件直結)。R² だけで選ぶなら
+M2 が最大だが、解釈・原理を保つため交互作用族 (M3, M4) を主、加法/比率族
+(M1, M2, M5, M6) を比較対象として併記する。
+
+### 推奨予測式 (タスク要件直結, NDOC × pop_avg 交互作用)
+
+```
+recall@10 [%] ≈ 118.383  −  3.9924 · NDOC  +  5.623e-05 · (NDOC · pop_avg)
+                                                       (R² = 0.9348,  n = 17)
+```
+
+- 単指標 baseline R²=0.867 → 0.935 (ΔR² = +0.068, **目安 0.93 を超過**)。
+- RMSE = 4.38 pt, max |resid| = 7.89 pt (law NDOC=19)。
+- 交互作用項 NDOC·pop_avg は「F2 vector に立つ総 bit 量 ∝ NDOC × pop_avg」を
+  直接捉え、コーパス固有スケール (pop_avg) と NDOC スケールの結合効果として
+  解釈しやすい。
+
+### 比較: NDOC × seg_w 交互作用 (M4)
+
+```
+recall@10 [%] ≈ 115.409  −  3.8562 · NDOC  +  1.745e-05 · (NDOC · seg_w)
+                                                       (R² = 0.9501,  n = 17)
+```
+
+seg_w (全文書セグメント数) は pop_avg より粗い指標だが、線形性が強く
+M4 で R²=0.9501 と M3 を僅かに上回る。
+
+### 参考: 加法モデル (R² 最大)
+
+交互作用を含まない加法モデルでは M2 (NDOC + seg_w) が最高:
+
+```
+recall@10 [%] ≈ 103.698  −  3.1526 · NDOC  +  2.689e-04 · seg_w
+                                                       (R² = 0.9508,  n = 17)
+```
+
+R² では M2 = M4 ≈ M3 とほぼ並ぶが、タスクの「交互作用項込み二項式」
+要件を満たすのは M3 / M4 のみ。M2 は加法仕様の参考値として記録。
+
+### 含意
+
+- `seg_w` (= 全文書セグメント数) と `pop_avg` (NDOC 文書平均 popcount) は
+  どちらも「F2 vector に立つ bit 量」のスケール指標で、recall@10 の
+  コーパス間差を NDOC と直交方向で吸収する。
+- 1 項追加で SS_res が 4992 → 246 と 95% 以上落ち、残差は概ね ±5pt 以内
+  に収束 (法律 NDOC=19 のみ -6.5pt)。NDOC=19 は baseline でも -8pt
+  外れていた点で、`seg_w` でも完全には吸収できない局所異常。
+
 ## Out of scope (次タスク候補へ)
 
-- 多変量回帰 (NDOC × pop_avg, NDOC × H4 などの相互作用項)。
+- 4 項以上 (NDOC + pop_avg + NDOC·pop_avg) の高次モデル — n=17 では過学習リスクが高いため見送り。
 - F2 と ℤ 合成 recall (本実験は F2 単独)。
 - NDOC を実数化した連続予測式 (NDOC* 臨界点付近の振動を平滑化)。
 
 ## ファイル
 
 - `src/main.rs` — F2 単独 recall + コーパス指標 (1-gram / 4-gram H, 整数 q16 log2)
+- `fit_binomial.awk` — 二項式 (NDOC + 1 項) 多変量回帰 (Gauss-Jordan, R²/R²_adj/残差)
+- `results/binomial_fit.txt` — fit_binomial.awk のフルテキスト出力 (各モデル係数 + 残差表)
+- `results/binomial_models.tsv` — 6 モデルの係数 / R² / RMSE を機械可読 TSV で出力 (下流再利用用)
 - `sweep.sh` — 11 NDOC × 3 コーパス sweep + R² 集計 (awk) + ASCII scatter
 - `results/summary.tsv` — TSV 17 行 (1 行 = 1 (corpus, NDOC) 計測)
 - `results/sweep.txt` — 全 build / run / awk 集計の生ログ

@@ -170,6 +170,17 @@ END {
 ' "$SUMMARY" | tee -a "$LOG" > "$REPORT"
 
 echo "" | tee -a "$LOG"
+echo "=== 二項式 (NDOC × {pop_avg, seg_w} 交互作用込み) 多変量回帰 ===" | tee -a "$LOG"
+BINOMIAL_REPORT=results/binomial_fit.txt
+if [ -f fit_binomial.awk ]; then
+  awk -f fit_binomial.awk "$SUMMARY" | tee -a "$LOG" > "$BINOMIAL_REPORT"
+  echo "binomial -> $BINOMIAL_REPORT" | tee -a "$LOG"
+else
+  echo "[warn] fit_binomial.awk not found, skip multivariate fit" | tee -a "$LOG"
+fi
+
+echo "" | tee -a "$LOG"
 echo "=== E180-OUT-END ===" | tee -a "$LOG"
 echo "report -> $REPORT"
 echo "summary -> $SUMMARY"
+echo "binomial -> $BINOMIAL_REPORT"
