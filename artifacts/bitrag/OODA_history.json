@@ -605,5 +605,47 @@
     },
     "act": { "command": "qsub bash sweep.sh (JOB 7, DONE(0))", "next_observe": "E176b の結果と統合し punch card 入力プロトコル決定" },
     "next_cycle_id": "e176b-c01"
+  },
+  {
+    "cycle_id": "e176b-c01",
+    "experiment_dir": "experiment-176b-hybrid-module-bit",
+    "axiom_alignment": { "no_f32_f64": "verified (u64/i64/u8/usize のみ)", "scheduler_use": "qsub JOB 1 DONE(0) 28s" },
+    "user_hypothesis": "既存 V=2^16 の n-gram bit 軸の末尾に NDOC 個のモジュールタグ bit を 1-of-N で追加した拡張行列 A' = V+NDOC を作れば, タグ bit のみ立てた疎入力で argmax(A'·b') が完全に retrieval 可能 (E174d/f/g の F2↔ℤ 弱 retrieval 問題を回避)",
+    "observe": {
+      "config": "doc i に bit (V+i) を追加 (1-of-N 直交タグ); 入力 b' = OR/XOR_{g∈S} e_{V+g} (タグ bit のみ); 全 C(NDOC, k) 網羅評価 k=1..min(NDOC,10); n-gram ノイズ density ρ ∈ {0, 100, 1k, 10k, 50k, 200k} ppm, n_trials=500/k",
+      "single_k1": { "law_ndoc8": "8/8 (100%)", "rust_ndoc16": "16/16 (100%)", "mixture_ndoc20": "20/20 (100%)", "avg_gap_in_out": "+1 (全 corpus)" },
+      "exhaustive_or_top_k_eq_S": {
+        "law_ndoc8":   { "k1": "8/8", "k2": "28/28", "k3": "56/56", "k4": "70/70", "k5": "56/56", "k6": "28/28", "k7": "8/8", "k8": "1/1", "total": "247/247 (100%)" },
+        "rust_ndoc16": { "k1": "16/16", "k2": "120/120", "k3": "560/560", "k4": "1820/1820", "k5": "4368/4368", "k6": "8008/8008", "k7": "11440/11440", "k8": "12870/12870", "k9": "11440/11440", "k10": "8008/8008", "total": "58632/58632 (100%)" },
+        "mixture_ndoc20": { "k1": "20/20", "k2": "190/190", "k3": "1140/1140", "k4": "4845/4845", "k5": "15504/15504", "k6": "38760/38760", "k7": "77520/77520", "k8": "125970/125970", "k9": "167960/167960", "k10": "184756/184756", "total": "616665/616665 (100%)" }
+      },
+      "xor_vs_or": "完全一致 (タグ bit が disjoint な 1-of-N のため OR = XOR; 期待通り)",
+      "noise_robustness_top_k_eq_S": {
+        "law_ndoc8_k1":   { "0ppm": "500/500", "100ppm": "177/500", "1kppm": "84/500", "10kppm": "74/500", "50kppm": "64/500", "200kppm": "68/500" },
+        "law_ndoc8_k4":   { "0ppm": "500/500", "100ppm": "62/500",  "1kppm": "13/500", "10kppm": "5/500",  "50kppm": "5/500",  "200kppm": "8/500" },
+        "rust_ndoc16_k1": { "0ppm": "500/500", "100ppm": "227/500", "1kppm": "84/500", "10kppm": "40/500", "50kppm": "34/500", "200kppm": "26/500" },
+        "rust_ndoc16_k8": { "0ppm": "500/500", "100ppm": "144/500", "1kppm": "0/500",  "10kppm": "0/500",  "50kppm": "0/500",  "200kppm": "0/500" },
+        "mix_ndoc20_k1":  { "0ppm": "500/500", "100ppm": "103/500", "1kppm": "34/500", "10kppm": "23/500", "50kppm": "12/500", "200kppm": "21/500" },
+        "mix_ndoc20_k10": { "0ppm": "500/500", "100ppm": "5/500",   "1kppm": "0/500",  "10kppm": "0/500",  "50kppm": "0/500",  "200kppm": "0/500" }
+      },
+      "noise_robustness_top1_in_S_anyhit": {
+        "rust_ndoc16_k8":  { "0ppm": "500/500", "100ppm": "466/500", "1kppm": "369/500", "10kppm": "301/500", "50kppm": "248/500", "200kppm": "246/500" },
+        "mix_ndoc20_k10":  { "0ppm": "500/500", "100ppm": "412/500", "1kppm": "303/500", "10kppm": "263/500", "50kppm": "252/500", "200kppm": "273/500" }
+      }
+    },
+    "orient": {
+      "key_finding": "末尾モジュールタグ bit (1-of-N 直交) を追加した拡張行列 A' = V+NDOC は, タグ bit のみの疎入力に対し 3 corpus × 全 k で **100%** の top-k=S retrieval を達成。E174d/f/g で観測された ℤ retrieval の弱さ (top-1 ≈ 5–13%) は, 軸を V → V+N に拡張しタグ bit を 1 本足すだけで完全解消。OR/XOR は disjoint タグなので等価に動作 (gap=+1)。**ノイズ耐性は脆弱**: density=100ppm (≒6 bit/65k) でも単独 k=1 が 21–45% に低下, density=10kppm では 1 桁台。一方 top-1 ∈ S (any-hit) は k 大きいほど耐性高 (Mixture k=10 で density=200kppm でも 55%)。タグ bit は『差別化』を担うが照合は脆く, 実用には『タグ bit ヒット → n-gram 検証』の二段照合が前提",
+      "axiom_alignment": { "exhaustive_recall_at_zero_noise": "perfect (3 corpora × 全 k)", "or_xor_equivalence_disjoint_tags": "verified", "noise_robustness_decay": "expected (density と top-k=S 率は単調減少)" },
+      "regression": false,
+      "comment": "E174 系列の F2↔ℤ ブリッジ欠落問題に対する『軸拡張による迂回路』の存在を実機証明。本実験は『タグ bit のみ』の疎入力でのみ 100%; 任意 b に対する完全 retrieval を保証するわけではない (それは E174 系列の制約最適化路線が引き続き必要)"
+    },
+    "decide": {
+      "factors": ["operation", "set_size_k", "noise_density_ppm", "corpus"],
+      "levels": [["OR", "XOR"], ["1..min(NDOC,10)"], ["0", "100", "1k", "10k", "50k", "200k"], ["Law@8", "Rust@16", "Mixture@20"]],
+      "futures": ["タグ bit + n-gram 二段照合プロトタイプ (タグ ヒット候補集合 → n-gram top-1)", "ノイズ下でのタグ bit 多重化 (k-of-M 冗長符号化, e.g., LDPC syndrome)", "タグ bit 軸を doc クラスタ軸に拡張 (E175c の AND merge クラスタ ID をタグ化)"],
+      "selected": "今サイクル 軸拡張による完全 retrieval の存在性を実証 → 次サイクル 二段照合プロトタイプ評価 or ノイズ耐性付きタグ符号化"
+    },
+    "act": { "command": "qsub bash sweep.sh (JOB 1, DONE(0), 28s)", "next_observe": "タグ bit + n-gram 二段照合の実用 recall, あるいはタグ bit を doc クラスタ軸に拡張した場合の retrieval 性能" },
+    "next_cycle_id": "e177-c01"
   }
 ]

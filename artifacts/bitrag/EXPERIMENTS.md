@@ -34,6 +34,7 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E174g | 入力 b の加法性検証 (ℤ/F2 線形性, 合成逆解 k∈{2,3,5}) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E175c | 離散GD + SIMD パターン辞書 + 並列 + 加法性マージ (R=8, T_max=2000) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E176a | E175c の AND 合成 100% 検証 (b_and popcount + q ベクトル + 競合 j 出力) | — | — | — | 法律@8・Rust@16・Mixture@20 |
+| E176b | ハイブリッドモジュール bit 軸 (V'=V+NDOC 拡張行列, 末尾タグ bit) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 
 > **E175c 補足 (離散 GD + SIMD パターン辞書 + 並列 + 加法性マージ, R=8, T_max=2000)**: ランダム初期 b ∈ {0,1}^V に対し steepest ascent で q[g] - max_{j≠g} q[j] を最大化, R 個の独立解 b_r を OR / XOR / AND で合成。SIMD 化は A^T を NDOC bit パターンに転置しユニークパターン辞書 (Law@8 で 256, Rust@16 で 3449, Mixture@20 で 20447) ごとに 1 度だけ Δgap を評価する SWAR 風実装 (整数のみ, A0 遵守)。**結果**: 個別 best 75/93/65%, **AND 合成 100/100/100%** (3 コーパス全件)。OR / XOR は単独 best より低い。ただし初版で Law と Mixture の AND 平均 gap が同値 1152 で並ぶ偶然があり, bug 疑いを E176a で切り分けた。詳細: `experiment-175c-simd-merge/results/simd_merge.txt`。
 >
@@ -97,6 +98,16 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 > **F2 上では逆問題が完全解決** (Penrose 1 $A A^+ = I_{F2}$ の系として全ターゲット g で順方向 mod 2 が e_g に一致), **しかし ℤ retrieval としては失敗** (argmax が g になるのは 5–12%)。F2 制約は g の parity を 1 にするだけで magnitude を制約せず, $\hat b$ が密 (15–46% V) なため $\max_{j \neq g} q'[j]$ が統計期待値 (≈ docs.popcount/2) で q'[g] を上回る。**順問題 E174d と逆問題 E174f は同じ「F2↔ℤ ブリッジ欠落」を双方向から立証** — 'F2 pinv だけで bitRAG 入出力を制御' する路線は構造的に不可能。詳細: `experiment-174f-inverse-target-doc/results/inverse.txt`。
 >
 > 次回方針: ℤ bigint pinv (E175), もしくは F2 解空間 $\{b : Ab \equiv e_g \mod 2\}$ の中で ℤ argmax = g となる b̂ を制約最適化で探索。
+>
+> **E176b 補足 (ハイブリッドモジュール bit 軸, V'=V+NDOC 拡張行列)**: 既存の n-gram bit 軸 ($V=2^{16}$) の末尾に NDOC 個のモジュールタグ bit を追加し,doc $i$ には bit $V+i$ を 1 に立てた拡張行列 $A' \in \{0,1\}^{N \times (V+N)}$ を構築。タグ bit のみ立てた疎入力 $b' \in \{0,1\}^{V+N}$ に対する $A' \cdot b'$ の argmax / top-k を 3 コーパス × NDOC 全網羅 ($k = 1..\min(\mathrm{NDOC}, 10)$) で測定。
+>
+> | (NDOC, コーパス) | 単独 (k=1) argmax=g | k 全範囲 OR top-k=S | k 全範囲 XOR top-k=S | 備考 |
+> |---|---:|---:|---:|---|
+> | (8, 法律) | 8/8 (100%) | **247/247 (100%)** | **247/247 (100%)** | k=1..8 全 $C(8,k)$ 完全成功 |
+> | (16, Rust) | 16/16 (100%) | **58,632/58,632 (100%)** | **58,632/58,632 (100%)** | k=1..10 全 $C(16,k)$ 完全成功 |
+> | (20, Mixture) | 20/20 (100%) | **616,665/616,665 (100%)** | **616,665/616,665 (100%)** | k=1..10 全 $C(20,k)$ 完全成功 |
+>
+> 注: 実装の格納幅は u64 word 境界に揃えるため `V'_padded = WORDS_EXT*64` になるが,**論理次元は厳密に $V+\mathrm{NDOC}$**。タグ bit は $[V, V+\mathrm{NDOC})$ のみに立ち,残りパディング bit は常に 0 で `and_pop` に寄与しない。直交タグ軸 (disjoint な 1-bit) のため OR/XOR 合成は同一動作・gap (in − out) = +1 と理論通り。**E174d/f/g で観測された ℤ retrieval の弱さ (top-1 ≈ 5–13%) を, 末尾タグ bit 1 本追加するだけで 100% に押し上げられる** ことを実機証明 — 既存 $V$ 次元の n-gram bit 軸を一切変えず,軸を $V → V+N$ に拡張するだけで完全 retrieval が成立する。**n-gram ノイズ耐性** (タグ bit 入力に n-gram 部分のランダム bit を density ρ で混入,n_trials=500): density=100ppm でも単独 k=1 は法律 35%/Rust 45%/Mixture 21% に低下,density=10,000ppm (≒1%) では 1 桁台に落ち込む。**top-1 ∈ S (any-hit)** は k 大きいほど耐性が高く,Mixture k=10 で density=200,000ppm でも 273/500 (55%) を維持。タグ bit は「差別化」を担うがノイズ耐性は脆弱で,**実用には n-gram 部分との二段照合 (タグ bit ヒット → n-gram 検証) が前提**。詳細: `experiment-176b-hybrid-module-bit/results/hybrid_module.txt`。
 >
 > **E174g 補足 (入力 b の加法性検証, ユーザ仮説)**: ユーザ提案『入力 b には加法性がある』を実機検証。順方向 $A: \{0,1\}^V \to \mathbb{Z}^N$ について:
 >
