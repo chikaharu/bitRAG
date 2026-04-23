@@ -413,6 +413,35 @@
       "selected": "今サイクル Mixture 達成、E174 系列の主目的 (3 コーパス全件達成) は完了"
     },
     "act": { "command": "qsub bash sweep.sh (JOB 11, DONE(0))", "next_observe": "Mixture NDOC 境界の細分 (14/16/18) または ℤ bigint" },
-    "next_cycle_id": "e175-c01"
+    "next_cycle_id": "e174d-c01"
+  },
+  {
+    "cycle_id": "e174d-c01",
+    "task_ref": "experiment-174d-f2-recall",
+    "origin_task": 125,
+    "datetime_jst": "2026-04-23T17:05+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified", "scheduler_use": "qsub JOB 15 DONE(0)" },
+    "observe": {
+      "config": "F2 単独 逆引き recall, n_queries=200, b は doc を ~50% マスクして作成, q = score_a_dot_b (ℤ score)",
+      "results": {
+        "law_ndoc8":     { "ham_b": 10553, "ham_b_bhat_f2": 28395, "top1_jacc": "13%", "top5_jacc": "60%", "top10_jacc": "(100%自明; k>=N)", "gt_in_top10": "200/200 (自明)" },
+        "rust_ndoc16":   { "ham_b": 1542,  "ham_b_bhat_f2": 10233, "top1_jacc": "5%",  "top5_jacc": "27%", "top10_jacc": "58%", "gt_in_top10": "120/200 = 60%" },
+        "mixture_ndoc20":{ "ham_b": 6258,  "ham_b_bhat_f2": 29698, "top1_jacc": "7%",  "top5_jacc": "27%", "top10_jacc": "57%", "gt_in_top10": "108/200 = 54%" }
+      }
+    },
+    "orient": {
+      "key_finding": "Penrose 4 条件成立 ≠ 実用 recall。F2 上で A·A⁺=I が完全成立しても, クエリ q が ℤ スコアで生成されると F2 reconstruct (q & 1 のみ採用) は b の大半を取りこぼす (Rust: ham(b,b̂)=10233 ≫ |b|=1542)。構造的逆元と bitRAG クエリ生成過程の橋渡しが未整備",
+      "axiom_alignment": { "F2_pseudoinverse_structural": "complete", "F2_pseudoinverse_practical_recall": "broken_for_Z_score_input" },
+      "regression": false,
+      "comment": "Law@NDOC=8 の top-10=100% は k>=N の自明性 (8 docs しかないので top-10 は全 doc) → 実質的に意味がない。Rust/Mixture の ground-truth in top-10 ≈ 50–60% はランダム (10/N=50–62.5%) と同等で情報利得ほぼ 0"
+    },
+    "decide": {
+      "factors": ["query_encoding", "reconstruct_threshold"],
+      "levels": [["q ℤ score (現状)", "q を bit 化 (sign(q-half))", "q を full ℤ→ℤ pinv (要 bigint)"], ["mod 2", "ℤ 閾値"]],
+      "futures": ["q を bit 化してから F2 reconstruct", "ℤ bigint pinv で完全な ℤ recall", "クエリ生成過程を F2 整合に再設計"],
+      "selected": "今サイクル F2 単独 recall の限界を観測, 次回 q bit 化 (E174e) または bigint (E175)"
+    },
+    "act": { "command": "qsub bash sweep.sh (JOB 15, DONE(0))", "next_observe": "q を bit 化 (sign threshold) して F2 reconstruct すれば recall が改善するか" },
+    "next_cycle_id": "e174e-c01"
   }
 ]

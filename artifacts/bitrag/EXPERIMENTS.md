@@ -28,6 +28,7 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E174 | 疑似逆行列の検証 (GF(2) Aᵀ(AAᵀ)⁻¹, NDOC=16) | — | — | — | 法律・Rust・Mixture |
 | E174b | 疑似逆行列の検証 (GF(2), NDOC=8 = E163b 互換) | — | — | — | 法律・Rust・Mixture |
 | E174c | Mixture NDOC スイープ (∈ {4,12,20,24,32}) | — | — | — | Mixture |
+| E174d | F2 単独 逆引き recall@k 実機測定 (n=200) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 
 > **E174 系列補足**: 順方向 bit 行列 $A \in \{0,1\}^{N \times V}$ ($V=2^{16}$) について, $AA^\top \in \mathrm{GF}(2)^{N \times N}$ が非特異なら $A^+ := A^\top (AA^\top)^{-1}$ が Penrose 4 条件を **F2 上で完全に** 満たすこと (条件 1–3 はハミング差異 0 bit, 条件 4 は 4096 サンプル対称性 0/4096 不一致) を実機構成的に確認。コーパスと NDOC の組合せ別:
 > - **法律 (Law)**: NDOC=8 ✓ (E174b), NDOC=16 ✗ (E174)
@@ -35,6 +36,16 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 > - **Mixture**: NDOC ∈ {4, 8, 12, 16} すべて ✗、 NDOC ∈ {20, 24, 32} で ✓ (E174c)
 >
 > NDOC と invertibility は非単調に振る舞うが, **3 コーパスすべてで適切な NDOC を選べば F2 上の完全 Moore-Penrose 構成が達成可能** であることが実機証明された。詳細: `experiment-174-pseudoinverse/results/result.txt`, `experiment-174b-ndoc8/results/result.txt`, `experiment-174c-mixture-sweep/results/sweep.txt`。理論は `THEORY_NAND_COMPLETENESS.md` PG/T4 節。
+>
+> **E174d 補足 (F2 単独 逆引き recall 実機測定, n_queries=200)**: 構造的 Penrose 完全成立にもかかわらず, **実用 recall は実用未満**:
+>
+> | (NDOC, コーパス) | クエリ b の popcount | ham(b, b̂_F2) | top-1 Jaccard | top-5 | top-10 | g-truth ∈ top-10 |
+> |---|---:|---:|---:|---:|---:|---:|
+> | (8, 法律) | 10,553 | 28,395 | **13%** | 60% | (100% 自明: k≥N) | (100% 自明) |
+> | (16, Rust) | 1,542 | 10,233 | **5%** | 27% | 58% | **60%** (120/200) |
+> | (20, Mixture) | 6,258 | 29,698 | **7%** | 27% | 57% | **54%** (108/200) |
+>
+> ham(b, b̂) > |b| となるのは クエリ q が ℤ スコアで生成されるのに F2 reconstruct は q & 1 (mod 2) しか採用しないため。$A \cdot A^+ = I$ は F2 上で成立しても, ℤ→F2 の入力ブリッジが未整備で実用 recall (g-truth ∈ top-10) は **ランダム baseline (10/N = Rust 62.5%, Mixture 50%) と統計的有意差なし** (n=200, 95% CI ±~7pt 内に収まる: Rust 60% vs 62.5% = -2.5pt, Mixture 54% vs 50% = +4pt)。**Penrose 4 条件成立 ≠ 実用 recall** という重要な乖離を実証。詳細: `experiment-174d-f2-recall/results/recall.txt`。次回方針: q の bit 化 (E174e), ℤ bigint pinv (E175), n=1000+ で Wilson CI 付き再評価。
 
 ---
 
