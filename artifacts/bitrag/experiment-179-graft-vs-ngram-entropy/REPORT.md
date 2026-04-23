@@ -197,3 +197,27 @@ cat results/result.txt
 ```
 
 所要: ~10 秒 (release ビルド込み)
+
+## Task 18: 日本語コーパス上での graft 公平化 (UTF-8 / 区切り文字)
+
+mutate() は task #15 以降すでに `Vec<char>` ベースで動作しており UTF-8
+バイト境界違反は無い。残っていた不公平要因は **graft 挿入時に ASCII の
+半角スペース `' '` を区切りとして注入していた点**。日本語 law は alphabet に
+スペースを含まないため、graft の度に境界 3-/4-gram が OOV になり、
+mix:100 の graft 受理率だけ 9.8% に沈み込んでいた。
+
+### 修正
+graft 挿入から空白セパレータを除去 (`graft_runner.rs::mutate(Mut::Graft)`)。
+graft の 4-gram 自体は連続挿入のままなので gram_set で必ず捕捉される。
+
+### スイープ結果 (n=11 ブレンド, HILL_ITERS=8000)
+
+| 指標 | 修正前 | 修正後 |
+|------|--------|--------|
+| mix:100 graft 受理率 | 9.76% | **15.33%** |
+| OLS R² (rate_graft% ~ H_bits) | 0.6526 | **0.7954** |
+| Pearson corr | +0.8078 | **+0.8918** |
+| slope (ppm/bit) | +7.71e4 | +9.37e4 |
+
+mix:100 が外れ点ではなくなり、回帰直線上に戻った。Sub/Ins/Del の alphabet は
+task #15 で既にコーパス由来 codepoint になっており追加修正不要。

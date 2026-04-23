@@ -120,11 +120,19 @@ fn mutate(s: &str, op: Mut, rng: &mut Lcg, graft: Option<&str>, alphabet: &[char
             }
         }
         Mut::Graft => {
+            // Insert the grafted vocab term contiguously at a *char* boundary
+            // (Vec<char> already guarantees this — no UTF-8 byte-index hazard).
+            // We deliberately do NOT inject an ASCII ' ' separator: on Japanese
+            // corpora the space is not in the alphabet, so the 3 boundary
+            // n-grams it creates fall out of vocab and unfairly depress graft
+            // acceptance for `mix:100` (Task 18). Without the separator, the
+            // boundary n-grams use real corpus characters on every language,
+            // and the grafted 4-gram itself is still contiguous in `chars`,
+            // so `gram_set` still emits it.
             if let Some(g) = graft {
                 let i = rng.range((chars.len() + 1) as u32) as usize;
-                chars.insert(i, ' ');
                 for (k, c) in g.chars().enumerate() {
-                    chars.insert(i + 1 + k, c);
+                    chars.insert(i + k, c);
                 }
             }
         }
