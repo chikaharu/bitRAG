@@ -9,7 +9,18 @@ const N_DOCS: usize = 300;
 const TAU_PERMILLE: usize = 50;
 const HILL_ITERS: u32 = 8000;
 const SEED: u64 = 0xBEEF_CAFE_1234_5678;
-const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz ETIANROSHDLCUMWFGYPB,.;'\"-";
+
+/// Build the substitution/insertion character alphabet directly from the corpus.
+/// This makes Sub/Ins fair on non-ASCII corpora (e.g. Japanese law): a single
+/// char draw inserts a corpus codepoint at a UTF-8 boundary instead of a stray
+/// ASCII byte that would break UTF-8 and never match a 4-gram.
+fn corpus_chars(docs: &[String]) -> Vec<char> {
+    let mut set: BTreeSet<char> = BTreeSet::new();
+    for d in docs {
+        for c in d.chars() { set.insert(c); }
+    }
+    set.into_iter().collect()
+}
 
 struct Lcg { state: u64 }
 impl Lcg {
@@ -75,39 +86,42 @@ fn unmet_target_grams<'a>(target_idx: &'a [usize], current: &DocBits) -> Vec<usi
 
 enum Mut { Sub, Ins, Del, Graft }
 
-fn mutate(s: &[u8], op: Mut, rng: &mut Lcg, graft: Option<&[u8]>) -> Vec<u8> {
-    let mut out = s.to_vec();
-    if out.is_empty() {
-        out.push(ALPHABET[rng.range(ALPHABET.len() as u32) as usize]);
-        return out;
+/// Char-aware mutation. Sub/Ins draw from the corpus codepoint alphabet so the
+/// candidate is always valid UTF-8 and the inserted unit is a real corpus char
+/// (not a stray ASCII byte that would break UTF-8 on Japanese text).
+fn mutate(s: &str, op: Mut, rng: &mut Lcg, graft: Option<&str>, alphabet: &[char]) -> String {
+    let mut chars: Vec<char> = s.chars().collect();
+    if chars.is_empty() {
+        let c = alphabet[rng.range(alphabet.len() as u32) as usize];
+        chars.push(c);
+        return chars.into_iter().collect();
     }
     match op {
         Mut::Sub => {
-            let i = rng.range(out.len() as u32) as usize;
-            out[i] = ALPHABET[rng.range(ALPHABET.len() as u32) as usize];
+            let i = rng.range(chars.len() as u32) as usize;
+            chars[i] = alphabet[rng.range(alphabet.len() as u32) as usize];
         }
         Mut::Ins => {
-            let i = rng.range((out.len() + 1) as u32) as usize;
-            out.insert(i, ALPHABET[rng.range(ALPHABET.len() as u32) as usize]);
+            let i = rng.range((chars.len() + 1) as u32) as usize;
+            chars.insert(i, alphabet[rng.range(alphabet.len() as u32) as usize]);
         }
         Mut::Del => {
-            if out.len() > 4 {
-                let i = rng.range(out.len() as u32) as usize;
-                out.remove(i);
+            if chars.len() > 4 {
+                let i = rng.range(chars.len() as u32) as usize;
+                chars.remove(i);
             }
         }
         Mut::Graft => {
             if let Some(g) = graft {
-                let i = rng.range((out.len() + 1) as u32) as usize;
-                let pad: u8 = b' ';
-                out.insert(i, pad);
-                for (k, &c) in g.iter().enumerate() {
-                    out.insert(i + 1 + k, c);
+                let i = rng.range((chars.len() + 1) as u32) as usize;
+                chars.insert(i, ' ');
+                for (k, c) in g.chars().enumerate() {
+                    chars.insert(i + 1 + k, c);
                 }
             }
         }
     }
-    out
+    chars.into_iter().collect()
 }
 
 fn hill_climb_guided(
@@ -119,8 +133,9 @@ fn hill_climb_guided(
     max_iter: u32,
     allow_neutral: bool,
     enable_graft: bool,
+    alphabet: &[char],
 ) -> (String, u32, u32, Vec<(u32, u32)>, [u32; 4]) {
-    let mut s: Vec<u8> = seed_text.bytes().collect();
+    let mut s: String = seed_text.to_string();
     let mut best_b = doc_from_text(seed_text, vocab);
     let mut best_h = hamming_xor(&best_b, target);
     let initial_h = best_h;
@@ -130,7 +145,7 @@ fn hill_climb_guided(
     let mut by_op: [u32; 4] = [0, 0, 0, 0];
 
     for it in 1..=max_iter {
-        let mut graft_bytes: Option<Vec<u8>> = None;
+        let mut graft_str: Option<String> = None;
         let op_pick = rng.range(if enable_graft { 8 } else { 3 });
         let op = match op_pick {
             0 => Mut::Sub,
@@ -142,8 +157,7 @@ fn hill_climb_guided(
                     Mut::Sub
                 } else {
                     let pick = unmet[rng.range(unmet.len() as u32) as usize];
-                    let g = vocab.terms[pick].as_bytes().to_vec();
-                    graft_bytes = Some(g);
+                    graft_str = Some(vocab.terms[pick].clone());
                     Mut::Graft
                 }
             }
@@ -151,10 +165,8 @@ fn hill_climb_guided(
         let op_idx = match &op {
             Mut::Sub => 0, Mut::Ins => 1, Mut::Del => 2, Mut::Graft => 3,
         };
-        let cand = mutate(&s, op, rng, graft_bytes.as_deref());
-        if std::str::from_utf8(&cand).is_err() { continue; }
-        let s_str = std::str::from_utf8(&cand).unwrap();
-        let cb = doc_from_text(s_str, vocab);
+        let cand = mutate(&s, op, rng, graft_str.as_deref(), alphabet);
+        let cb = doc_from_text(&cand, vocab);
         let h = hamming_xor(&cb, target);
         let accept = if allow_neutral { h <= best_h } else { h < best_h };
         if accept {
@@ -171,7 +183,7 @@ fn hill_climb_guided(
         }
     }
     trace.push((max_iter, best_h));
-    (String::from_utf8(s).unwrap(), initial_h, best_h, trace, by_op)
+    (s, initial_h, best_h, trace, by_op)
 }
 
 fn shorten(s: &str, max: usize) -> String {
@@ -212,6 +224,7 @@ fn run_variant(
     rng_seed: u64,
     allow_neutral: bool,
     enable_graft: bool,
+    alphabet: &[char],
 ) {
     let mut rng = Lcg::new(rng_seed);
     println!("\n────────────────────────────────────────");
@@ -219,7 +232,7 @@ fn run_variant(
     println!("  allow_neutral = {}, enable_graft = {}", allow_neutral, enable_graft);
     let (synth, h0, hf, trace, by_op) = hill_climb_guided(
         target, target_idx, vocab, seed_text, &mut rng, HILL_ITERS,
-        allow_neutral, enable_graft);
+        allow_neutral, enable_graft, alphabet);
     let pct = 100u32.saturating_sub(hf.saturating_mul(100) / h0.max(1));
     println!("  H(seed,q*)={}  →  H(s*,q*)={}  ({}% closer)", h0, hf, pct);
     println!("  accepts by op: Sub={} Ins={} Del={} Graft={}", by_op[0], by_op[1], by_op[2], by_op[3]);
@@ -293,6 +306,10 @@ fn main() {
     let docs: Vec<DocBits> = gram_lists.iter().map(|g| vocab.to_docbits(g)).collect();
     println!("[setup] N={} docs   vocab_sz={}   nw={} (={} bits)", n, vocab_sz, nw, nw * 64);
 
+    let alphabet = corpus_chars(&docs_text);
+    assert!(!alphabet.is_empty(), "corpus alphabet is empty: cannot sample Sub/Ins characters");
+    println!("[alphabet] corpus chars: |Σ|={} (codepoint set, drives Sub/Ins)", alphabet.len());
+
     let freq = bit_freq(&docs, nw);
     let (q_star, q_idx) = make_orthogonal_query(&freq, nw, vocab_sz, TAU_PERMILLE);
     let q_pop = popcount(&q_star);
@@ -309,16 +326,16 @@ fn main() {
     println!("[seed] (len={}): {:?}", seed_text.len(), shorten(&seed_text, 100));
 
     run_variant("V0 baseline (E201): greedy<, no graft", &q_star, &q_idx, &vocab,
-        &seed_text, &docs_text, &docs, SEED, false, false);
+        &seed_text, &docs_text, &docs, SEED, false, false, &alphabet);
 
     run_variant("V1 +neutral (h<=)", &q_star, &q_idx, &vocab,
-        &seed_text, &docs_text, &docs, SEED, true, false);
+        &seed_text, &docs_text, &docs, SEED, true, false, &alphabet);
 
     run_variant("V2 +graft (target-gram insert)", &q_star, &q_idx, &vocab,
-        &seed_text, &docs_text, &docs, SEED, false, true);
+        &seed_text, &docs_text, &docs, SEED, false, true, &alphabet);
 
     run_variant("V3 +neutral +graft", &q_star, &q_idx, &vocab,
-        &seed_text, &docs_text, &docs, SEED, true, true);
+        &seed_text, &docs_text, &docs, SEED, true, true, &alphabet);
 
     println!();
     println!("=== end experiment-202 ===");

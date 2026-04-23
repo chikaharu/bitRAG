@@ -2,10 +2,13 @@
 // 第 1 引数: コーパス名 (law | rust | mixture)
 //
 // 出力フォーマット (1 行 1 コーパス、TSV):
-//   CORPUS\t<name>\tN\tvocab_sz\tq_pop\tH0\tHf\tpct\ts_rank\tinter\t|s*|\t
+//   CORPUS\t<name>\tN\tvocab_sz\talpha_sz\tq_pop\tH0\tHf\tpct\ts_rank\tinter\t|s*|\t
 //   prop_sub\tprop_ins\tprop_del\tprop_graft\t
 //   acc_sub\tacc_ins\tacc_del\tacc_graft\t
 //   rate_sub_ppm\trate_ins_ppm\trate_del_ppm\trate_graft_ppm
+//
+// alpha_sz は task #15 (corpus-aware char alphabet) で追加。Sub/Ins が引く
+// codepoint 集合の大きさ |Σ|。
 
 #[path = "../loader.rs"] mod loader;
 
@@ -17,7 +20,6 @@ use bitrag_core::ngram::gram_set;
 const TAU_PERMILLE: usize = 50;
 const HILL_ITERS: u32 = 8000;
 const SEED: u64 = 0xBEEF_CAFE_1234_5678;
-const ALPHABET_EN: &[u8] = b"abcdefghijklmnopqrstuvwxyz ETIANROSHDLCUMWFGYPB,.;'\"-";
 
 struct Lcg { state: u64 }
 impl Lcg {
@@ -79,44 +81,53 @@ fn unmet_target_grams(target_idx: &[usize], current: &DocBits) -> Vec<usize> {
 
 enum Mut { Sub, Ins, Del, Graft }
 
-/// Pick a byte from the candidate corpus alphabet. We use a fixed ASCII alphabet
-/// (matches E202) for sub/ins; for non-ASCII corpora the graft path still works
-/// because grafted bytes come from `vocab.terms` directly.
-fn alphabet() -> &'static [u8] { ALPHABET_EN }
+/// Build the Sub/Ins alphabet from the actual corpus codepoints. Using bytes
+/// from a fixed ASCII set (the previous behaviour) artificially depressed
+/// Sub/Ins/Del acceptance on Japanese law because every single-byte mutation
+/// either broke UTF-8 or never produced a valid Japanese 4-gram. With a
+/// codepoint-level alphabet, Sub/Ins always emit a real corpus character at a
+/// UTF-8 boundary.
+fn corpus_chars(docs: &[String]) -> Vec<char> {
+    let mut set: std::collections::BTreeSet<char> = std::collections::BTreeSet::new();
+    for d in docs {
+        for c in d.chars() { set.insert(c); }
+    }
+    set.into_iter().collect()
+}
 
-fn mutate(s: &[u8], op: Mut, rng: &mut Lcg, graft: Option<&[u8]>) -> Vec<u8> {
-    let mut out = s.to_vec();
-    let abc = alphabet();
-    if out.is_empty() {
-        out.push(abc[rng.range(abc.len() as u32) as usize]);
-        return out;
+fn mutate(s: &str, op: Mut, rng: &mut Lcg, graft: Option<&str>, alphabet: &[char]) -> String {
+    let mut chars: Vec<char> = s.chars().collect();
+    if chars.is_empty() {
+        let c = alphabet[rng.range(alphabet.len() as u32) as usize];
+        chars.push(c);
+        return chars.into_iter().collect();
     }
     match op {
         Mut::Sub => {
-            let i = rng.range(out.len() as u32) as usize;
-            out[i] = abc[rng.range(abc.len() as u32) as usize];
+            let i = rng.range(chars.len() as u32) as usize;
+            chars[i] = alphabet[rng.range(alphabet.len() as u32) as usize];
         }
         Mut::Ins => {
-            let i = rng.range((out.len() + 1) as u32) as usize;
-            out.insert(i, abc[rng.range(abc.len() as u32) as usize]);
+            let i = rng.range((chars.len() + 1) as u32) as usize;
+            chars.insert(i, alphabet[rng.range(alphabet.len() as u32) as usize]);
         }
         Mut::Del => {
-            if out.len() > 4 {
-                let i = rng.range(out.len() as u32) as usize;
-                out.remove(i);
+            if chars.len() > 4 {
+                let i = rng.range(chars.len() as u32) as usize;
+                chars.remove(i);
             }
         }
         Mut::Graft => {
             if let Some(g) = graft {
-                let i = rng.range((out.len() + 1) as u32) as usize;
-                out.insert(i, b' ');
-                for (k, &c) in g.iter().enumerate() {
-                    out.insert(i + 1 + k, c);
+                let i = rng.range((chars.len() + 1) as u32) as usize;
+                chars.insert(i, ' ');
+                for (k, c) in g.chars().enumerate() {
+                    chars.insert(i + 1 + k, c);
                 }
             }
         }
     }
-    out
+    chars.into_iter().collect()
 }
 
 struct RunOut {
@@ -132,8 +143,9 @@ fn hill_climb_v3(
     seed_text: &str,
     rng: &mut Lcg,
     max_iter: u32,
+    alphabet: &[char],
 ) -> RunOut {
-    let mut s: Vec<u8> = seed_text.bytes().collect();
+    let mut s: String = seed_text.to_string();
     let mut best_b = doc_from_text(seed_text, vocab);
     let mut best_h = hamming_xor(&best_b, target);
     let initial_h = best_h;
@@ -141,7 +153,7 @@ fn hill_climb_v3(
     let mut acc  = [0u64; 4];
 
     for _ in 1..=max_iter {
-        let mut graft_bytes: Option<Vec<u8>> = None;
+        let mut graft_str: Option<String> = None;
         let op_pick = rng.range(8);
         let op = match op_pick {
             0 => Mut::Sub,
@@ -153,8 +165,7 @@ fn hill_climb_v3(
                     Mut::Sub
                 } else {
                     let pick = unmet[rng.range(unmet.len() as u32) as usize];
-                    let g = vocab.terms[pick].as_bytes().to_vec();
-                    graft_bytes = Some(g);
+                    graft_str = Some(vocab.terms[pick].clone());
                     Mut::Graft
                 }
             }
@@ -163,10 +174,8 @@ fn hill_climb_v3(
             Mut::Sub => 0, Mut::Ins => 1, Mut::Del => 2, Mut::Graft => 3,
         };
         prop[op_idx] += 1;
-        let cand = mutate(&s, op, rng, graft_bytes.as_deref());
-        if std::str::from_utf8(&cand).is_err() { continue; }
-        let s_str = std::str::from_utf8(&cand).unwrap();
-        let cb = doc_from_text(s_str, vocab);
+        let cand = mutate(&s, op, rng, graft_str.as_deref(), alphabet);
+        let cb = doc_from_text(&cand, vocab);
         let h = hamming_xor(&cb, target);
         // V3 = neutral-OK
         if h <= best_h {
@@ -178,7 +187,7 @@ fn hill_climb_v3(
     }
     RunOut {
         h0: initial_h, hf: best_h,
-        s_text: String::from_utf8(s).unwrap_or_default(),
+        s_text: s,
         prop, acc,
     }
 }
@@ -215,8 +224,11 @@ fn main() {
         .cloned()
         .unwrap_or_else(|| docs_text[0].clone());
 
+    let alphabet = corpus_chars(&docs_text);
+    assert!(!alphabet.is_empty(), "corpus alphabet is empty for {corpus}: cannot sample Sub/Ins characters");
+
     let mut rng = Lcg::new(SEED);
-    let r = hill_climb_v3(&q_star, &q_idx, &vocab, &seed_text, &mut rng, HILL_ITERS);
+    let r = hill_climb_v3(&q_star, &q_idx, &vocab, &seed_text, &mut rng, HILL_ITERS, &alphabet);
     let pct = 100u32.saturating_sub(r.hf.saturating_mul(100) / r.h0.max(1));
 
     // Augment + s* rank
@@ -238,11 +250,11 @@ fn main() {
     };
 
     println!(
-        "CORPUS\t{}\tN={}\tvocab_sz={}\tq_pop={}\tH0={}\tHf={}\tpct={}%\ts_rank={}\tinter={}\t|s*|={}\t\
+        "CORPUS\t{}\tN={}\tvocab_sz={}\talpha_sz={}\tq_pop={}\tH0={}\tHf={}\tpct={}%\ts_rank={}\tinter={}\t|s*|={}\t\
 prop_sub={}\tprop_ins={}\tprop_del={}\tprop_graft={}\t\
 acc_sub={}\tacc_ins={}\tacc_del={}\tacc_graft={}\t\
 rate_sub_ppm={}\trate_ins_ppm={}\trate_del_ppm={}\trate_graft_ppm={}",
-        corpus, n, vocab_sz, q_pop, r.h0, r.hf, pct, s_rank, inter_q, synth_pop,
+        corpus, n, vocab_sz, alphabet.len(), q_pop, r.h0, r.hf, pct, s_rank, inter_q, synth_pop,
         r.prop[0], r.prop[1], r.prop[2], r.prop[3],
         r.acc[0],  r.acc[1],  r.acc[2],  r.acc[3],
         rate_ppm(0), rate_ppm(1), rate_ppm(2), rate_ppm(3),
