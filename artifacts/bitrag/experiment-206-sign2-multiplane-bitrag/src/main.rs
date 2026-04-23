@@ -23,6 +23,8 @@ const V: usize = WORDS * 64; // 65536 bit
 const NDOC_SWEEP: [usize; 4] = [8, 16, 24, 32];
 const TOPK_STAGE_B: usize = 4;
 const PRUNE_TARGET_POP: usize = 50;
+// E206c: prune popcount sweep targets (compression vs argmax-preservation curve)
+const PRUNE_SWEEP_TARGETS: [usize; 5] = [20, 50, 100, 200, 500];
 const NOISE_DENSITIES_PPM: [u64; 6] = [0, 100, 1_000, 10_000, 50_000, 200_000];
 const SWEEP_TRIALS: usize = 500;
 
@@ -745,6 +747,78 @@ fn run_case(label: &str, ndoc: usize, chars: &[char], out: &mut String,
     ));
 }
 
+// ─── E206c: prune popcount sweep (compression vs argmax preservation) ────
+// 各 (corpus, NDOC) について target ∈ PRUNE_SWEEP_TARGETS で
+// prune_popcount_greedy を実行し、平面ごとの argmax 維持率と pruned-plane
+// Stage A recall@1 を表に追記する。
+fn run_prune_sweep_case(label: &str, ndoc: usize, chars: &[char], out: &mut String) {
+    if ndoc > 64 {
+        return;
+    }
+    let docs = build_doc_planes(chars, ndoc);
+    let pop_p_max = docs.iter().map(|t| pop_bm(&t.plus)).max().unwrap_or(0);
+    let pop_m_max = docs.iter().map(|t| pop_bm(&t.minus)).max().unwrap_or(0);
+    let pop_s_max = docs.iter().map(|t| pop_bm(&t.spare)).max().unwrap_or(0);
+    out.push_str(&format!(
+        "  # {} NDOC={}  baseline pop_max  B+={} B-={} B*={}\n",
+        label, ndoc, pop_p_max, pop_m_max, pop_s_max
+    ));
+    // 無 prune ベースライン (target=usize::MAX 相当)
+    {
+        let plus_pl: Vec<Bitmap> = docs.iter().map(|t| t.plus).collect();
+        let minus_pl: Vec<Bitmap> = docs.iter().map(|t| t.minus).collect();
+        let spare_pl: Vec<Bitmap> = docs.iter().map(|t| t.spare).collect();
+        let mut p2 = plus_pl.clone();
+        let mut m2 = minus_pl.clone();
+        let mut s2 = spare_pl.clone();
+        let kept_p = prune_popcount_greedy(&mut p2, usize::MAX);
+        let kept_m = prune_popcount_greedy(&mut m2, usize::MAX);
+        let kept_s = prune_popcount_greedy(&mut s2, usize::MAX);
+        let docs_pr: Vec<PlaneTriple> = (0..ndoc)
+            .map(|i| PlaneTriple { plus: p2[i], minus: m2[i], spare: s2[i] })
+            .collect();
+        let mut sa_pr = vec![vec![0i64; ndoc]; ndoc];
+        for q in 0..ndoc {
+            for d in 0..ndoc {
+                sa_pr[q][d] = score_stage_a(&docs_pr[q], &docs_pr[d]);
+            }
+        }
+        let r1_pr = recall_at_k(&sa_pr, 1);
+        out.push_str(&format!(
+            "  {:<12} NDOC={:<3} target_pop=NONE  argmax_kept B+={}/{} B-={}/{} B*={}/{}  recall@1(A,pruned)={}/{}\n",
+            label, ndoc,
+            kept_p, ndoc, kept_m, ndoc, kept_s, ndoc, r1_pr, ndoc,
+        ));
+    }
+    for &target in &PRUNE_SWEEP_TARGETS {
+        let mut plus_pr: Vec<Bitmap> = docs.iter().map(|t| t.plus).collect();
+        let mut minus_pr: Vec<Bitmap> = docs.iter().map(|t| t.minus).collect();
+        let mut spare_pr: Vec<Bitmap> = docs.iter().map(|t| t.spare).collect();
+        let kept_p = prune_popcount_greedy(&mut plus_pr, target);
+        let kept_m = prune_popcount_greedy(&mut minus_pr, target);
+        let kept_s = prune_popcount_greedy(&mut spare_pr, target);
+        let docs_pr: Vec<PlaneTriple> = (0..ndoc)
+            .map(|i| PlaneTriple {
+                plus: plus_pr[i],
+                minus: minus_pr[i],
+                spare: spare_pr[i],
+            })
+            .collect();
+        let mut sa_pr = vec![vec![0i64; ndoc]; ndoc];
+        for q in 0..ndoc {
+            for d in 0..ndoc {
+                sa_pr[q][d] = score_stage_a(&docs_pr[q], &docs_pr[d]);
+            }
+        }
+        let r1_pr = recall_at_k(&sa_pr, 1);
+        out.push_str(&format!(
+            "  {:<12} NDOC={:<3} target_pop={:<4}  argmax_kept B+={}/{} B-={}/{} B*={}/{}  recall@1(A,pruned)={}/{}\n",
+            label, ndoc, target,
+            kept_p, ndoc, kept_m, ndoc, kept_s, ndoc, r1_pr, ndoc,
+        ));
+    }
+}
+
 fn run_ablation_noise_sweep(label: &str, chars: &[char], out: &mut String) {
     out.push_str(&format!(
         "\n## {} ablation × noise sweep (trials={} per cell)\n",
@@ -791,6 +865,13 @@ fn main() {
     let mut prune_table = String::new();
     prune_table.push_str("# popcount=50 greedy prune (argmax preservation)\n");
 
+    let mut prune_sweep_buf = String::new();
+    prune_sweep_buf.push_str("# E206c: prune popcount sweep (compression vs argmax preservation)\n");
+    prune_sweep_buf.push_str(&format!(
+        "# targets = {:?}\n# columns: argmax_kept = #docs whose self-score is strictly\n#   greater than max other-doc score on the pruned plane\n",
+        PRUNE_SWEEP_TARGETS
+    ));
+
     let mut sweep_buf = String::new();
     sweep_buf.push_str("=== ablation x noise sweep (recall@1/@3 across configs) ===\n");
     sweep_buf.push_str("configs: B+only, B-only, B*only, B+&B-, ALL3 (=A+B)\n");
@@ -806,6 +887,9 @@ fn main() {
         for &n in &NDOC_SWEEP {
             run_case(&label, n, &chars, &mut out, &mut fp_table, &mut prune_table);
         }
+        for &n in &NDOC_SWEEP {
+            run_prune_sweep_case(&label, n, &chars, &mut prune_sweep_buf);
+        }
         run_ablation_noise_sweep(&label, &chars, &mut sweep_buf);
     }
 
@@ -820,7 +904,9 @@ fn main() {
     fs::write("results/sign2_multiplane.txt", &out).expect("write sign2");
     fs::write("results/stage_b_fp_reduction.txt", &fp_table).expect("write fp");
     fs::write("results/prune_popcount50.txt", &prune_table).expect("write prune");
+    fs::write("results/prune_popcount_sweep.txt", &prune_sweep_buf)
+        .expect("write prune sweep");
     fs::write("results/ablation_noise_sweep.txt", &sweep_buf).expect("write sweep");
     print!("{}", out);
-    eprintln!("OK: results/{{sign2_multiplane,stage_b_fp_reduction,prune_popcount50,ablation_noise_sweep}}.txt");
+    eprintln!("OK: results/{{sign2_multiplane,stage_b_fp_reduction,prune_popcount50,prune_popcount_sweep,ablation_noise_sweep}}.txt");
 }
