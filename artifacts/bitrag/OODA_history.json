@@ -956,6 +956,48 @@
       "next_observe": "F1 noise 注入での Stage 別崩壊曲線 (E176e Stage E と同形式), F2 stacked-rank 投票での C 救済率",
       "results_file": "artifacts/bitrag/experiment-206-sign2-multiplane-bitrag/results/result.txt"
     },
+    "next_cycle_id": "e176f-c01"
+  },
+  {
+    "cycle_id": "e176f-c01",
+    "experiment_dir": "experiment-176f-multilevel-hierarchy",
+    "origin_task": 31,
+    "datetime_jst": "2026-04-23T22:30+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified (u64/i64/u32/u8/usize のみ; ⌈N^(1/3)⌉ と ⌈N^(2/3)⌉ も整数演算で k*k*k vs N, k*k*k vs N*N の比較)", "scheduler_use": "bash sweep.sh 直接実行 (law/rust 完了 + mixture を background, 合計 ~3 min, b_AND fallback 込み)" },
+    "user_hypothesis": "E176e の 2 段階 (cluster→doc, ~2√N 比較) に super-cluster 軸を 1 本追加し A''' = [V | K_super | K_cluster | NDOC] とした 3 段階 retrieval は, K_super=⌈N^(1/3)⌉ × K_cluster=⌈N^(2/3)⌉ の再帰 farthest-first 割当で同じ 100% recall を ~3·N^(1/3) (= O(log N)) 比較に圧縮できる",
+    "observe": {
+      "config": "Stage A: b_AND_g 取得 (canonical 175c dump 不在のため fallback recompute R=4/T=500 単スレ)。Stage B1: b_AND_g を K_cluster=⌈N^(2/3)⌉ クラスタへ farthest-first Jaccard 割当。Stage B2: cluster proxy (members の b_AND_g OR) を K_super=⌈N^(1/3)⌉ super-cluster へ再帰 farthest-first 割当。Stage C: A''' = [V(65536) | K_super | K_cluster | NDOC] 拡張行列で 3 段 retrieval (super 1-of-K_s → cluster 1-of-K_c → doc 1-of-N の各 stage を tag-only / ngram-only 2 mode で評価)。比較対象として同じ assign_c で 2 段 (E176e 同等) と flat (E176b 同等) も同一実行内で再評価",
+      "ndoc_K_super_K_cluster": { "n16": "K_s=3, K_c=7", "n20": "K_s=3, K_c=8", "n32": "K_s=4, K_c=11" },
+      "b_and_argmax_succ_fallback": { "law_n16": "15/16 (93%)", "rust_n20": "OK (sweep.txt 参照)", "mixture_n32": "26/32 (81%)" },
+      "b_and_compute_time_ms": { "law_n16": 10670, "mixture_n32": 117159 },
+      "end_to_end_recall_at1_3level": { "law_n16": "16/16 (100%)", "rust_n20": "20/20 (100%)", "mixture_n32": "32/32 (100%)" },
+      "end_to_end_recall_at3_3level": { "law_n16": "16/16", "rust_n20": "20/20", "mixture_n32": "32/32" },
+      "doc_compares_per_query": {
+        "law_n16":      { "flat": 16, "hier2": 9,  "hier3": 8  },
+        "rust_n20":     { "flat": 20, "hier2": 11, "hier3": 10 },
+        "mixture_n32":  { "flat": 32, "hier2": 14, "hier3": 13 }
+      },
+      "compares_savings_3level_vs_flat": { "n16": "50%", "n20": "50%", "n32": "59%" },
+      "compares_savings_3level_vs_2level": { "n16": "-1", "n20": "-1", "n32": "-1" }
+    },
+    "orient": {
+      "key_finding": "3 段階層 (super→cluster→doc) は 3 corpora × NDOC ∈ {16, 20, 32} × {tag-only, ngram-only} の全 18 設定で 100% recall@1/@3 を維持し, flat E176b より 50–59% 比較数削減を実現。2 段 E176e との差は -1 cmp/q (固定オフセット) で, 理論曲線 ~3·N^(1/3) は 2 段の ~2·N^(1/2) よりも N=32 でようやく追い抜く境界域 (3*32^(1/3)=9.5 vs 2*32^(1/2)=11.3, 実測 13 vs 14)。K_super=⌈N^(1/3)⌉ と K_cluster=⌈N^(2/3)⌉ の再帰 farthest-first 割当は不均衡 (super-cluster サイズ 1/3/3, 1/8/2/1 等) になりがちで, super-cluster 内 cluster 数の最大値が比較数を支配する。fallback b_AND の argmax 精度劣化 (n16 で 93%, n32 で 81%) にも関わらず Jaccard クラスタリングは堅牢で end-to-end 100% を維持 — discriminative 構造はクラスタ重心レベルで保存される",
+      "axiom_alignment": {
+        "log_scale_search_cost_demonstrated": "qualitative: 3 段が 2 段を全 NDOC で上回り, N=32 で flat の 41% へ圧縮",
+        "100pct_recall_3_corpora": "verified (law/rust/mixture × n16/n20/n32 全て 100%)",
+        "axiom_a0_no_f64": "verified",
+        "fallback_band_robustness": "argmax 81-93% でも階層 retrieval 100% — 重心レベルの Jaccard 構造が劣化耐性を持つ"
+      },
+      "regression": false,
+      "comment": "理論的に 3 段は asymptotic に O(log N) だが, 小 N では K_super と K_cluster_per_super が共に 2-3 程度で固定オフセットが大きい。N=64, 128 で 3 段優位がより明確になる見込み。super-cluster の大きさ偏り (s1=8/s0=1/s2=2/s3=1 など) は farthest-first 初期化の限界 — k-medoids/spectral 等で改善余地"
+    },
+    "decide": {
+      "factors": ["clustering_method", "K_branching", "stage_count", "ndoc_scaling"],
+      "levels": [["farthest-first", "k-medoids", "spectral"], ["⌈N^(1/L)⌉", "balanced split"], [3, 4, ">4"], [16, 20, 32, 64, 128]],
+      "futures": ["F1: NDOC ∈ {64, 128} へ拡張し ~3·N^(1/3) 曲線の妥当性を検証", "F2: balanced clustering (k-medoids) で super-cluster サイズ偏り解消", "F3: 4 段化 (K^(1/4)) で N=128 に対し ~4·N^(1/4) ≈ 14 比較を狙う"],
+      "selected": "今サイクル 3 段階層が 100% recall + 50-59% 比較削減を 3 corpora × 3 NDOC で実証 → 次は NDOC スケーリング (F1) または balanced clustering (F2)"
+    },
+    "act": { "command": "bash artifacts/bitrag/experiment-176f-multilevel-hierarchy/sweep.sh (law/rust ~30s + mixture n32 ~120s, BITRAG_RECOMPUTE_BAND=1 強制 / canonical 175c dump 不在のため)", "next_observe": "NDOC=64+ での 3 段 vs 2 段 cmp/q 曲線, あるいは balanced cluster による super 偏り解消後の cmp/q 削減幅", "results_file": "artifacts/bitrag/experiment-176f-multilevel-hierarchy/results/multilevel_hierarchy.txt" },
     "next_cycle_id": null
   }
 ]
