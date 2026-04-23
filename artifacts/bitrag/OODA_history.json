@@ -471,6 +471,33 @@
       "selected": "今サイクル 縮退仮説を実機で確認・retrieval 上は逆効果を実証"
     },
     "act": { "command": "qsub bash sweep.sh (JOB 16, DONE(0))", "next_observe": "疎クエリ条件 (例 b = doc g を 90% マスク) で S^k が逆転して有利になる閾値の探索" },
+    "next_cycle_id": "e174f-c01"
+  },
+  {
+    "cycle_id": "e174f-c01",
+    "task_ref": "experiment-174f-inverse-target-doc",
+    "origin_task": 126,
+    "datetime_jst": "2026-04-23T18:30+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified (b̂ popcount % 出力に1箇所 f64 print 用キャストのみ。算術 path は整数のみ)", "scheduler_use": "qsub JOB 1 DONE(0)" },
+    "observe": {
+      "config": "全 g=0..N について c = e_g (one-hot N-vec), b̂ = A⁺_F2 · e_g を逆算し forward 評価。3 設定: (8,law),(16,rust),(20,mixture)",
+      "law_ndoc8":      { "f2_forward_eq_eg": "8/8",   "z_argmax_g_pct": 12, "z_top5_g": "3/8",   "z_top10_g": "8/8",   "bhat_pop": 28464, "bhat_cap_doc_g": 10383, "max_other": 12944, "gap": -2560 },
+      "rust_ndoc16":    { "f2_forward_eq_eg": "16/16", "z_argmax_g_pct":  6, "z_top5_g": "4/16",  "z_top10_g": "9/16",  "bhat_pop":  9877, "bhat_cap_doc_g":  1443, "max_other":  2421, "gap":  -978 },
+      "mixture_ndoc20": { "f2_forward_eq_eg": "20/20", "z_argmax_g_pct":  5, "z_top5_g": "7/20",  "z_top10_g": "9/20",  "bhat_pop": 29991, "bhat_cap_doc_g":  6093, "max_other":  8200, "gap": -2106 }
+    },
+    "orient": {
+      "key_finding": "逆問題 b̂ = A⁺_F2·e_g は **F2 上で完全解決** (順方向 mod 2 で q'=e_g が 100% 一致), **ただし ℤ retrieval としては失敗** (argmax = g が 5-12%, ランダム並みかそれ以下)。原因: F2 制約は g の parity を 1 にするだけで magnitude は他 doc に対し統計期待値 (≈ doc.popcount/2) で並ぶ → max_{j≠g} > q'[g] が常態化 (gap 平均 -978〜-2560)。E174d (順問題) と E174f (逆問題) は同じ病理 = F2↔ℤ ブリッジ欠落 を双方向から立証",
+      "axiom_alignment": { "f2_inverse_existence": "perfect_via_penrose_1", "z_inverse_retrieval": "fails_due_to_magnitude_indistinguishability", "f2_z_bridge": "missing" },
+      "regression": false,
+      "comment": "順問題 (E174d) と逆問題 (E174f) で同じブリッジ欠落が観測されたことで, 'F2 pinv だけで bitRAG 入出力を制御する' 路線は構造的に不可能と断定。次の路線は (a) ℤ bigint pinv (E175), (b) F2 上で magnitude 整合する別構成 (例: 入力 b の popcount 制約付き解空間探索), (c) q を bit 化した上で F2 reconstruct"
+    },
+    "decide": {
+      "factors": ["target_representation", "field"],
+      "levels": [["e_g (one-hot)", "A·doc[g] (full score)", "rank order"], ["F2", "ℤ"]],
+      "futures": ["ℤ bigint pinv で完全な ℤ 逆解 (E175)", "F2 解空間 {b : Ab=e_g mod 2} の中で ℤ argmax=g となる b̂ の存在性探索 (popcount 最小化など制約最適化)", "q の bit 化閾値 (sign / popcount-balanced) で F2 reconstruct を再評価"],
+      "selected": "今サイクル F2 逆解の存在と ℤ retrieval 失敗を実証 → 次サイクル E175 (bigint) または F2 解空間探索"
+    },
+    "act": { "command": "qsub bash sweep.sh (JOB 1, DONE(0))", "next_observe": "ℤ bigint pinv 経由で同じ逆問題を解いた場合 ℤ argmax が g になるか" },
     "next_cycle_id": "e175-c01"
   }
 ]

@@ -30,6 +30,7 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E174c | Mixture NDOC スイープ (∈ {4,12,20,24,32}) | — | — | — | Mixture |
 | E174d | F2 単独 逆引き recall@k 実機測定 (n=200) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E174e | 類似度行列 sandwich (S^k·q, k∈{1,2,3}) ℤ retrieval | — | — | — | 法律@8・Rust@16・Mixture@20 |
+| E174f | 逆問題 b̂ = A⁺_F2 · e_g (ターゲット doc 狙い) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 
 > **E174 系列補足**: 順方向 bit 行列 $A \in \{0,1\}^{N \times V}$ ($V=2^{16}$) について, $AA^\top \in \mathrm{GF}(2)^{N \times N}$ が非特異なら $A^+ := A^\top (AA^\top)^{-1}$ が Penrose 4 条件を **F2 上で完全に** 満たすこと (条件 1–3 はハミング差異 0 bit, 条件 4 は 4096 サンプル対称性 0/4096 不一致) を実機構成的に確認。コーパスと NDOC の組合せ別:
 > - **法律 (Law)**: NDOC=8 ✓ (E174b), NDOC=16 ✗ (E174)
@@ -60,6 +61,18 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 > **「縮退」仮説は構造的に実証** (top-1 が S^k 適用ごとに単調劣化: 100→71→20→10), **ただし retrieval にはマイナス**。q = A·b に既に含まれる正解 doc への一意信号が, $S^k$ 平滑化で周辺に拡散して薄まり top-1 が壊れる。古典 diffusion / spectral clustering と整合。**重要副産物: q 直接 ranking で 3 コーパス全件 top-1 = 100%** — つまり「bit 入力 → 正解 doc 特定」は **F2 pinv も $S^k$ sandwich も介さない素朴な topk(A·b) で完璧に達成**されており, E174d の 60% / 54% は F2 reconstruct 経由が壊れていただけだった。詳細: `experiment-174e-similarity-squared/results/diffusion.txt`。
 >
 > 次回方針: 疎クエリ条件 (b を 90% マスクなど) で diffusion が逆転して有利になる閾値の探索, ℤ bigint pinv (E175)。
+>
+> **E174f 補足 (逆問題: ターゲット doc 狙い, F2 pinv 経路, n = NDOC 全件)**: ターゲット Rust code (= doc[g]) に対し $c = e_g$ (one-hot N-vec) を「bitRAG が出すべきスコア」とみなし $\hat b = A^+_{F2} \cdot e_g$ を逆算, 順方向 $q' = A \cdot \hat b$ を F2 と ℤ で評価:
+>
+> | Corpus | F2 q' = e_g 完全一致 | ℤ argmax = g | g ∈ top-5 (ℤ) | b̂ popcount | b̂ ∩ doc[g] | max_{j≠g} | gap |
+> |---|:---:|:---:|:---:|---:|---:|---:|---:|
+> | Law@8     | **8/8 (100%)**   | 1/8 = 12% | 3/8  | 28464 (43% V) | 10383 | 12944 | **−2560** |
+> | Rust@16   | **16/16 (100%)** | 1/16 = 6% | 4/16 |  9877 (15% V) |  1443 |  2421 |  **−978** |
+> | Mixture@20| **20/20 (100%)** | 1/20 = 5% | 7/20 | 29991 (46% V) |  6093 |  8200 | **−2106** |
+>
+> **F2 上では逆問題が完全解決** (Penrose 1 $A A^+ = I_{F2}$ の系として全ターゲット g で順方向 mod 2 が e_g に一致), **しかし ℤ retrieval としては失敗** (argmax が g になるのは 5–12%)。F2 制約は g の parity を 1 にするだけで magnitude を制約せず, $\hat b$ が密 (15–46% V) なため $\max_{j \neq g} q'[j]$ が統計期待値 (≈ docs.popcount/2) で q'[g] を上回る。**順問題 E174d と逆問題 E174f は同じ「F2↔ℤ ブリッジ欠落」を双方向から立証** — 'F2 pinv だけで bitRAG 入出力を制御' する路線は構造的に不可能。詳細: `experiment-174f-inverse-target-doc/results/inverse.txt`。
+>
+> 次回方針: ℤ bigint pinv (E175), もしくは F2 解空間 $\{b : Ab \equiv e_g \mod 2\}$ の中で ℤ argmax = g となる b̂ を制約最適化で探索。
 >
 > **E174e スコープ注記** (architect レビュー反映):
 > - **Law@8 の top-10 = 100% は自明** (k=10 ≥ N=8 のため必ず全 doc が含まれる)。表中ランダム基準の "125% (top-10)" もこのアーティファクト。Law は top-1/top-5 のみ有意。
