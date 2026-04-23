@@ -1343,6 +1343,57 @@
       "next_observe": "F1 flat-vs-hier crossover density, F3 tag-channel noise下 hybrid 優位条件",
       "results_file": "artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/results/cluster_tag_hierarchy.txt"
     },
+    "next_cycle_id": "e185-c01"
+  },
+  {
+    "cycle_id": "e185-c01",
+    "experiment_dir": "experiment-185-bitset-decoder",
+    "origin_task": 41,
+    "datetime_jst": "2026-04-23T23:30+09:00",
+    "axiom_alignment": {
+      "no_f32_f64": "verified (i64/u64/u32/u8/usize のみ; Jaccard 比のレポート出力 1 箇所のみ f64 cast = E184 と同じ慣例)",
+      "scheduler_use": "qsub 'bash sweep.sh' 経由 (JOB 1 = DONE(0))"
+    },
+    "user_hypothesis": "E175c→E184 のパッチワーク bitset $b\\in\\{0,1\\}^V$ を入力に, 4-gram chain (隣接 n-gram は 3 文字共有) を制約条件とする整数スコア beam search で文字列 $s^\\ast$ を再構成できれば, bitRAG retrieval を生成器 (decoder) として閉じることができる。スコアは popcount/差分のみ (公理 A0)。HIT_W=10/MISS_W=1, B=128, L_MAX=200, TOPK_NEXT=8 で 200 文字級の '元コーパスらしい' 文字列が出現するはず",
+    "observe": {
+      "config": "Stage A (compute b_AND_g): E184/E175c と同一の SIMD PatternIndex 経由 steepest_step (R=8, T_MAX=2000) → greedy_reduce で K_REDUCE=100 まで圧縮 (greedy_reduce は本サイクルで word-level popcount/AND/NOT に書き換え高速化)。Stage B (decoder): 文字列を 4-gram seq → nhm_u16 ハッシュで V=65536 bit index 化, trans3 (3-gram → 頻度上位 8 次文字) と by_bit (bit → 4-gram) を構築, 各 active bit を seed に B=128 で前方拡張, score = HIT_W·new_active_hit − MISS_W·new_other_hit (seen=0)。Stage C (rust 限定): rustc -Zparse-only で構文エラー数を計上",
+      "ndoc_per_corpus": { "law": 8, "rust": 16, "mixture": 12 },
+      "micro_jaccard_intersect_over_union": { "law": "517/170692 = 0.003", "rust": "1418/50579 = 0.028", "mixture": "699/210608 = 0.003" },
+      "rustc_avg_syntax_errors_per_doc": { "rust": 2.0 },
+      "beam_width_sweep_doc0": {
+        "law": { "B=8":  { "len": 13, "score": 27, "jacc_pct": 0.2 }, "B=32": { "len": 17, "score": 52, "jacc_pct": 0.4 }, "B=128": { "len": 183, "score": 226, "jacc_pct": 3.3 }, "B=512": { "len": 196, "score": 271, "jacc_pct": 3.7 } },
+        "rust": { "B=8": { "len": 13, "score": 27, "jacc_pct": 0.2 }, "B=32": { "len": 17, "score": 52, "jacc_pct": 0.4 }, "B=128": { "len": 183, "score": 226, "jacc_pct": 3.3 }, "B=512": { "len": 196, "score": 271, "jacc_pct": 3.7 } },
+        "mixture": { "B=8": { "len": 4, "score": 10, "jacc_pct": 0.0 }, "B=32": { "len": 11, "score": 25, "jacc_pct": 0.0 }, "B=128": { "len": 135, "score": 81, "jacc_pct": 0.3 }, "B=512": { "len": 195, "score": 123, "jacc_pct": 0.5 } }
+      },
+      "patchwork_or_doc0_or_doc1_sample": { "rust": { "card_pop": 200, "len": 194, "score": 385, "jacc_pct": 3.0, "rustc_errs": 2 }, "mixture": { "card_pop": 200, "len": 197, "score": 222, "jacc_pct": 0.4, "rustc_errs": -1 } },
+      "decode_time_ms_per_doc_typical": "30-60 ms (B=128, L=200)"
+    },
+    "orient": {
+      "key_finding": "整数スコア beam search (HIT_W=10/MISS_W=1) で 4-gram chain 上に 130–195 文字の 'コーパスらしい' 連鎖を生成できることを 3 コーパスで実証。ただし re-construction surface は元 doc と部分一致 (micro-Jaccard 0.3-2.8%) に留まる — 4-gram chain 単独の context 限界。Rust では rustc -Zparse-only がほぼ常に syntax error を返す (avg 2.0/doc) → 純粋な statistical chain では rustc-valid コードを出すには情報不足。Mixture は law/rust 混在 trans3 が衝突して Jaccard が 0.3% まで下がる (law 単独 0.3% と同等だが状態数 79049 で大きい)。B sweep では B=128→512 で len/score とも上昇するが計算量は超線形 → 実用的には B=128 が sweet spot。greedy_reduce の word-level 書き換え (s=+1: bw & ow & !gw を最初に検出した時点で break, s=0: bw & !(gw^ow), s=−1: 残余 bw) で per-bit test_bit ループの O((pop−k)·V) を O((pop−k)·WORDS) に削減",
+      "axiom_alignment": {
+        "axiom_a0_no_f64": "verified (Jaccard 比の f64 cast 1 箇所のみ, スコア計算は全て i64/u64)",
+        "scheduler_use": "JOB 1 経由 (qsub) で 3 コーパス sweep が 1 ジョブ実行",
+        "integer_score_only": "verified (HIT_W=10, MISS_W=1, popcount/差分のみ)"
+      },
+      "regression": false,
+      "comment": "decoder は動作するが Jaccard recall は低い。次段は rustc-gate (E204) で 'rustc が通る部分木' のみを残す枝刈り, あるいは graft (E205 候補) で生成 chain を元 doc 断片に貼り直す。Mixture は NDOC=20 で compute_b_AND_g が現環境で 5 分超え → NDOC=12 に縮小して完走させた (法律 8/Rust 16 は task 指定通り)。greedy_reduce 高速化は本実験ではボトルネックではないが E184 系全般で再利用できる"
+    },
+    "decide": {
+      "factors": ["scoring_weights", "beam_width", "L_MAX", "topk_next", "context_length"],
+      "levels": [["HIT_W=10/MISS_W=1", "HIT_W=1/MISS_W=−1", "適応"], [8, 32, 128, 512, 2048], [50, 100, 200, 500], [4, 8, 16, 32], ["4-gram chain", "5/6-gram", "rustc-gated"]],
+      "futures": [
+        "F1: rustc-gate (E204) — 各 step で部分木を rustc -Zparse-only にかけて不通なら枝刈り (Rust corpus の syntax error 2.0/doc を 0 に)",
+        "F2: graft (E205 候補) — beam の出力 chain を元 doc 断片に部分置換し Jaccard 上限を引き上げ",
+        "F3: novelty 測定 — 生成 chain の 4-gram set と元 doc 4-gram set の対称差で 'novel n-gram' を計測 (E184 patchwork 新規性測定の連動)",
+        "F4: 5/6-gram chain への拡張 — V=2^20 規模で chain context 不足解消"
+      ],
+      "selected": "今サイクル decoder が 3 コーパスで動作確認 + Jaccard 0.3-2.8% を実測 → 次は rustc-gate (F1) で Rust 側の syntax 不通を解消し, novelty 測定 (F3) で 'bitset から元コーパスにない新規文字列を生成可能か' を切り分ける"
+    },
+    "act": {
+      "command": "cd artifacts/bitrag/experiment-185-bitset-decoder && bash sweep.sh (~50s for 3 corpus, scheduler 経由は qsub 'bash $PWD/sweep.sh')",
+      "next_observe": "rustc-gate 後の avg syntax errors → 0/doc 化, novelty 4-gram set の差集合サイズ, 5/6-gram chain での Jaccard 改善幅",
+      "results_file": "artifacts/bitrag/experiment-185-bitset-decoder/results/decode.txt"
+    },
     "next_cycle_id": null
   }
 ]
