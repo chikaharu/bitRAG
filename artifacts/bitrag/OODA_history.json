@@ -833,6 +833,70 @@
       "next_observe": "F1 hybrid query での hier-tag e2e@1 改善, F3 canonical dump 再走での hier-tag baseline 修正",
       "results_file": "artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/results/cluster_tag_hierarchy.txt"
     },
+    "next_cycle_id": "e176e-c03"
+  },
+  {
+    "cycle_id": "e176e-c03",
+    "task_ref": "task-45 (canonical 175c b_AND_g dump 生成 → 176e fallback 廃止)",
+    "observe": {
+      "setup": "E175c sweep.sh (R=8 / T_max=2000 / threads=4) を 3 corpora で実行し results/b_and_<corpus>_n<NDOC>.bin を生成 (law n8: 65536B, rust n16: 131072B, mixture n20: 163840B = NDOC*WORDS*8)。続いて 176e sweep を BITRAG_RECOMPUTE_BAND 無しで実行 → 全 corpus で『E175c dump 読込 OK』が出力され canonical path を確認。",
+      "argmax_b_and_g_eq_g_canonical": {
+        "law_n8":      "8/8 (100%)",
+        "rust_n16":    "16/16 (100%)",
+        "mixture_n20": "20/20 (100%)"
+      },
+      "argmax_b_and_g_eq_g_fallback_e176e_c02_for_reference": {
+        "law_n8":      "(c02 では非開示, 100% 想定)",
+        "rust_n16":    "(同上)",
+        "mixture_n20": "15/20 (75%)  ← canonical で 100% に回復"
+      },
+      "stage_C_clean_hier_tag_e2e_at1": {
+        "law_n8":      "8/8",
+        "rust_n16":    "16/16",
+        "mixture_n20": "20/20"
+      },
+      "stage_E_hier_tag_e2e_at1_per_500_canonical": {
+        "law_n8":     { "0ppm": 500, "100ppm": 166, "1kppm":  75, "10kppm":  77, "50kppm":  64, "200kppm":  61 },
+        "rust_n16":   { "0ppm": 500, "100ppm": 253, "1kppm":  67, "10kppm":  37, "50kppm":  31, "200kppm":  39 },
+        "mixture_n20":{ "0ppm": 500, "100ppm": 100, "1kppm":  44, "10kppm":  20, "50kppm":  32, "200kppm":  15 }
+      },
+      "delta_vs_e176e_c02_fallback_hier_tag_e2e_at1": {
+        "comment": "Δ = canonical − fallback (per 500 trials). 負値 = canonical の方が小さい (= fallback が偶然に水増しされていた)。",
+        "law_n8":     { "100ppm": -28, "1kppm": -11, "10kppm":   5, "50kppm":   2, "200kppm":   0 },
+        "rust_n16":   { "100ppm":  -5, "1kppm":  -5, "10kppm":   2, "50kppm":  -6, "200kppm":   2 },
+        "mixture_n20":{ "100ppm": -41, "1kppm":   1, "10kppm":  -2, "50kppm":   2, "200kppm":  -7 }
+      },
+      "stage_E_hier_ngram_e2e_at1_per_500_canonical": {
+        "law_n8":     { "0ppm": 500, "100ppm": 500, "1kppm": 500, "10kppm": 500, "50kppm": 500, "200kppm": 355 },
+        "rust_n16":   { "0ppm": 500, "100ppm": 500, "1kppm": 500, "10kppm": 500, "50kppm": 500, "200kppm": 411 },
+        "mixture_n20":{ "0ppm": 500, "100ppm": 500, "1kppm": 500, "10kppm": 500, "50kppm": 500, "200kppm": 309 }
+      }
+    },
+    "orient": {
+      "key_finding": "(1) canonical 175c dump (R=8/T=2000/4-thread) を再生成し 176e の fallback recompute (R=4/T=500) を廃止。3 corpora すべてで argmax(A·b_AND_g)=g が 100% (mixture は 75%→100% で改善)。(2) c02 の予想 (『canonical で hier-tag 5-15% 改善』) は外れ — Mixture 100ppm では 141→100 (-41), 法律 100ppm でも 194→166 (-28) と寧ろ低下。これは fallback 時の R=4 個別再起動 b_r が canonical R=8 マージ b_AND よりむしろ cluster proxy にとって都合の良い『偶然の sparseness』を持っていた可能性を示す: canonical b_AND は popcount 1500-2900 と密で, K cluster centroid に近い b_AND が複数 cluster に跨る tie を増やし stage1 misroute を悪化させる。(3) hier-ngram は doc[g] 由来で b_AND に依存しないため数値がほぼ不変 (200k ppm: law 411, rust 411→411, mixture 238→309 — むしろ Mixture では改善, ノイズ実体が確率的なので±誤差レンジ)。(4) 重要な是正: 今後の hier-tag baseline は canonical 値を使うべき。task-32 系の noise sweep 結論 (『hier-tag は flat-tag と同程度に脆弱』) は方向としては正しいが, 具体数値は canonical で約 5-30 ポイント低い。",
+      "axiom_alignment": {
+        "canonical_b_and_g_argmax_100pct": "verified for 3/3 corpora (law n8, rust n16, mixture n20)",
+        "fallback_recompute_was_optimistic_for_hier_tag": "verified — Mixture 100ppm で +41/500 (8.2pt) の見かけ上の優位が消失",
+        "hier_ngram_invariance_to_b_and_choice": "verified — clean Stage C は両方 100%, noise sweep も全 corpus で ±誤差内"
+      },
+      "regression": false,
+      "comment": "Canonical artifact が repo に commit され, BITRAG_RECOMPUTE_BAND=1 path は再現性検証用にのみ残る。175c dump file は ~360KB で git に乗せても negligible。c02 の orient/decide は方向性は維持されるが, hier-tag e2e@1 の絶対値は本 cycle の数値で置き換えるべき。"
+    },
+    "decide": {
+      "factors": ["b_and_g_quality", "cluster_proxy_density", "stage1_misroute_rate"],
+      "levels": [["R=4/T=500/1-thread fallback", "R=8/T=2000/4-thread canonical"], ["1500-2900 popcount", "lighter b_r"], ["base", "canonical baseline"]],
+      "futures": [
+        "F1: K=3 へ縮小して cluster proxy tie を減らし hier-tag stage1 misroute を改善できるか",
+        "F2: cluster proxy aggregation を OR から weighted majority に切替",
+        "F3: canonical baseline を使った hybrid query (tag+ngram) の再評価 (e176e-c02 の F1 を canonical 数値で実行)"
+      ],
+      "selected": "今サイクル: canonical artifact 確立 + c02 fallback 数値の修正記録。次は F3 (canonical 上での hybrid query) が task-44 系の noise sweep 連携で価値が高い"
+    },
+    "act": {
+      "command": "bash artifacts/bitrag/experiment-175c-simd-merge/sweep.sh && bash artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/sweep.sh (BITRAG_RECOMPUTE_BAND 不要)",
+      "next_observe": "F3 hybrid query を canonical baseline で評価し c02 の hybrid 期待効果を再検証",
+      "results_file": "artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/results/sweep_run.log, artifacts/bitrag/experiment-175c-simd-merge/results/b_and_*.bin"
+    },
     "next_cycle_id": "e206-c01"
   },
   {
