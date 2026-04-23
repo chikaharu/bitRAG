@@ -10,26 +10,51 @@ cd "$(dirname "$0")"
 
 cargo build --release --bins
 
-mkdir -p results
+mkdir -p results results/cache
 OUT=results/sweep.txt
+CACHE=results/cache
 : > "$OUT"
 
-echo "=== experiment-179 sweep: graft accept vs H(g) on 11 blended corpora ===" | tee -a "$OUT"
+# Per-corpus cache so the (slow) graft runner can be resumed across multiple
+# invocations under tight per-shell timeouts. Delete results/cache to force a
+# full re-run.
+run_graft() {
+  local c="$1"
+  local safe="${c//:/_}"
+  local f="$CACHE/${safe}.graft"
+  if [[ ! -s "$f" ]]; then
+    ./target/release/e179-graft-runner "$c" > "$f"
+  fi
+  cat "$f"
+}
+run_stats() {
+  local c="$1"
+  local safe="${c//:/_}"
+  local f="$CACHE/${safe}.stats"
+  if [[ ! -s "$f" ]]; then
+    ./target/release/e179-ngram-stats "$c" > "$f"
+  fi
+  cat "$f"
+}
+
+echo "=== experiment-179 sweep: graft accept vs H(g) on 11 blends + 4 wide-band corpora (n=15) ===" | tee -a "$OUT"
 echo "axiom: A0 (integer/bitwise) for retrieval/mutation; OLS regression in awk." | tee -a "$OUT"
 echo "" | tee -a "$OUT"
 
 RATIOS="0 10 20 30 40 50 60 70 80 90 100"
+# Task 19: 4 wider-band corpora (low-H boilerplate / single_rust, high-H
+# random_ascii / shuffled_mix) extend the H sweep beyond the [11.53, 12.95]
+# bits band of the law/rust blends. Order does not matter for OLS.
+EXTRA="boilerplate single_rust random_ascii shuffled_mix"
 
-echo "─── per-blend graft runner (V3, neutral-OK, HILL_ITERS=8000) ───" | tee -a "$OUT"
-for p in $RATIOS; do
-  ./target/release/e179-graft-runner "mix:$p" | tee -a "$OUT"
-done
+echo "─── per-corpus graft runner (V3, neutral-OK, HILL_ITERS=8000) ───" | tee -a "$OUT"
+for p in $RATIOS; do run_graft "mix:$p" | tee -a "$OUT"; done
+for c in $EXTRA; do  run_graft "$c"      | tee -a "$OUT"; done
 
 echo "" | tee -a "$OUT"
-echo "─── per-blend 4-gram statistics ───" | tee -a "$OUT"
-for p in $RATIOS; do
-  ./target/release/e179-ngram-stats "mix:$p" | tee -a "$OUT"
-done
+echo "─── per-corpus 4-gram statistics ───" | tee -a "$OUT"
+for p in $RATIOS; do run_stats "mix:$p" | tee -a "$OUT"; done
+for c in $EXTRA; do  run_stats "$c"      | tee -a "$OUT"; done
 
 echo "" | tee -a "$OUT"
 echo "─── join + OLS regression (rate_graft% on H_bits) ───" | tee -a "$OUT"
@@ -48,15 +73,14 @@ END {
   printf "%-10s | %10s %10s %10s | %10s %10s %10s\n", \
     "blend",   "V_n", "H_bits", "alpha", "rate_grft%", "acc_grft", "prop_grft"
   print  "-----------+----------------------------------+-----------------------------------"
-  # iterate in insertion-friendly order: parse mix:NN suffix
-  for (c in CORP) {
-    split(c, parts, ":"); ord[c] = parts[2] + 0
-  }
-  # bubble-sort keys by ord
+  # iterate by H_bits ascending (works for both mix:NN blends and named
+  # extra corpora added in Task 19).
   k = 0
   for (c in CORP) { K[++k] = c }
   for (i = 1; i <= k; i++) for (j = i+1; j <= k; j++) {
-    if (ord[K[i]] > ord[K[j]]) { tmp=K[i]; K[i]=K[j]; K[j]=tmp }
+    hi = R[K[i], "H_bits_milli"] + 0
+    hj = R[K[j], "H_bits_milli"] + 0
+    if (hi > hj) { tmp=K[i]; K[i]=K[j]; K[j]=tmp }
   }
   n = 0
   for (i = 1; i <= k; i++) {

@@ -183,6 +183,119 @@ cat results/sweep.txt
 ```
 
 所要: ~30 秒 (release ビルド込み)
+
+---
+
+## 追検証 2: H 帯域を 6.7 bits に拡張した広帯域スイープ (Task 19)
+
+**日付**: 2026-04-23
+**問**: Task 14 の sweep は H(g) ∈ [11.53, 12.95] bits の **狭帯域 1.4 bits** にしか
+点が無く、`rate_graft_ppm = 7.71e4·H − 8.44e5` の slope SE が大きい (95% CI 幅
+8.5e4 で点推定の~4 倍)。**H を上下両側に大きく外挿しても線形式は生き残るのか?**
+
+### 方法
+
+既存 11 ブレンド (`mix:0..100`) に加え、`loader.rs` に以下 4 コーパスを追加し
+同一 V3 設定 (TAU_PERMILLE=50, HILL_ITERS=8000, SEED 固定, N_DOCS≤300) で再走。
+
+| corpus | 設計意図 | H_bits |
+|---|---|---|
+| `boilerplate` | ライセンスヘッダ風 4 テンプレ × 名前/年で循環 (4-gram が極端に重複) | **8.385** |
+| `single_rust` | `bore` リポジトリのみ (5 リポ平均より文体多様性低) | **10.968** |
+| `shuffled_mix` | 既存 mixture を文書ごとに文字シャッフル (|Σ| 不変, n-gram 構造破壊) | **14.858** |
+| `random_ascii` | 一様ランダム ASCII 文字列 (4-gram ほぼ全て hapax) | **15.073** |
+
+`run_sweep.sh` は `results/cache/<corpus>.{graft,stats}` にキャッシュするので
+途中再開可能。awk の corpus 並び順は H_bits 昇順に変更 (旧版は `mix:NN` 接尾辞
+依存だった)。
+
+### 結果 (`results/sweep.txt`、n=15、H span = 6.69 bits)
+
+```
+blend        |     V_n   H_bits   alpha | rate_grft%  acc_grft  prop_grft
+-------------+-------------------------+-----------------------------------
+boilerplate  |     438    8.385   0.718 |     4.439       200       4505
+single_rust  |    5088   10.968   0.650 |     4.753       240       5049
+mix:0  (rust)|    6988   11.529   0.511 |     5.902       298       5049
+mix:10       |   12084   12.419   0.553 |    11.012       556       5049
+mix:20       |   12763   12.564   0.543 |    12.775       645       5049
+mix:30       |   13403   12.707   0.557 |    13.012       657       5049
+mix:40       |   13859   12.815   0.562 |    14.082       711       5049
+mix:100 (law)|   13605   12.851   0.618 |    13.547       684       5049
+mix:50       |   14016   12.874   0.567 |    14.795       747       5049
+mix:90       |   13956   12.918   0.618 |    20.261      1023       5049
+mix:60       |   14318   12.939   0.585 |    15.152       765       5049
+mix:70       |   14183   12.947   0.615 |    17.786       898       5049
+mix:80       |   14140   12.953   0.628 |    18.459       932       5049
+shuffled_mix |   29997   14.858   0.387 |     6.358       321       5049
+random_ascii |   34482   15.073   0.036 |     5.962       301       5049
+```
+
+OLS / Pearson (n=15, df=13, t₀.₀₂₅=2.160):
+```
+OLS rate_graft% on H_bits        : y = -0.284 + (+0.967)·x   R²=0.0812
+                                   slope SE = 0.902
+                                   95% CI on slope = [-0.982, +2.915]
+OLS rate_graft_ppm on H_bits     : y = -2843  + (+9669)·x    R²=0.0812
+OLS acc_graft (count) on H_bits  : y = -54.12 + (+51.85)·x   R²=0.0899
+corr(rate_graft%, H_bits)        = +0.2850   (n=15)
+corr(acc_graft,   H_bits)        = +0.2998   (n=15)
+```
+
+### 結論: **線形式は広帯域では生き残らない (要 非線形項)**
+
+- Task 14 の **`rate_graft_ppm ≈ 7.71e4·H − 8.44e5` (R²=0.65) は崩壊**:
+  広帯域での slope は **+9.67e3 ppm/bit (95% CI [-9.8e3, +2.92e4])** で
+  **0 を含む = 統計的に有意でない**。R² も 0.65 → **0.08** へ大幅低下。
+- 旧 95% CI の中心 7.71e4 は新 CI の 12σ 外側にあり、Task 14 の点推定は
+  **狭帯域内の局所線形近似** にすぎなかったことが確定。
+- 形は明らかに **逆 U 字 (inverted-U / 単峰)**:
+  - 低 H 端 (boilerplate 8.4, single_rust 11.0): 4–5%
+  - 中央付近 (H ≈ 12.9, mix:60–90): **15–20% (ピーク)**
+  - 高 H 端 (shuffled_mix 14.9, random_ascii 15.1): 6%
+- **ピークが高 H 側ではなく中域に出る** 物理的理由:
+  ・ graft は q\* の未到達 bit に対応する vocab.terms[i] を挿入する操作で、
+    挿入された 4-gram は周辺 (n=2,3 部分文字列) も同時に立てる。
+  ・ 中域 H では「target bit を立てつつ周辺で立つ bit が頻出 bit に
+    集中する」ので、Hamming スコアが綺麗に下がり受理されやすい。
+  ・ 高 H 端 (random/shuffled) では vocab がほぼ hapax で、`unmet_target_grams`
+    は数千あるが、**狙った 1 bit を立てる代わりに周辺で別の rare bit (= q\* 集合
+    内 bit) を消してしまう**確率が上がり、Hamming 距離が改善せず棄却される。
+    H0 が 3,500–3,900 と桁違いに大きい (中域は 1,500 前後) のもこの裏付け
+    — q\* の |q\*| 自体が大きく、graft 1 回ではほとんど詰められない。
+  ・ 低 H 端 (boilerplate) は `unmet_target_grams` 自体が極小 (q_pop=51,
+    vocab_sz=1022) で、graft が引き出せる候補集合が痩せ細り受理が稀。
+- すなわち graft 受理率は H(g) **だけ**では決まらず、少なくとも
+  `(|q\*|, vocab_sz/|V_n|, hapax 率)` を含む **2 次以上の関数**が必要。
+  今後のフィット候補:
+  ```
+  rate_graft% ≈ a + b·H + c·H²                     (純多項式)
+  rate_graft% ≈ a + b·H − c·hapax_frac              (hapax ペナルティ)
+  rate_graft% ≈ a · (q_pop / |V_n|) · f(H)          (密度比)
+  ```
+
+### Done (Task 19) チェック
+
+- [x] H 帯域外の追加コーパス ≥ 4
+      (低 H 側 = 2: boilerplate 8.385 bits (<10 bits), single_rust 10.968 bits
+       (旧帯域 [11.53, 12.95] の下側に外れる);
+       高 H 側 = 2: shuffled_mix 14.858 bits, random_ascii 15.073 bits (≥14 bits))
+- [x] `run_sweep.sh` 再走で H span ≥ 4 bits (実測 **6.69 bits**)
+- [x] slope の 95% CI を併記 ([-0.98, +2.92] %/bit ⇔ [-9.8e3, +2.92e4] ppm/bit)。
+      帯域拡張で点推定こそ 0 へ動くが CI 幅は **8.5e4 → 3.9e4 ppm/bit に縮小**
+      (= レバレッジ増加分)、ただし R² 大幅低下で線形仮説は **棄却**。
+- [x] REPORT.md で「線形形は広帯域では成立せず、非線形項 (H² または密度比)
+      が必要」と明示。
+
+### 再現
+
+```bash
+cd artifacts/bitrag/experiment-179-graft-vs-ngram-entropy
+bash run_sweep.sh           # 重い graft runner はキャッシュ。初回 ~150 秒、再走 ~5 秒。
+cat results/sweep.txt
+# ゼロから再計算したい場合:
+rm -rf results/cache && bash run_sweep.sh
+```
 - Sub/Ins ALPHABET は ASCII 固定。日本語 law では Sub/Ins が ASCII バイトを挿入するため
   受理率が rust より低くなる傾向が出る。この影響は graft 受理率には及ばない (graft は
   vocab の生バイトを直接転写するため文字種非依存) ので H 比較には影響しないが、

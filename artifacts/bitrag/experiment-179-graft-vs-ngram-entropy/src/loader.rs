@@ -144,15 +144,106 @@ pub fn load_mixture_ratio(p_law: u32) -> Vec<String> {
     out
 }
 
+/// Tiny deterministic LCG (same constants as the runner) for reproducible
+/// synthetic corpora.
+struct LoaderLcg { state: u64 }
+impl LoaderLcg {
+    fn new(seed: u64) -> Self { Self { state: seed } }
+    fn next_u32(&mut self) -> u32 {
+        self.state = self.state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (self.state >> 32) as u32
+    }
+    fn range(&mut self, n: u32) -> u32 { if n == 0 { 0 } else { self.next_u32() % n } }
+}
+
+/// Task 19 — very low-H synthetic corpus: heavily repeated boilerplate.
+/// Cycles a small set of license-header-ish templates with a few slot
+/// substitutions. 4-grams overlap massively → H(g) well below 10 bits.
+pub fn load_boilerplate() -> Vec<String> {
+    const TEMPLATES: &[&str] = &[
+        "// Copyright (c) {YEAR} The {NAME} Authors. All rights reserved under the standard license terms.",
+        "// Licensed under the Apache License, Version 2.0; see LICENSE-{NAME}-{YEAR} for the full terms.",
+        "// SPDX-License-Identifier: MIT  (project {NAME}, year {YEAR}).  See header for redistribution rules.",
+        "/* This file is part of the {NAME} project, generated on {YEAR}. Do not edit by hand: regenerate. */",
+    ];
+    const NAMES: &[&str] = &["foo", "bar", "baz", "qux"];
+    let mut out: Vec<String> = Vec::with_capacity(N_DOCS);
+    let mut k: usize = 0;
+    while out.len() < N_DOCS {
+        let t = TEMPLATES[k % TEMPLATES.len()];
+        let name = NAMES[(k / TEMPLATES.len()) % NAMES.len()];
+        let year = 2000 + ((k / (TEMPLATES.len() * NAMES.len())) % 8) as u32;
+        let s = t.replace("{YEAR}", &year.to_string()).replace("{NAME}", name);
+        if s.len() >= MIN_LEN { out.push(s); }
+        k += 1;
+    }
+    out
+}
+
+/// Task 19 — low-H corpus: a single Rust repo (one author / one style).
+/// Less stylistic variety than `rust` (5 repos round-robin) → lower 4-gram H.
+pub fn load_single_rust() -> Vec<String> {
+    let mut v = read_dir_rs("../experiment-36/github_corpus/bore");
+    v.truncate(N_DOCS);
+    v
+}
+
+/// Task 19 — very high-H synthetic corpus: uniform random printable ASCII.
+/// Almost every 4-gram is hapax → H(g) ≈ log2(V_n) well above 14 bits.
+/// Deterministic (fixed seed) so the sweep is reproducible.
+pub fn load_random_ascii() -> Vec<String> {
+    // printable ASCII, no space (so trim().len() == len).
+    const ALPHA: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,;:!?-_+=()[]{}";
+    let mut rng = LoaderLcg::new(0xA5A5_5A5A_DEAD_BEEF);
+    let mut out: Vec<String> = Vec::with_capacity(N_DOCS);
+    while out.len() < N_DOCS {
+        let len = 80 + (rng.range(80) as usize); // 80..160 chars
+        let mut buf = String::with_capacity(len);
+        for _ in 0..len {
+            let c = ALPHA[rng.range(ALPHA.len() as u32) as usize] as char;
+            buf.push(c);
+        }
+        if buf.len() >= MIN_LEN { out.push(buf); }
+    }
+    out
+}
+
+/// Task 19 — high-H corpus: take the existing `mixture` corpus and shuffle
+/// the characters within each document. Char distribution (and hence |Σ|)
+/// is preserved but n-gram structure is destroyed → 4-gram H climbs sharply.
+pub fn load_shuffled_mix() -> Vec<String> {
+    let base = load_mixture();
+    let mut rng = LoaderLcg::new(0x12_34_56_78_9A_BC_DE_F0);
+    let mut out: Vec<String> = Vec::with_capacity(base.len());
+    for s in base {
+        let mut chars: Vec<char> = s.chars().collect();
+        // Fisher-Yates with the deterministic LCG.
+        for i in (1..chars.len()).rev() {
+            let j = rng.range((i + 1) as u32) as usize;
+            chars.swap(i, j);
+        }
+        let shuffled: String = chars.into_iter().collect();
+        if shuffled.len() >= MIN_LEN { out.push(shuffled); }
+    }
+    out
+}
+
 pub fn load(corpus: &str) -> Vec<String> {
     if let Some(rest) = corpus.strip_prefix("mix:") {
         let p: u32 = rest.parse().unwrap_or_else(|_| panic!("bad mix:<p>: {rest}"));
         return load_mixture_ratio(p);
     }
     match corpus {
-        "law"     => load_law(),
-        "rust"    => load_github_rust(),
-        "mixture" => load_mixture(),
+        "law"          => load_law(),
+        "rust"         => load_github_rust(),
+        "mixture"      => load_mixture(),
+        // Task 19: wider H sweep
+        "boilerplate"  => load_boilerplate(),
+        "single_rust"  => load_single_rust(),
+        "random_ascii" => load_random_ascii(),
+        "shuffled_mix" => load_shuffled_mix(),
         other => panic!("unknown corpus: {other}"),
     }
 }
