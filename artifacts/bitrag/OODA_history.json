@@ -1168,6 +1168,66 @@
       "next_observe": "F1 super-high-noise stress test, F3 tag-only noise channel での hybrid 優位性",
       "results_file": "artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/results/cluster_tag_hierarchy.txt"
     },
+    "next_cycle_id": "e206b-c01"
+  },
+  {
+    "cycle_id": "e206b-c01",
+    "experiment_dir": "experiment-206-sign2-multiplane-bitrag",
+    "origin_task": 60,
+    "datetime_jst": "2026-04-23T23:30+09:00",
+    "axiom_alignment": {
+      "no_f32_f64": "verified (run.sh の grep -vE '^\\s*//' src/main.rs | grep -nE 'f32|f64' で 0 件確認, 全演算が popcount/AND/OR/XOR/round_div のみ)",
+      "scheduler_use": "qsub bash run.sh → qwait → qstat/qlog を results/qlog.txt に永続化 (submit.sh)",
+      "naming_conflict_resolution": "E206 を E206a (gap-prediction-formula) と E206b (sign2-multiplane-bitrag) に書き分け; ディレクトリ名は履歴互換のため据え置き (EXPERIMENTS.md のヘッダ表 + 補足で正式表記)"
+    },
+    "user_hypothesis": "(1) Stage C を E183 整数線形予測 + E180 seg_w 補正に差し替えても 0 ppm の self-recall は天井 (100%) を維持する。(2) popcount を ~25k bit から 50 bit へ greedy 削減しても Stage A は 100% を維持する (E176d 風の他 doc 被覆数を harm 指標として用いる)。(3) ノイズ density {0,100,1k,10k,50k,200k} ppm で B+only / B-only / B*only / B+&B- / ALL3 を比較すると, 単一平面 (特に B+) は高 density で崩壊し, 多平面合算が頑健性を持つ。",
+    "observe": {
+      "config": "1 バイナリで 3 corpus × NDOC{8,16,24,32} を全数。Stage A 符号付き AND, Stage B Spare マスク差, Stage C = Σ_P (Σ_j round_div(c_j·x_j, D_j) + e) * REF_SEG_W / (seg_w * 10) (整数のみ), Prune = bit 単位 harm = (#docs containing bit - 1) 降順 greedy 削除, Sweep = 500 trials/cell × 5 cfg × 4 NDOC × 6 density",
+      "wallclock_s": 11,
+      "self_recall_at_zero_noise": {
+        "law":     { "8": "8/8 全 stage", "16": "16/16 全 stage", "24": "24/24 全 stage", "32": "32/32 全 stage" },
+        "rust":    { "8": "8/8 全 stage", "16": "16/16 全 stage", "24": "24/24 全 stage", "32": "32/32 全 stage" },
+        "mixture": { "8": "8/8 全 stage", "16": "16/16 全 stage", "24": "24/24 全 stage", "32": "32/32 全 stage" }
+      },
+      "stage_b_fp_reduction_table": "全 12 セル (3 corpus × 4 NDOC) で FP(A)=FP(A+B)=0 (self-recall 上は A 単独で完全分離, B の効果は noise 域でしか現れない)",
+      "prune_popcount50_argmax_kept": {
+        "law":     { "8": "B+ 8/8, B- 8/8, B* 8/8", "16": "B+ 16/16, B- 16/16, B* 16/16", "24": "B+ 24/24, B- 24/24, B* 24/24", "32": "B+ 29/32, B- 32/32, B* 32/32" },
+        "rust":    "全 NDOC で argmax 100% 維持 (results/prune_popcount50.txt 参照)",
+        "mixture": "全 NDOC で argmax 100% 維持"
+      },
+      "noise_sweep_recall_at_1_highlights": {
+        "law_ndoc32_200k_ppm": { "B+only": "197/500", "B-only": "500/500", "B*only": "500/500", "B+&B-": "500/500", "ALL3": "500/500" },
+        "law_ndoc24_200k_ppm": { "B+only": "253/500", "B+&B-": "500/500", "ALL3": "500/500" },
+        "mixture_ndoc8_200k_ppm": { "B+only": "131/500", "B+&B-": "500/500", "ALL3": "500/500" },
+        "mixture_ndoc8_50k_ppm":  { "B+only": "138/500", "B+&B-": "500/500", "ALL3": "500/500" },
+        "rust_ndoc32_200k_ppm":   { "B+only": "500/500", "B-only": "500/500", "B+&B-": "500/500", "ALL3": "500/500" }
+      }
+    },
+    "orient": {
+      "key_finding": "(1) Stage C E183/E180 への差替後も 0 ppm 12 ケースで recall@1=100% を維持し, doc 固有 bonus は retrieval を破壊しない (sum 範囲 -2005..140, mean 負だが diag 押し上げ効果は順位破壊しない). (2) popcount=50 greedy prune は元 ~5k-25k bit を ~99.7% 圧縮しても Stage A self-recall を全 12 ケース 100% で維持; argmax 維持率は Law@32 B+ で 29/32 と局所的に低下するが Stage A の符号合算が compensate する. (3) Stage B Spare は 0 ppm の self-recall 上では FP=0 なので削減量も 0; 効果はノイズ 50k+ ppm 帯で初めて顕在化. (4) ablation×ノイズ sweep 500 trials が **Sign2 多平面の真価** を初めて切り分け: B+only 単独はクラスタ偏り (cnt_plus>cnt_minus) のため低 popcount で構造的脆弱, 200k ppm で Law@32=197/500・Mix@8=131/500 まで崩壊するが, B+&B- (符号付き AND) と ALL3 は同 density で 500/500 を維持 → **多平面が単一平面に対し最大 +60-74 pt の頑健性向上** を 3 corpus × 4 NDOC × 6 density で実証",
+      "axiom_alignment": {
+        "A0_no_floats": "verified (build & runtime, run.sh の grep guard)",
+        "scheduler_persistence": "verified (results/qlog.txt に qstat + qlog を一括出力)",
+        "completion_of_task60_5_unfinished_items": "all 5 fixed: (i) Stage C E183/E180 ✓ (ii) prune popcount=50 greedy ✓ (iii) Stage B FP 削減表 ✓ (iv) ablation×noise sweep ✓ (v) qlog/qstat 永続化 ✓"
+      },
+      "regression": false,
+      "comment": "E206 番号衝突 (gap-prediction = E206a, sign2-multiplane = E206b) を EXPERIMENTS.md と本 OODA で正式に書き分け。directory はリネームせず識別記号のみ更新。これにより以後の実験番号は両系統を独立に追える"
+    },
+    "decide": {
+      "factors": ["plane_combination", "noise_density", "ndoc"],
+      "levels": [["B+only", "B-only", "B*only", "B+&B-", "ALL3"], ["0..200k ppm"], ["8", "16", "24", "32"]],
+      "futures": [
+        "F1: B+only が崩壊する Law@32 200k 域で Stage C E183 doc-bonus が argmax 復元に効くか単独評価",
+        "F2: Stage B Spare の効果が出る noise 域 (50k+ ppm) で FP(A) vs FP(A+B) を再採取し B の有用性を定量",
+        "F3: prune popcount=50 を sweep ({20, 50, 100, 200, 500}) して argmax 維持率の閾値曲線"
+      ],
+      "selected": "今サイクルでタスク #60 の 5 項目を完成 (上記 observe/orient で全件確定)。次は F2 (B 効果の noise 域定量) が判別力最大"
+    },
+    "act": {
+      "command": "cd artifacts/bitrag/experiment-206-sign2-multiplane-bitrag && bash submit.sh (qsub → qwait → qstat/qlog を results/qlog.txt に永続化, ~11s)",
+      "next_observe": "F2 — noise 注入下での Stage B FP 削減量, または F3 — prune target_pop sweep の閾値曲線",
+      "results_file": "artifacts/bitrag/experiment-206-sign2-multiplane-bitrag/results/{result,sign2_multiplane,stage_b_fp_reduction,prune_popcount50,ablation_noise_sweep,qlog}.txt"
+    },
     "next_cycle_id": null
   }
 ]

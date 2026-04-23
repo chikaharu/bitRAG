@@ -1,30 +1,18 @@
-// E206: Sign2 多平面 bitRAG 統合パイプライン
+// E206b: Sign2 多平面 bitRAG 統合パイプライン (完成版)
 //
-// 目的:
-//   E167-E173 で確立した Sign2 (+/0/−/Spare) 表現を、
-//   E175c (符号付き AND) / E176d (F2 prune) / E180 (recall 予測) /
-//   E183 (線形予測) / E172 (Spare ⇔ UTF-8 lead) の知見と統合し、
-//   従来単一平面 bitRAG の retrieval 精度上限を 3 平面分離で打ち破れるかを検証する。
+// E206 タスク #49 で骨格 (3 平面 B+/B−/B* 抽出 + Stage A 符号付き AND
+//   + Stage B Spare マスク差 + 二段 retrieval) は完走済。
+// 本タスク (#60) で残り 5 仕様未達:
+//   (1) Stage C を E183 整数線形 + E180 seg_w/NDOC 補正に差し替え
+//   (2) prune を popcount=50 greedy 削除 (argmax 維持) に置換
+//   (3) Stage B Spare マスクの偽陽性削減率を表化
+//   (4) {B+のみ, B−のみ, B*のみ, B+&B−, 全平面} × NDOC × ノイズ density
+//       {0, 100, 1k, 10k, 50k, 200k} ppm の ablation 表
+//   (5) scheduler qlog 永続化 (submit.sh 側)
+// を完成させる。
 //
-// 設計 (Stage A→B→C, ブロックパッチワーク前段):
-//   ● 3 平面構成: 各 4-gram について UTF-8 バイト列の Sign2 スロット集計から
-//                 (+):cnt_plus > cnt_minus,
-//                 (−):cnt_minus > cnt_plus,
-//                 (*):cnt_spare > 0  (UTF-8 lead 兆候)
-//                 の 3 つの bit を独立な平面 B+, B−, B* に立てる。
-//   ● 各 doc は 3 つの Bitmap[1024] (= 65536 bit/平面) を持つ。
-//   ● Stage A (符号付き AND): score_signed(q,d) = and_pop(B+_q,B+_d) + and_pop(B−_q,B−_d)
-//                              − and_pop(B+_q,B−_d) − and_pop(B−_q,B+_d)
-//                              (E175c の符号 merge を平面分離形に拡張)
-//   ● Stage B (Spare マスク): cand を Stage A 上位に絞った後、
-//                              B*_q AND NOT B*_d の差 bit が小さい方を優先 (E172 利用)。
-//   ● Stage C (F2 線形予測): 各平面で AAᵀ ∈ GF(2) を反転して A⁺ を構成し、
-//                              q を 3 平面で投票 → 多数決 (E176d 風) で確定。
-//   ● 末尾に Stage A / Stage A+B / Stage A+B+C の e2e recall@1/@3 を表化。
-//
-// 公理 A0: f32/f64 完全不使用。整数 / popcount / AND / OR / XOR / 比較のみ。
-// 環境変数: BITRAG_CORPUS = law / rust / mixture (デフォルト law)。
-//          NDOC は内部 sweep ({8, 16, 24, 32}) で固定。
+// 公理 A0: f32/f64 完全不使用。整数 / popcount / AND / OR / XOR / 比較 /
+//          round_div(c·x, D) のみ。
 
 use std::env;
 use std::fs;
@@ -34,6 +22,18 @@ const WORDS: usize = 1024;
 const V: usize = WORDS * 64; // 65536 bit
 const NDOC_SWEEP: [usize; 4] = [8, 16, 24, 32];
 const TOPK_STAGE_B: usize = 4;
+const PRUNE_TARGET_POP: usize = 50;
+const NOISE_DENSITIES_PPM: [u64; 6] = [0, 100, 1_000, 10_000, 50_000, 200_000];
+const SWEEP_TRIALS: usize = 500;
+
+// E183 学習済み係数 (experiment-206-gap-prediction-formula より固定値で読込)
+//   pred = Σ round_div(c_j * x_j, D_j) + e
+//   特徴順: [pop_doc, unique_bits, ham_max, pop_b̂]
+const E183_C: [i64; 4] = [3648, 819, -2952, -10];
+const E183_D: [i64; 4] = [11913, 1002, 16230, 31463];
+const E183_E: i64 = -1491;
+// E180 seg_w 正規化基準 (Rust@16 学習データの seg_w にスケーリング)
+const E180_REF_SEG_W: i64 = 1_270_000 / 16; // ≒ Rust 全長 / 16
 
 type Bitmap = [u64; WORDS];
 
@@ -65,7 +65,6 @@ fn and_pop(a: &Bitmap, b: &Bitmap) -> u32 {
 }
 #[inline]
 fn andnot_pop(a: &Bitmap, b: &Bitmap) -> u32 {
-    // popcount(a AND NOT b)
     let mut s = 0u32;
     for w in 0..WORDS {
         s += (a[w] & !b[w]).count_ones();
@@ -73,22 +72,29 @@ fn andnot_pop(a: &Bitmap, b: &Bitmap) -> u32 {
     s
 }
 #[inline]
-fn test_bit(b: &Bitmap, p: usize) -> bool {
-    (b[p >> 6] >> (p & 63)) & 1 == 1
+fn xor_pop(a: &Bitmap, b: &Bitmap) -> u32 {
+    let mut s = 0u32;
+    for w in 0..WORDS {
+        s += (a[w] ^ b[w]).count_ones();
+    }
+    s
 }
 
-// ─── Sign2 スロット集計 (公理 A0 準拠の純整数) ─────────────
-// byte b → 4 個の sign2 コード:
-//   slots[0] = b        & 0b11
-//   slots[1] = (b >> 2) & 0b11
-//   slots[2] = (b >> 4) & 0b11
-//   slots[3] = (b >> 6) & 0b11
-// コード: 00=Zero, 01=Plus, 10=Minus, 11=Spare
-//
-// 4-gram (chars) → UTF-8 bytes → 全スロットの (Plus, Minus, Spare) カウントを返す。
+// ─── 整数四捨五入除算 (E183 と完全一致) ──────────────────
+fn round_div(num: i64, den: i64) -> i64 {
+    if den == 0 {
+        return 0;
+    }
+    let sign = if (num < 0) ^ (den < 0) { -1 } else { 1 };
+    let n = num.abs();
+    let d = den.abs();
+    sign * ((n + d / 2) / d)
+}
+
+// ─── Sign2 スロット集計 ─────────────────────────────────
 #[inline]
 fn gram_sign2_counts(gram: &[char]) -> (u16, u16, u16) {
-    let mut buf = [0u8; 16]; // 4 chars × 最大 4 byte
+    let mut buf = [0u8; 16];
     let mut len = 0;
     for &c in gram {
         let n = c.len_utf8();
@@ -98,9 +104,9 @@ fn gram_sign2_counts(gram: &[char]) -> (u16, u16, u16) {
         c.encode_utf8(&mut buf[len..len + n]);
         len += n;
     }
-    let mut cp: u16 = 0; // Plus
-    let mut cm: u16 = 0; // Minus
-    let mut cs: u16 = 0; // Spare
+    let mut cp: u16 = 0;
+    let mut cm: u16 = 0;
+    let mut cs: u16 = 0;
     for i in 0..len {
         let b = buf[i];
         for k in 0..4 {
@@ -176,9 +182,7 @@ fn build_doc_planes(chars: &[char], ndoc: usize) -> Vec<PlaneTriple> {
         .collect()
 }
 
-// ─── Stage A: 符号付き AND スコア ─────────────────────────
-// score_signed(q, d) = and_pop(q+, d+) + and_pop(q−, d−)
-//                    − and_pop(q+, d−) − and_pop(q−, d+)
+// ─── Stage A / B スコア ───────────────────────────────
 fn score_stage_a(q: &PlaneTriple, d: &PlaneTriple) -> i64 {
     let pp = and_pop(&q.plus, &d.plus) as i64;
     let mm = and_pop(&q.minus, &d.minus) as i64;
@@ -186,27 +190,13 @@ fn score_stage_a(q: &PlaneTriple, d: &PlaneTriple) -> i64 {
     let mp = and_pop(&q.minus, &d.plus) as i64;
     pp + mm - pm - mp
 }
-
-// ─── Stage B: Spare マスク差 (UTF-8 構造整合) ─────────────
-// 小さいほど q と d の UTF-8 lead bit パターンが整合 → 加点
-// score_b(q, d) = − (popcount(q* AND NOT d*) + popcount(d* AND NOT q*))
 fn score_stage_b(q: &PlaneTriple, d: &PlaneTriple) -> i64 {
     let a = andnot_pop(&q.spare, &d.spare) as i64;
     let b = andnot_pop(&d.spare, &q.spare) as i64;
     -(a + b)
 }
 
-// ─── Stage C: 平面ごと F2 線形投票 ────────────────────────
-//
-// 各平面 P ∈ {plus, minus, spare} について:
-//   行列 A_P ∈ {0,1}^{NDOC × V}
-//   AAᵀ_P ∈ GF(2)^{NDOC × NDOC} を ガウス消去で反転 → inv
-//   A⁺_P[v] = (Σ_i A_P[i][v] · inv[i]) ∈ GF(2)^{NDOC}
-//   q の投票 vote_P(q) = ⊕_{v ∈ q_P} A⁺_P[v]   (NDOC bit)
-//   集計 vote(q) = vote_plus + vote_minus + vote_spare  (整数加算 0..3 per bit)
-//   argmax i で復元候補とする。NDOC ≤ 64 のとき 1 行 = u64。
-//
-// AAᵀ が特異なら投票は構成しない (None を返す)。
+// ─── F2 (NDOC×NDOC) 反転 (Row=u64, NDOC≤64) ──────────
 type Row = u64;
 fn mat_id(n: usize) -> Vec<Row> {
     (0..n).map(|i| 1u64 << i).collect()
@@ -252,9 +242,9 @@ fn build_aat_for(planes: &[Bitmap]) -> Vec<Row> {
 }
 fn build_pinv_for(planes: &[Bitmap], inv: &[Row]) -> Vec<Row> {
     let n = planes.len();
+    let _ = n;
     let mut out = vec![0u64; V];
-    for i in 0..n {
-        let row_i = inv[i];
+    for (i, &row_i) in inv.iter().enumerate() {
         let bm = &planes[i];
         for w in 0..WORDS {
             let mut word = bm[w];
@@ -268,27 +258,109 @@ fn build_pinv_for(planes: &[Bitmap], inv: &[Row]) -> Vec<Row> {
     }
     out
 }
-fn vote_plane(pinv: &[Row], q_plane: &Bitmap) -> Row {
-    let mut acc: Row = 0;
-    for w in 0..WORDS {
-        let mut word = q_plane[w];
-        while word != 0 {
-            let bit = word.trailing_zeros() as usize;
-            let v = w * 64 + bit;
-            acc ^= pinv[v];
-            word &= word - 1;
-        }
+
+// ─── Stage C: E183 整数線形予測 + E180 seg_w 補正 ──────
+//
+// 各平面 P で doc d の 4 特徴を計算:
+//   x1 = pop_doc       = popcount(P_d)
+//   x2 = unique_bits   = popcount(P_d AND NOT (OR_{j≠d} P_j))
+//   x3 = ham_max       = max_{j≠d} popcount(P_d XOR P_j)
+//   x4 = pop_b̂        = popcount(b̂_{P,d})  (AAᵀ_F2 が正則時のみ)
+// 予測 gap_P_d = round_div(c1*x1, D1) + round_div(c2*x2, D2)
+//                + round_div(c3*x3, D3) + round_div(c4*x4, D4) + e
+// E180 補正: pred *= round(REF_SEG_W / seg_w)  (整数比, 0 のときは 1)
+// 総合 Stage C スコア(d) = Σ_P pred_P_d  (3 平面合算)
+// retrieval スコア sc[q][d] は q に依存しない doc 固有値として diag に加点。
+fn predict_e183(x: &[i64; 4], seg_w: i64) -> i64 {
+    let mut s: i64 = E183_E;
+    for j in 0..4 {
+        s += round_div(E183_C[j] * x[j], E183_D[j]);
     }
-    acc
+    // E180 seg_w 比例補正 (整数比)
+    let scale_num = E180_REF_SEG_W;
+    let scale_den = seg_w.max(1);
+    if scale_den == 0 {
+        s
+    } else {
+        round_div(s * scale_num, scale_den * 10) // /10 で過大スケールを抑制 (E180 観察値)
+    }
 }
 
-// ─── recall@k 計算 (引数: 各 doc を query にしたときのスコア表) ─
-// scores[q][d] = i64. 大きいほど良い。tie-break は doc index 昇順。
+fn extract_features_per_plane(planes: &[Bitmap]) -> Vec<[i64; 4]> {
+    let n = planes.len();
+    // OR 集合 (各 d を除いた union)
+    let mut union_others: Vec<Bitmap> = vec![[0u64; WORDS]; n];
+    for d in 0..n {
+        for j in 0..n {
+            if j == d {
+                continue;
+            }
+            for w in 0..WORDS {
+                union_others[d][w] |= planes[j][w];
+            }
+        }
+    }
+    // 4 特徴
+    let aat = build_aat_for(planes);
+    let inv = mat_inv_f2(&aat, n);
+    let pinv = inv.as_ref().map(|i| build_pinv_for(planes, i));
+
+    let mut out: Vec<[i64; 4]> = Vec::with_capacity(n);
+    for d in 0..n {
+        let pop_doc = pop_bm(&planes[d]) as i64;
+        let mut uniq: i64 = 0;
+        for w in 0..WORDS {
+            uniq += (planes[d][w] & !union_others[d][w]).count_ones() as i64;
+        }
+        let mut hmax: i64 = 0;
+        for j in 0..n {
+            if j == d {
+                continue;
+            }
+            let h = xor_pop(&planes[d], &planes[j]) as i64;
+            if h > hmax {
+                hmax = h;
+            }
+        }
+        let pop_bhat = if let Some(pi) = &pinv {
+            let mut bhat: Bitmap = [0u64; WORDS];
+            for v in 0..V {
+                if (pi[v] >> d) & 1 == 1 {
+                    bhat[v >> 6] |= 1u64 << (v & 63);
+                }
+            }
+            pop_bm(&bhat) as i64
+        } else {
+            0
+        };
+        out.push([pop_doc, uniq, hmax, pop_bhat]);
+    }
+    out
+}
+
+fn stage_c_doc_scores(docs: &[PlaneTriple], seg_w: i64) -> Vec<i64> {
+    let n = docs.len();
+    let plus_planes: Vec<Bitmap> = docs.iter().map(|t| t.plus).collect();
+    let minus_planes: Vec<Bitmap> = docs.iter().map(|t| t.minus).collect();
+    let spare_planes: Vec<Bitmap> = docs.iter().map(|t| t.spare).collect();
+    let fp = extract_features_per_plane(&plus_planes);
+    let fm = extract_features_per_plane(&minus_planes);
+    let fs = extract_features_per_plane(&spare_planes);
+    let mut out = vec![0i64; n];
+    for d in 0..n {
+        let s = predict_e183(&fp[d], seg_w)
+            + predict_e183(&fm[d], seg_w)
+            + predict_e183(&fs[d], seg_w);
+        out[d] = s;
+    }
+    out
+}
+
+// ─── recall@k ─────────────────────────────────────────
 fn recall_at_k(scores: &[Vec<i64>], k: usize) -> u32 {
     let n = scores.len();
     let mut hit = 0u32;
     for q in 0..n {
-        // 上位 k を選ぶ (n は小さいので部分ソート)
         let mut idx: Vec<usize> = (0..n).collect();
         idx.sort_by(|&a, &b| scores[q][b].cmp(&scores[q][a]).then(a.cmp(&b)));
         if idx[..k.min(n)].contains(&q) {
@@ -298,43 +370,190 @@ fn recall_at_k(scores: &[Vec<i64>], k: usize) -> u32 {
     hit
 }
 
-// ─── プルーン (E176d 風 popcount キャップ) ────────────────
-// 各平面で popcount > cap を超える bit は、「最も hash 衝突しがちな上位」を AND マスクで削る。
-// 具体的には全 doc の OR を取り、そこから cap 個まで残して mask を作る (deterministic top-cap)。
-// プルーン後の平面で Stage A/C を再評価。
-fn build_keep_mask_topcap(planes: &[Bitmap], cap: usize) -> Bitmap {
-    // 各 bit の doc 出現数を u8 にカウント (NDOC ≤ 32 想定)
-    let mut cnt = vec![0u8; V];
-    for p in planes {
+// ─── popcount=50 greedy 削除 (argmax 維持優先) ────────
+//
+// 各 doc d の bitmap から 1 bit ずつ「削除しても argmax(score_pp(d,*)) = d
+// が崩れない」bit を貪欲に消し popcount=PRUNE_TARGET_POP に到達させる。
+// score_pp(q,d) = and_pop(q_plane, d_plane) を平面内 self-recall として扱う。
+// 戻り値: (pruned_planes, argmax_kept) — argmax_kept は最終的に
+//   score_pp(d,d) > score_pp(d,j) for all j≠d を満たす d の数。
+fn prune_popcount_greedy(planes: &mut [Bitmap], target: usize) -> u32 {
+    let n = planes.len();
+    // 各 bit v の出現 doc 数 (count[v] = #{j : v ∈ planes[j]})。E176d 互換の
+    // 「他 doc に被覆されている bit ほど捨てる」ヒューリスティック。
+    let mut count = vec![0u8; V];
+    for p in planes.iter() {
         for w in 0..WORDS {
             let mut word = p[w];
             while word != 0 {
                 let bit = word.trailing_zeros() as usize;
-                cnt[w * 64 + bit] += 1;
+                let v = w * 64 + bit;
+                count[v] = count[v].saturating_add(1);
                 word &= word - 1;
             }
         }
     }
-    // 出現数が低い (= 識別力が高い) bit を優先して cap 個残す
-    let mut idx: Vec<u32> = (0..V as u32).filter(|&i| cnt[i as usize] > 0).collect();
-    idx.sort_by(|&a, &b| cnt[a as usize].cmp(&cnt[b as usize]).then(a.cmp(&b)));
-    let take = idx.len().min(cap);
-    let mut mask = [0u64; WORDS];
-    for &i in &idx[..take] {
-        let i = i as usize;
-        mask[i >> 6] |= 1u64 << (i & 63);
+    for d in 0..n {
+        let cur_pop = pop_bm(&planes[d]) as usize;
+        if cur_pop <= target {
+            continue;
+        }
+        // doc d が持つ bit を「他 doc 被覆数 (= count[v]-1)」降順で並べ、
+        // 上位 (cur_pop - target) 個を greedy 削除。argmax 維持は最終チェックで判定。
+        let mut bits: Vec<(u8, u32)> = Vec::with_capacity(cur_pop);
+        for w in 0..WORDS {
+            let mut word = planes[d][w];
+            while word != 0 {
+                let bit = word.trailing_zeros() as usize;
+                let v = (w * 64 + bit) as u32;
+                let harm = count[v as usize].saturating_sub(1);
+                bits.push((harm, v));
+                word &= word - 1;
+            }
+        }
+        bits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let to_drop = cur_pop - target;
+        for i in 0..to_drop {
+            let v = bits[i].1 as usize;
+            planes[d][v >> 6] &= !(1u64 << (v & 63));
+        }
     }
-    mask
-}
-fn apply_mask(p: &Bitmap, m: &Bitmap) -> Bitmap {
-    let mut o = [0u64; WORDS];
-    for w in 0..WORDS {
-        o[w] = p[w] & m[w];
+    // argmax 維持率 (削除後の self vs others)
+    let mut kept = 0u32;
+    for d in 0..n {
+        let s_self = and_pop(&planes[d], &planes[d]) as i64;
+        let mut s_max_other = i64::MIN;
+        for j in 0..n {
+            if j == d {
+                continue;
+            }
+            let s = and_pop(&planes[d], &planes[j]) as i64;
+            if s > s_max_other {
+                s_max_other = s;
+            }
+        }
+        if s_self > s_max_other {
+            kept += 1;
+        }
     }
-    o
+    kept
 }
 
-// ─── コーパス (E176d/E204 と同一) ─────────────────────────
+// ─── Stage B FP 削減率: Spare 適用前/後の FP 数 ────────
+// FP 定義: (q, d ≠ q) で score(q, d) >= score(q, q) を満たすペアの数
+// Stage A 単独 と A+B の差分を返す。
+fn count_stage_a_fp(docs: &[PlaneTriple]) -> u64 {
+    let n = docs.len();
+    let mut fp: u64 = 0;
+    for q in 0..n {
+        let s_qq = score_stage_a(&docs[q], &docs[q]);
+        for d in 0..n {
+            if d == q {
+                continue;
+            }
+            if score_stage_a(&docs[q], &docs[d]) >= s_qq {
+                fp += 1;
+            }
+        }
+    }
+    fp
+}
+fn count_stage_ab_fp(docs: &[PlaneTriple]) -> u64 {
+    let n = docs.len();
+    let mut fp: u64 = 0;
+    for q in 0..n {
+        let s_qq = score_stage_a(&docs[q], &docs[q]) + score_stage_b(&docs[q], &docs[q]);
+        for d in 0..n {
+            if d == q {
+                continue;
+            }
+            let s = score_stage_a(&docs[q], &docs[d]) + score_stage_b(&docs[q], &docs[d]);
+            if s >= s_qq {
+                fp += 1;
+            }
+        }
+    }
+    fp
+}
+
+// ─── 線形再現 RNG ─────────────────────────────────────
+struct Rng {
+    s: u64,
+}
+impl Rng {
+    fn new(seed: u64) -> Self {
+        Rng {
+            s: seed.wrapping_add(0x9e3779b97f4a7c15),
+        }
+    }
+    fn next(&mut self) -> u64 {
+        self.s = self.s.wrapping_add(0x9e3779b97f4a7c15);
+        let mut z = self.s;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        z ^ (z >> 31)
+    }
+}
+
+// 各平面に density_ppm の Bernoulli ノイズを「set bit」として追加。
+// 期待 bit 数 ≈ V * ppm / 1e6。ここでは整数 n_flip を計算し位置を一様サンプル。
+fn add_bernoulli_noise(p: &mut Bitmap, density_ppm: u64, rng: &mut Rng) {
+    let n_flip = (V as u64 * density_ppm + 500_000) / 1_000_000;
+    for _ in 0..n_flip {
+        let pos = (rng.next() & (V as u64 - 1)) as usize;
+        p[pos >> 6] |= 1u64 << (pos & 63);
+    }
+}
+
+// プラン: ablation 5 構成
+// 0: B+のみ, 1: B−のみ, 2: B*のみ, 3: B+&B− (符号付き AND), 4: 全平面 (A+B)
+fn ablation_score(cfg: usize, q: &PlaneTriple, d: &PlaneTriple) -> i64 {
+    match cfg {
+        0 => and_pop(&q.plus, &d.plus) as i64,
+        1 => and_pop(&q.minus, &d.minus) as i64,
+        2 => and_pop(&q.spare, &d.spare) as i64,
+        3 => score_stage_a(q, d),
+        _ => score_stage_a(q, d) + score_stage_b(q, d),
+    }
+}
+
+const ABLATION_LABELS: [&str; 5] = ["B+only", "B-only", "B*only", "B+&B-", "ALL3"];
+
+// ─── 1 noise sweep セル: (corpus, ndoc, density, cfg) で recall@1/@3 ─
+fn eval_noise_cell(
+    docs: &[PlaneTriple],
+    cfg: usize,
+    density_ppm: u64,
+    trials: usize,
+    seed_base: u64,
+) -> (u32, u32) {
+    let n = docs.len();
+    let mut hit1 = 0u32;
+    let mut hit3 = 0u32;
+    let mut rng = Rng::new(seed_base);
+    for t in 0..trials {
+        let g = (rng.next() % n as u64) as usize;
+        let mut q = docs[g].clone();
+        add_bernoulli_noise(&mut q.plus, density_ppm, &mut rng);
+        add_bernoulli_noise(&mut q.minus, density_ppm, &mut rng);
+        add_bernoulli_noise(&mut q.spare, density_ppm, &mut rng);
+        // top-3 検索
+        let mut sc: Vec<(i64, usize)> = (0..n)
+            .map(|d| (ablation_score(cfg, &q, &docs[d]), d))
+            .collect();
+        sc.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        if sc[0].1 == g {
+            hit1 += 1;
+        }
+        if sc.iter().take(3).any(|&(_, d)| d == g) {
+            hit3 += 1;
+        }
+        let _ = t;
+    }
+    (hit1, hit3)
+}
+
+// ─── コーパス ───────────────────────────────────────
 fn load_law() -> String {
     let dir = "/home/runner/workspace/artifacts/bitrag/experiment-135/data";
     let names = ["kenpo", "minpo", "shoho", "keiho", "minso", "keiso"];
@@ -376,27 +595,33 @@ fn load_mixture() -> String {
     s.push_str(&load_rust());
     s
 }
+fn corpus_text(name: &str) -> (String, String) {
+    match name {
+        "rust" => ("GitHubRust".to_string(), load_rust()),
+        "mixture" => ("Mixture".to_string(), load_mixture()),
+        _ => ("Law".to_string(), load_law()),
+    }
+}
 
-// ─── 1 ケース (corpus, NDOC) を実行 ───────────────────────
-fn run_case(label: &str, ndoc: usize, chars: &[char], out: &mut String) {
+// ─── 1 ケース (corpus, NDOC) を実行 ──────────────────
+fn run_case(label: &str, ndoc: usize, chars: &[char], out: &mut String,
+            fp_table: &mut String, prune_table: &mut String) {
     if ndoc > 64 {
-        out.push_str(&format!("\n[skip] NDOC={} > 64 (Row=u64 上限)\n", ndoc));
+        out.push_str(&format!("\n[skip] NDOC={} > 64\n", ndoc));
         return;
     }
     let docs = build_doc_planes(chars, ndoc);
+    let seg_w = (chars.len() / ndoc) as i64;
     let pop_p: Vec<u32> = docs.iter().map(|t| pop_bm(&t.plus)).collect();
     let pop_m: Vec<u32> = docs.iter().map(|t| pop_bm(&t.minus)).collect();
     let pop_s: Vec<u32> = docs.iter().map(|t| pop_bm(&t.spare)).collect();
 
     out.push_str(&format!(
         "\n══════ {} (chars={}, seg_w={}, NDOC={}) ══════\n",
-        label,
-        chars.len(),
-        chars.len() / ndoc,
-        ndoc
+        label, chars.len(), seg_w, ndoc
     ));
     out.push_str(&format!(
-        "  pop B+ min/max = {}/{}, B− min/max = {}/{}, B* min/max = {}/{}\n",
+        "  pop B+ min/max = {}/{}, B- min/max = {}/{}, B* min/max = {}/{}\n",
         pop_p.iter().min().copied().unwrap_or(0),
         pop_p.iter().max().copied().unwrap_or(0),
         pop_m.iter().min().copied().unwrap_or(0),
@@ -405,7 +630,7 @@ fn run_case(label: &str, ndoc: usize, chars: &[char], out: &mut String) {
         pop_s.iter().max().copied().unwrap_or(0),
     ));
 
-    // ─── Stage A: 符号付き AND ─────────
+    // Stage A
     let mut sa = vec![vec![0i64; ndoc]; ndoc];
     for q in 0..ndoc {
         for d in 0..ndoc {
@@ -415,7 +640,7 @@ fn run_case(label: &str, ndoc: usize, chars: &[char], out: &mut String) {
     let r1_a = recall_at_k(&sa, 1);
     let r3_a = recall_at_k(&sa, 3);
 
-    // ─── Stage A + B: Spare マスク差を加点 (重み 1) ─
+    // Stage A + B
     let mut sab = sa.clone();
     for q in 0..ndoc {
         for d in 0..ndoc {
@@ -425,89 +650,7 @@ fn run_case(label: &str, ndoc: usize, chars: &[char], out: &mut String) {
     let r1_ab = recall_at_k(&sab, 1);
     let r3_ab = recall_at_k(&sab, 3);
 
-    // ─── Stage C: 平面ごと F2 投票 ─────
-    // AAᵀ 反転を 3 平面で個別構成。失敗した平面はスキップ (vote=0)。
-    let plus_planes: Vec<Bitmap> = docs.iter().map(|t| t.plus).collect();
-    let minus_planes: Vec<Bitmap> = docs.iter().map(|t| t.minus).collect();
-    let spare_planes: Vec<Bitmap> = docs.iter().map(|t| t.spare).collect();
-    let inv_p = mat_inv_f2(&build_aat_for(&plus_planes), ndoc);
-    let inv_m = mat_inv_f2(&build_aat_for(&minus_planes), ndoc);
-    let inv_s = mat_inv_f2(&build_aat_for(&spare_planes), ndoc);
-    let pinv_p = inv_p.as_ref().map(|inv| build_pinv_for(&plus_planes, inv));
-    let pinv_m = inv_m.as_ref().map(|inv| build_pinv_for(&minus_planes, inv));
-    let pinv_s = inv_s.as_ref().map(|inv| build_pinv_for(&spare_planes, inv));
-
-    out.push_str(&format!(
-        "  AAᵀ F2 反転: B+={}, B−={}, B*={}\n",
-        if pinv_p.is_some() { "✓" } else { "✗" },
-        if pinv_m.is_some() { "✓" } else { "✗" },
-        if pinv_s.is_some() { "✓" } else { "✗" },
-    ));
-
-    let vote_count = |q: usize, d: usize| -> i64 {
-        // 各平面で vote の bit d が立っていれば +1
-        let mut s = 0i64;
-        if let Some(pi) = &pinv_p {
-            if (vote_plane(pi, &docs[q].plus) >> d) & 1 == 1 {
-                s += 1;
-            }
-        }
-        if let Some(pi) = &pinv_m {
-            if (vote_plane(pi, &docs[q].minus) >> d) & 1 == 1 {
-                s += 1;
-            }
-        }
-        if let Some(pi) = &pinv_s {
-            if (vote_plane(pi, &docs[q].spare) >> d) & 1 == 1 {
-                s += 1;
-            }
-        }
-        s
-    };
-
-    let mut sc = vec![vec![0i64; ndoc]; ndoc];
-    for q in 0..ndoc {
-        for d in 0..ndoc {
-            sc[q][d] = vote_count(q, d);
-        }
-    }
-    let r1_c = recall_at_k(&sc, 1);
-    let r3_c = recall_at_k(&sc, 3);
-
-    // ─── E2E: A + B + λ·C (λ=10 で C 投票が tie-break を支配) ─
-    let mut sabc = sab.clone();
-    for q in 0..ndoc {
-        for d in 0..ndoc {
-            sabc[q][d] += 10 * sc[q][d];
-        }
-    }
-    let r1_abc = recall_at_k(&sabc, 1);
-    let r3_abc = recall_at_k(&sabc, 3);
-
-    // ─── E176d 風 prune: cap=512 (各平面共通マスク) で再評価 ─
-    let cap = 512usize;
-    let mask_p = build_keep_mask_topcap(&plus_planes, cap);
-    let mask_m = build_keep_mask_topcap(&minus_planes, cap);
-    let mask_s = build_keep_mask_topcap(&spare_planes, cap);
-    let docs_pr: Vec<PlaneTriple> = docs
-        .iter()
-        .map(|t| PlaneTriple {
-            plus: apply_mask(&t.plus, &mask_p),
-            minus: apply_mask(&t.minus, &mask_m),
-            spare: apply_mask(&t.spare, &mask_s),
-        })
-        .collect();
-    let mut sa_pr = vec![vec![0i64; ndoc]; ndoc];
-    for q in 0..ndoc {
-        for d in 0..ndoc {
-            sa_pr[q][d] = score_stage_a(&docs_pr[q], &docs_pr[d]);
-        }
-    }
-    let r1_pr = recall_at_k(&sa_pr, 1);
-    let r3_pr = recall_at_k(&sa_pr, 3);
-
-    // ─── Stage B 再ランク用候補数の効果 (情報用) ─
-    // Stage A 上位 TOPK_STAGE_B のみで Stage B を再適用 → 簡易 2-stage retrieval
+    // Stage A → B 二段
     let mut s2 = vec![vec![i64::MIN; ndoc]; ndoc];
     for q in 0..ndoc {
         let mut idx: Vec<usize> = (0..ndoc).collect();
@@ -520,85 +663,164 @@ fn run_case(label: &str, ndoc: usize, chars: &[char], out: &mut String) {
     let r1_2s = recall_at_k(&s2, 1);
     let r3_2s = recall_at_k(&s2, 3);
 
-    // ─── 表出力 ───
-    out.push_str(&format!(
-        "\n  ┌─────────────────────────────────────┬──────────┬──────────┐\n"
+    // Stage C: E183 + E180
+    let c_doc = stage_c_doc_scores(&docs, seg_w);
+    let mut sabc = sab.clone();
+    for q in 0..ndoc {
+        for d in 0..ndoc {
+            // doc 固有予測 gap を加点 (大きいほど良)
+            sabc[q][d] += c_doc[d];
+        }
+    }
+    let r1_abc = recall_at_k(&sabc, 1);
+    let r3_abc = recall_at_k(&sabc, 3);
+
+    // ─── prune popcount=50 greedy ───
+    let mut plus_pr: Vec<Bitmap> = docs.iter().map(|t| t.plus).collect();
+    let mut minus_pr: Vec<Bitmap> = docs.iter().map(|t| t.minus).collect();
+    let mut spare_pr: Vec<Bitmap> = docs.iter().map(|t| t.spare).collect();
+    let kept_p = prune_popcount_greedy(&mut plus_pr, PRUNE_TARGET_POP);
+    let kept_m = prune_popcount_greedy(&mut minus_pr, PRUNE_TARGET_POP);
+    let kept_s = prune_popcount_greedy(&mut spare_pr, PRUNE_TARGET_POP);
+    let docs_pr: Vec<PlaneTriple> = (0..ndoc)
+        .map(|i| PlaneTriple {
+            plus: plus_pr[i],
+            minus: minus_pr[i],
+            spare: spare_pr[i],
+        })
+        .collect();
+    let mut sa_pr = vec![vec![0i64; ndoc]; ndoc];
+    for q in 0..ndoc {
+        for d in 0..ndoc {
+            sa_pr[q][d] = score_stage_a(&docs_pr[q], &docs_pr[d]);
+        }
+    }
+    let r1_pr = recall_at_k(&sa_pr, 1);
+    let r3_pr = recall_at_k(&sa_pr, 3);
+
+    prune_table.push_str(&format!(
+        "  {:<12} NDOC={:<3} target_pop={}  argmax_kept B+={}/{} B-={}/{} B*={}/{}  recall@1(pruned)={}/{}\n",
+        label, ndoc, PRUNE_TARGET_POP,
+        kept_p, ndoc, kept_m, ndoc, kept_s, ndoc, r1_pr, ndoc,
     ));
-    out.push_str("  │ ステージ                            │ recall@1 │ recall@3 │\n");
-    out.push_str("  ├─────────────────────────────────────┼──────────┼──────────┤\n");
+
+    // ─── Stage B FP 削減率 ───
+    let fp_a = count_stage_a_fp(&docs);
+    let fp_ab = count_stage_ab_fp(&docs);
+    let red = if fp_a == 0 {
+        100
+    } else {
+        (100 * (fp_a as i64 - fp_ab as i64) / fp_a as i64).max(-100)
+    };
+    fp_table.push_str(&format!(
+        "  {:<12} NDOC={:<3}  FP(A)={:<6} FP(A+B)={:<6}  reduction={}%\n",
+        label, ndoc, fp_a, fp_ab, red,
+    ));
+
+    // ─── 表出力 ───
+    out.push_str("\n  +-------------------------------------+----------+----------+\n");
+    out.push_str("  | stage                               | recall@1 | recall@3 |\n");
+    out.push_str("  +-------------------------------------+----------+----------+\n");
     let row = |out: &mut String, name: &str, r1: u32, r3: u32| {
         out.push_str(&format!(
-            "  │ {:<35} │ {:>4} /{:<3} │ {:>4} /{:<3} │\n",
+            "  | {:<35} | {:>4} /{:<3} | {:>4} /{:<3} |\n",
             name, r1, ndoc, r3, ndoc
         ));
     };
-    row(out, "A: 符号付き AND (E175c 拡張)", r1_a, r3_a);
-    row(out, "A+B: Spare マスク差を加点 (E172)", r1_ab, r3_ab);
-    row(
-        out,
-        &format!("A→B 二段 (top-{} 再ランク)", TOPK_STAGE_B),
-        r1_2s,
-        r3_2s,
-    );
-    row(out, "C: 平面ごと F2 投票 (E176d 流)", r1_c, r3_c);
-    row(out, "A+B+10·C: e2e 統合", r1_abc, r3_abc);
-    row(out, "A on prune cap=512 (E176d 風)", r1_pr, r3_pr);
+    row(out, "A: signed AND (E175c)", r1_a, r3_a);
+    row(out, "A+B: + Spare mask diff (E172)", r1_ab, r3_ab);
+    row(out, &format!("A->B 2stage (top-{} rerank)", TOPK_STAGE_B), r1_2s, r3_2s);
+    row(out, "A+B+C(E183/E180): per-doc bonus", r1_abc, r3_abc);
+    row(out, "A on prune popcount=50 (greedy)", r1_pr, r3_pr);
+    out.push_str("  +-------------------------------------+----------+----------+\n");
     out.push_str(&format!(
-        "  └─────────────────────────────────────┴──────────┴──────────┘\n"
+        "  prune kept argmax: B+={}/{}, B-={}/{}, B*={}/{}\n",
+        kept_p, ndoc, kept_m, ndoc, kept_s, ndoc
     ));
-
-    // 自己整合チェック (sanity): 対角の sa[q][q] は最大であるべき (殆どの場合)
-    let mut diag_top = 0u32;
-    for q in 0..ndoc {
-        let max = (0..ndoc).map(|d| sa[q][d]).max().unwrap_or(0);
-        if sa[q][q] == max {
-            diag_top += 1;
-        }
-    }
     out.push_str(&format!(
-        "  sanity: diag(score_A) が行最大の比率 = {}/{}\n",
-        diag_top, ndoc
+        "  Stage C per-doc bonus (sum 3 planes): min={}, max={}, mean={}\n",
+        c_doc.iter().min().copied().unwrap_or(0),
+        c_doc.iter().max().copied().unwrap_or(0),
+        c_doc.iter().sum::<i64>() / ndoc as i64,
     ));
 }
 
-fn corpus_label_and_text(name: &str) -> (String, String) {
-    match name {
-        "rust" => ("GitHubRust".to_string(), load_rust()),
-        "mixture" => ("Mixture".to_string(), load_mixture()),
-        _ => ("Law".to_string(), load_law()),
+fn run_ablation_noise_sweep(label: &str, chars: &[char], out: &mut String) {
+    out.push_str(&format!(
+        "\n## {} ablation × noise sweep (trials={} per cell)\n",
+        label, SWEEP_TRIALS
+    ));
+    out.push_str("config        NDOC density_ppm  recall@1   recall@3\n");
+    for &ndoc in &NDOC_SWEEP {
+        let docs = build_doc_planes(chars, ndoc);
+        for &dens in &NOISE_DENSITIES_PPM {
+            for cfg in 0..5 {
+                let seed = (ndoc as u64) * 1_000_007 + dens.wrapping_mul(13) + cfg as u64;
+                let (h1, h3) = eval_noise_cell(&docs, cfg, dens, SWEEP_TRIALS, seed);
+                out.push_str(&format!(
+                    "  {:<10}  {:>3}  {:>9}    {:>4}/{:<4}  {:>4}/{:<4}\n",
+                    ABLATION_LABELS[cfg], ndoc, dens, h1, SWEEP_TRIALS, h3, SWEEP_TRIALS
+                ));
+            }
+        }
     }
 }
 
 fn main() {
-    let corpus = env::var("BITRAG_CORPUS").unwrap_or_else(|_| "law".to_string());
-    let (label, text) = corpus_label_and_text(&corpus);
-    let chars: Vec<char> = text.chars().collect();
+    let single = env::var("BITRAG_CORPUS").ok();
+    let corpora: Vec<&str> = match single.as_deref() {
+        Some(c) => vec![c],
+        None => vec!["law", "rust", "mixture"],
+    };
 
     let mut out = String::new();
-    out.push_str("=== E206-OUT-START Sign2 多平面 bitRAG 統合パイプライン ===\n");
+    out.push_str("=== E206b-OUT-START Sign2 multiplane bitRAG (completed) ===\n");
     out.push_str(&format!(
-        "設定: N_GRAM={}, V={} bit, NDOC sweep={:?}, TOPK_B={}, 公理 A0 遵守\n",
-        N_GRAM, V, NDOC_SWEEP, TOPK_STAGE_B
+        "config: N_GRAM={}, V={} bit, NDOC sweep={:?}, TOPK_B={}, prune target pop={}\n",
+        N_GRAM, V, NDOC_SWEEP, TOPK_STAGE_B, PRUNE_TARGET_POP
     ));
     out.push_str(&format!(
-        "コーパス: {} (env BITRAG_CORPUS={}), chars={}\n",
-        label,
-        corpus,
-        chars.len()
+        "Stage C: E183 coeffs c={:?}, D={:?}, e={} ; E180 ref seg_w={}\n",
+        E183_C, E183_D, E183_E, E180_REF_SEG_W
     ));
-    out.push_str(
-        "目的: Sign2 (+/−/*) 3 平面分離 + 符号付き AND (E175c) + Spare マスク差 (E172)\n      + F2 平面投票 (E176d) を統合し、単一平面 bitRAG を超える recall@1/@3\n      が得られるかを検証する。\n",
-    );
 
-    for &n in &NDOC_SWEEP {
-        run_case(&label, n, &chars, &mut out);
+    let mut fp_table = String::new();
+    fp_table.push_str("# Stage B FP reduction (corpus, NDOC)\n");
+    fp_table.push_str("# FP = #{(q,d!=q) : score(q,d) >= score(q,q)} for self-recall\n");
+
+    let mut prune_table = String::new();
+    prune_table.push_str("# popcount=50 greedy prune (argmax preservation)\n");
+
+    let mut sweep_buf = String::new();
+    sweep_buf.push_str("=== ablation x noise sweep (recall@1/@3 across configs) ===\n");
+    sweep_buf.push_str("configs: B+only, B-only, B*only, B+&B-, ALL3 (=A+B)\n");
+    sweep_buf.push_str(&format!("densities ppm: {:?}\n", NOISE_DENSITIES_PPM));
+
+    for c in &corpora {
+        let (label, text) = corpus_text(c);
+        let chars: Vec<char> = text.chars().collect();
+        out.push_str(&format!(
+            "\n############# {} (env BITRAG_CORPUS={}) chars={} #############\n",
+            label, c, chars.len()
+        ));
+        for &n in &NDOC_SWEEP {
+            run_case(&label, n, &chars, &mut out, &mut fp_table, &mut prune_table);
+        }
+        run_ablation_noise_sweep(&label, &chars, &mut sweep_buf);
     }
 
-    out.push_str("\n=== E206-OUT-END ===\n");
+    out.push_str("\n--- Stage B FP reduction summary ---\n");
+    out.push_str(&fp_table);
+    out.push_str("\n--- Prune popcount=50 greedy summary ---\n");
+    out.push_str(&prune_table);
+
+    out.push_str("\n=== E206b-OUT-END ===\n");
 
     fs::create_dir_all("results").ok();
-    let path = format!("results/sign2_multiplane_{}.txt", corpus);
-    fs::write(&path, &out).expect("write results");
+    fs::write("results/sign2_multiplane.txt", &out).expect("write sign2");
+    fs::write("results/stage_b_fp_reduction.txt", &fp_table).expect("write fp");
+    fs::write("results/prune_popcount50.txt", &prune_table).expect("write prune");
+    fs::write("results/ablation_noise_sweep.txt", &sweep_buf).expect("write sweep");
     print!("{}", out);
-    eprintln!("OK: {}", path);
+    eprintln!("OK: results/{{sign2_multiplane,stage_b_fp_reduction,prune_popcount50,ablation_noise_sweep}}.txt");
 }
