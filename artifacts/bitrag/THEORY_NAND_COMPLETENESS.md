@@ -304,4 +304,18 @@ Task #1  (THEORY_RUST_CODEGEN.md / 公理 A1〜A5)
 - **E172**: byte ラベル (ASCII / lead2/3/4 / cont) × slot 分布の実測で、`slot 3 = Spare(11) ⇔ UTF-8 多バイト lead` が 3 コーパス全件 (700,000 + 31,771 + 32,214 byte) で precision = recall = 1.000 を達成。Sign2 表現は『2bit/シンボル』に加えて『先頭バイト位置のメタ情報』を構造的に内包することが確定 (axiom: spare_as_boundary_marker proved)。
 - **E173**: 整数 / bit 演算のみの 3 段可逆コーデック — Stage A (位置マスク剥離: all-ASCII フラグ + 7bit packing) / Stage B (digram 残差 RLE: 直前 byte 連続を 6bit run code) / Stage C (Spare サイドチャネル冗長性確認) — をブロック単位モード選択 (M0 raw / M1 7bit / M2 RLE) で実装。6044/6044 round-trip 完全可逆、合算 8.2% 圧縮で E169 の digram 相互情報量上限 5.6% を +2.6 pt 超過。Rust UI コーパスでは M2 採択 7.14% で 20.7% 圧縮に到達。Huffman / 算術符号を一切使わず構造的不変条件 (上位 bit=0) のみで digram 上限を破ったことを示す。
 
+### PG / T4 (E174, 2026-04-23): GF(2) 上の Moore-Penrose 疑似逆 (構成定理)
+
+bitRAG の順方向行列 $A \in \{0,1\}^{N \times V}$ ($N=$NDOC=16, $V=2^{16}$) について、F2 上で $AA^\top$ が非特異 ($AA^\top \in \mathrm{GL}_N(\mathrm{GF}(2))$) のとき、
+
+$$A^+ := A^\top \cdot (AA^\top)^{-1} \in \mathrm{GF}(2)^{V \times N}$$
+
+は Penrose 4 条件 $(1)\,AA^+A=A,\,(2)\,A^+AA^+=A^+,\,(3)\,(AA^+)^\top=AA^+,\,(4)\,(A^+A)^\top=A^+A$ をすべて F2 上で **完全に** 満たす (実測ハミング差異 = 0 bit / サンプル不一致 = 0 / 4096)。証明は $AA^+ = I_N$ から自動: (1)(2)(3) は明示、(4) は $A^+A = A^\top(AA^\top)^{-1}A$ で $(AA^\top)^{-1}$ が対称 (対称行列の逆は対称) ゆえ。
+
+実測 (E174 v3 NDOC=16, qsub JOB 9 DONE(0)): GitHub Rust コーパス (popcount~5%) で構成成立 → 全 4 条件 = 0。法律 / Mixture (popcount~25%) では $AA^\top$ が GF(2) 特異 ($\det \bmod 2 = 0$) → 構成不可。
+
+実測 (E174b NDOC=8, qsub JOB 10 DONE(0)): 法律コーパス (popcount~30%) で構成成立 → 全 4 条件 = 0。GitHub Rust (popcount~9%) と Mixture では特異 → 構成不可。**NDOC と invertibility の関係は非単調**: NDOC=16 では Rust ✓ / Law ✗ だが NDOC=8 では Law ✓ / Rust ✗ と反転する。Mixture は両 NDOC で特異 (法律 + Rust の異質結合が GF(2) AAᵀ に系統的偶パリティを与える仮説)。
+
+検証手順注記: 条件 (1)(2)(3) は全要素のハミング差異を実測 (= 0 bit), 条件 (4) は $V \cdot N = 2^{20}$ 要素のため 4096 サンプル対称性チェック (不一致 0 / 4096) で確認。$\mathbb{Z}$ 上の adjugate 路は $\det$ が i128 範囲外 ($\sim 10^{57}$, Hadamard 上限) で本ビルドでは未踏 — bigint 必要。axiom `MP_pseudoinverse_in_F2`: constructive_when_AAt_invertible (corpus 依存, NDOC 非単調).
+
 $\blacksquare$

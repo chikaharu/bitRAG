@@ -318,5 +318,68 @@
     },
     "act": { "command": "qsub bash run.sh (JOB 11)", "next_observe": "M2 改良で M2 採択率と総圧縮率が伸びるか" },
     "next_cycle_id": "e174-c01"
+  },
+  {
+    "cycle_id": "e174-c01",
+    "task_ref": "experiment-174-pseudoinverse",
+    "origin_task": 125,
+    "datetime_jst": "2026-04-23T16:15+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified (grep src = comments only)", "scheduler_use": "qsub JOB 9 DONE(0)" },
+    "observe": {
+      "config": "N_GRAM=4, V=65536 bit, NDOC=16, 整数のみ (u64/i64/i128)",
+      "self_tests": "T1 (F2 単位行列反転), T2 (上三角 i64 det=2^16), T2b (adj·A=det·I), T3 (random F2 全 Penrose=0), T4 (random ℤ adj·A=det·I) すべて ✓",
+      "F2_AAt_invertibility": {
+        "law": "特異 (NDOC=16 で popcount~25% saturation のため列線形従属)",
+        "rust": "非特異 (popcount~5% 低充填)",
+        "mixture": "特異"
+      },
+      "rust_F2_penrose": "(1)(2)(3)(4) すべて 0 bit/不一致 → 完全 Moore-Penrose を GF(2) 上で達成",
+      "Z_path": "AAᵀ entries 最大 ~16735 → det が i128 範囲外 (Hadamard 上限 ~10^57); overflow 検知あり、明示的に bigint 必要と報告"
+    },
+    "orient": {
+      "key_finding": "GF(2) 上で AAᵀ が非特異な (rust) コーパスでは Penrose 4 条件すべてが成立し、bitRAG の順方向行列に対する 完全 Moore-Penrose 疑似逆 が GF(2) で構成可能であることを実証。法律/混合では NDOC=16 segment 化が高 saturation を生み AAᵀ 特異化",
+      "axiom_alignment": { "MP_pseudoinverse_in_F2": "constructive_when_AAt_invertible", "saturation_penalty": "rank_deficiency_at_high_density" },
+      "regression": false,
+      "comment": "smaller NDOC (e.g. 8) では E163b で全 3 コーパス rank=NSEG=8 を確認済 → NDOC=8 設定では F2 完全 Penrose が 3 コーパス全件で成立する見込み"
+    },
+    "decide": {
+      "factors": ["NDOC", "field"],
+      "levels": [["8 (E163b 互換)", "16 (今回)"], ["F2", "ℤ (要 bigint)"]],
+      "futures": ["NDOC=8 で 3 コーパス全件 F2 Penrose 完全成立検証", "ℤ 路の bigint 実装 (i256 or 多倍長)", "saturation と rank の閾値曲線"],
+      "selected": "今サイクル: NDOC=16 で構造的限界を確認, 次サイクル NDOC=8 拡張"
+    },
+    "act": { "command": "qsub experiment-174-pseudoinverse (JOB 9, DONE(0))", "next_observe": "NDOC=8 変種で 3 コーパス全件 F2 Penrose=0 を観測する" },
+    "next_cycle_id": "e174b-c01"
+  },
+  {
+    "cycle_id": "e174b-c01",
+    "task_ref": "experiment-174b-ndoc8",
+    "origin_task": 125,
+    "datetime_jst": "2026-04-23T16:25+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified", "scheduler_use": "qsub JOB 10 DONE(0)" },
+    "observe": {
+      "config": "N_GRAM=4, V=65536 bit, NDOC=8 (E163b 互換), 整数のみ",
+      "self_tests": "T1〜T4 ✓ (T2: det=2^8=256, T4: det=-573450)",
+      "F2_AAt_invertibility": {
+        "law": "非特異 (popcount~30%, NDOC=16 では特異だったが NDOC=8 で成立)",
+        "rust": "特異 (popcount~9%, NDOC=16 では成立したが NDOC=8 で逆転)",
+        "mixture": "特異 (両 NDOC で失敗)"
+      },
+      "law_F2_penrose": "(1)(2)(3)(4) すべて 0 bit/不一致 → 法律コーパスで完全 Moore-Penrose 達成"
+    },
+    "orient": {
+      "key_finding": "NDOC スケールと F2 invertibility の関係は単調ではない (saturation 単独では説明できない反転現象を観測)。Law (NDOC=8) と Rust (NDOC=16) の 2 設定で Penrose 完全成立を達成し、bitRAG の構造的疑似逆実装が現実コーパス上で構成可能であることを2 例独立に確認。Mixture は両 NDOC で失敗 → 二系混合データへの構成感度が高い",
+      "axiom_alignment": { "F2_penrose_constructibility": "corpus_and_NDOC_dependent", "non_monotone_in_NDOC": "observed" },
+      "regression": false,
+      "comment": "Mixture の構成不可は法律 + Rust の異質結合が GF(2) AAᵀ に系統的偶パリティを持ち込むためと仮説。次回: Mixture を NDOC ∈ {4,12,24,32} でスイープ → 適切な segment 数を発見可能性"
+    },
+    "decide": {
+      "factors": ["NDOC", "corpus"],
+      "levels": [["4", "8 ✓Law", "12", "16 ✓Rust", "24", "32"], ["law", "rust", "mixture"]],
+      "futures": ["Mixture 用 NDOC スイープ", "ℤ bigint 実装", "rank deficiency と corpus density の閾値曲線"],
+      "selected": "今サイクル NDOC=8 で Law 達成、Mixture スイープを次回 (E174c)"
+    },
+    "act": { "command": "qsub experiment-174b-ndoc8 (JOB 10, DONE(0))", "next_observe": "Mixture 用 NDOC スイープで AAᵀ 非特異な segment 数の存在を探索" },
+    "next_cycle_id": "e174c-c01"
   }
 ]

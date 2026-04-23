@@ -25,6 +25,10 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E158 | クエリ挿入ノイズ耐性評価 (1000件, K=7) | 7 | 8 | ≥4/7 | Rust |
 | E159 | 環状木 w スイープ (w∈{2,3,4} 総当たり) | — | 8 | ≥4/7 | 法律・Rust・Mixture |
 | E160 | 16層膜 × 4段ルーティング (NSEG=16, K=7) | 7 | 16 | ≥4/7 | 法律・Rust・Mixture |
+| E174 | 疑似逆行列の検証 (GF(2) Aᵀ(AAᵀ)⁻¹, NDOC=16) | — | — | — | 法律・Rust・Mixture |
+| E174b | 疑似逆行列の検証 (GF(2), NDOC=8 = E163b 互換) | — | — | — | 法律・Rust・Mixture |
+
+> **E174 / E174b 補足**: 順方向 bit 行列 $A \in \{0,1\}^{N \times V}$ ($V=2^{16}$) について, $AA^\top \in \mathrm{GF}(2)^{N \times N}$ が非特異なら $A^+ := A^\top (AA^\top)^{-1}$ が Penrose 4 条件を **F2 上で完全に** 満たすこと (ハミング差異 0 bit, 対称性不一致 0/4096) を実機構成的に確認。NDOC=16 では Rust ✓ / 法律・Mixture ✗、NDOC=8 では 法律 ✓ / Rust・Mixture ✗ — NDOC と invertibility が非単調に振る舞う反転現象を観測。詳細: `experiment-174-pseudoinverse/results/result.txt`, `experiment-174b-ndoc8/results/result.txt`。理論定理は `THEORY_NAND_COMPLETENESS.md` PG/T4 節。
 
 ---
 
