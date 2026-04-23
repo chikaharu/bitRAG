@@ -498,6 +498,50 @@
       "selected": "今サイクル F2 逆解の存在と ℤ retrieval 失敗を実証 → 次サイクル E175 (bigint) または F2 解空間探索"
     },
     "act": { "command": "qsub bash sweep.sh (JOB 1, DONE(0))", "next_observe": "ℤ bigint pinv 経由で同じ逆問題を解いた場合 ℤ argmax が g になるか" },
+    "next_cycle_id": "e174g-c01"
+  },
+  {
+    "cycle_id": "e174g-c01",
+    "task_ref": "experiment-174g-additivity",
+    "origin_task": 127,
+    "datetime_jst": "2026-04-23T19:30+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified (E174f と同等, print 用 1箇所のみ)", "scheduler_use": "qsub JOB 1 DONE(0)" },
+    "user_hypothesis": "入力 b には加法性がある",
+    "observe": {
+      "config": "(1) A·(b1∨b2) = A·b1 + A·b2 - A·(b1∧b2) を 100 pairs/corpus で確認 (2) A·(b1⊕b2) ≡ A·b1 ⊕ A·b2 mod 2 を 100 pairs/corpus で確認 (3) 合成逆解 b̂_S = ⊕/⋁_{g∈S} (A⁺·e_g) を S サイズ k∈{2,3,5} で 100 サブセット/corpus 評価",
+      "linearity_violations": { "z_law": "0/800", "z_rust": "0/1600", "z_mixture": "0/2000", "z_total": "0/4400", "f2_law_xor": "0/800", "f2_rust_xor": "0/1600", "f2_mixture_xor": "0/2000", "f2_total_xor": "0/4400", "note": "OR は F2-線形でない (XOR のみ)。下記 composite_inverse の f2_match_or 参照" },
+      "composite_inverse": {
+        "metric_note": "z_topk_inclusion = |topk ∩ S| / k (= recall@k since |S|=k); 'Jaccard' という呼称は本来不正確 (architect 指摘済)",
+        "law_ndoc8": {
+          "k2": { "f2_match_xor": "100/100", "f2_match_or": "0/100", "z_topk_inc_xor": 22, "z_topk_inc_or": 27, "random_expected": 25, "gap_xor": -128, "gap_or": -180 },
+          "k3": { "f2_match_xor": "100/100", "f2_match_or": "0/100", "z_topk_inc_xor": 40, "z_topk_inc_or": 41, "random_expected": 37, "gap_xor":  110, "gap_or":   31 },
+          "k5": { "f2_match_xor": "100/100", "f2_match_or": "2/100", "z_topk_inc_xor": 60, "z_topk_inc_or": 62, "random_expected": 62, "gap_xor": -148, "gap_or": -229 }
+        },
+        "rust_ndoc16": {
+          "k2": { "f2_match_xor": "100/100", "f2_match_or": "0/100", "z_topk_inc_xor": 10, "z_topk_inc_or": 12, "random_expected": 12, "gap_xor": -17, "gap_or": -98 },
+          "k3": { "f2_match_xor": "100/100", "f2_match_or": "0/100", "z_topk_inc_xor": 16, "z_topk_inc_or": 17, "random_expected": 18, "gap_xor": -40, "gap_or": -67 },
+          "k5": { "f2_match_xor": "100/100", "f2_match_or": "0/100", "z_topk_inc_xor": 30, "z_topk_inc_or": 31, "random_expected": 31, "gap_xor": -31, "gap_or": -13 }
+        },
+        "mixture_ndoc20": {
+          "k2": { "f2_match_xor": "100/100", "f2_match_or": "0/100", "z_topk_inc_xor":  8, "z_topk_inc_or":  6, "random_expected": 10, "gap_xor":  -8, "gap_or":   2 },
+          "k3": { "f2_match_xor": "100/100", "f2_match_or": "0/100", "z_topk_inc_xor": 14, "z_topk_inc_or": 15, "random_expected": 15, "gap_xor": 133, "gap_or": 222 },
+          "k5": { "f2_match_xor": "100/100", "f2_match_or": "0/100", "z_topk_inc_xor": 23, "z_topk_inc_or": 23, "random_expected": 25, "gap_xor": -85, "gap_or": -177 }
+        }
+      }
+    },
+    "orient": {
+      "key_finding": "ユーザ直感『入力 b には加法性がある』を実機で完全実証。順方向 A: {0,1}^V → ℤ^N は (a) ℤ 上で包除原理通り線形 (4400/4400 セル違反 0), (b) F2 上で XOR-線形 (4400/4400 セル違反 0)。これにより 1 つの A⁺_F2 から 2^N 個の任意 F2 逆解が **XOR 合成で** 瞬時に得られる (F2 forward = indicator(S) が 9 設定 × 100 サブセット で **XOR 900/900 完全成功, OR 2/900 のみ**: OR は F2-線形でないため期待通り失敗)。**しかし ℤ retrieval 性能は単発 (E174f) と同様にランダム並み** — top-k 包含率が k/N (ランダム期待値) と全 k で概ね ±2pt 内に一致 (Law@8 k=3 のみ +3pt), gap (in - out) ≈ 0 (±200)。F2 加法性 (XOR) はタダで使えるが, ℤ argmax 順位の差別化には貢献しない",
+      "axiom_alignment": { "z_linearity_of_A": "perfect (inclusion-exclusion identity exact)", "f2_linearity_of_A": "perfect", "f2_to_z_bridge_via_additivity": "still_missing" },
+      "regression": false,
+      "comment": "E174d/f は単発 b̂ = A⁺·e_g の F2↔ℤ ブリッジ欠落, E174g は加法合成 b̂_S = ⊕ A⁺·e_g に拡張しても同じ病理が残ることを実証。3 サイクル合わせて 'F2 上の代数 (Penrose 4 条件 + 加法閉包) と ℤ magnitude 順位は構造的に独立' という結論を多角的に確定"
+    },
+    "decide": {
+      "factors": ["operation", "set_size_k"],
+      "levels": [["XOR", "OR"], ["1 (E174f)", "2", "3", "5"]],
+      "futures": ["ℤ bigint pinv (E175)", "ℤ 線形性を活用した制約最適化 b̂ = argmin_{b∈{0,1}^V} ‖Ab - c‖₁ s.t. popcount(b) ≤ τ (E176 候補)", "F2 解空間内の popcount 最小化 (E174g 合成解より疎な解の存在性)"],
+      "selected": "今サイクル 加法性の完全成立と ℤ retrieval 無力性の双方を実証 → 次サイクル ℤ bigint pinv (E175)"
+    },
+    "act": { "command": "qsub bash sweep.sh (JOB 1, DONE(0))", "next_observe": "ℤ bigint pinv で得られる b̂ が ℤ argmax = g を達成するか, または F2 解空間内で popcount 最小化した b̂ が gap > 0 を達成するか" },
     "next_cycle_id": "e175-c01"
   }
 ]
