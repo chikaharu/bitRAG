@@ -1,0 +1,18 @@
+[package]
+name = "experiment-179-graft-vs-ngram-entropy"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "e179-graft-runner"
+path = "src/bin/graft_runner.rs"
+
+[[bin]]
+name = "e179-ngram-stats"
+path = "src/bin/ngram_stats.rs"
+
+[dependencies]
+bitrag-core = { path = "../bitrag-core" }
+
+[profile.release]
+opt-level = 3
