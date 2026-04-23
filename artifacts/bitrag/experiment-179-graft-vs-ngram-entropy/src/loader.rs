@@ -115,7 +115,40 @@ pub fn load_mixture() -> Vec<String> {
     out
 }
 
+/// Mixture at controlled ratio: pick `p_law` percent of slots from law (Bresenham
+/// schedule) and the rest from rust. p_law=0 ⇒ pure rust, p_law=100 ⇒ pure law.
+/// Used by E179 sweep (T14) to make a denser H(g) series for regression.
+pub fn load_mixture_ratio(p_law: u32) -> Vec<String> {
+    let p = p_law.min(100) as i64;
+    let a = load_law();
+    let b = load_github_rust();
+    let mut ai = 0usize;
+    let mut bi = 0usize;
+    let mut acc: i64 = 0;
+    let mut out: Vec<String> = Vec::new();
+    while out.len() < N_DOCS {
+        acc += p;
+        let want_law = acc >= 100;
+        if want_law { acc -= 100; }
+        let took = if want_law {
+            if let Some(s) = a.get(ai) { ai += 1; out.push(s.clone()); true }
+            else if let Some(s) = b.get(bi) { bi += 1; out.push(s.clone()); true }
+            else { false }
+        } else if let Some(s) = b.get(bi) {
+            bi += 1; out.push(s.clone()); true
+        } else if let Some(s) = a.get(ai) {
+            ai += 1; out.push(s.clone()); true
+        } else { false };
+        if !took { break; }
+    }
+    out
+}
+
 pub fn load(corpus: &str) -> Vec<String> {
+    if let Some(rest) = corpus.strip_prefix("mix:") {
+        let p: u32 = rest.parse().unwrap_or_else(|_| panic!("bad mix:<p>: {rest}"));
+        return load_mixture_ratio(p);
+    }
     match corpus {
         "law"     => load_law(),
         "rust"    => load_github_rust(),

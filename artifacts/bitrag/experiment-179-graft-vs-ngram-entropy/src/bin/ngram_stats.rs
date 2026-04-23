@@ -1,5 +1,6 @@
 // E179: コーパスの 4-gram 統計を出力する。
-// 第 1 引数: コーパス名 (law | rust | mixture)
+// 第 1 引数: コーパス名 (law | rust | mixture | mix:<p_law_percent>)
+//   mix:<p>  ... law p% / rust (100-p)% Bresenham インタリーブ (Task 14 sweep)
 //
 // 出力 (TSV):
 //   STATS\t<corpus>\tN_docs\tT_tokens\tV_n\thapax_frac_ppm\tH_bits_milli\talpha_milli

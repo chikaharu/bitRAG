@@ -1,5 +1,7 @@
 // E179: E202 V3 を 3 コーパスで再実行し、変異種別ごとの提案/受理を計数する。
-// 第 1 引数: コーパス名 (law | rust | mixture)
+// 第 1 引数: コーパス名 (law | rust | mixture | mix:<p_law_percent>)
+//   mix:<p>  ... law を p%、rust を (100-p)% で Bresenham インタリーブした合成
+//                 (Task 14 sweep で使用、p ∈ {0,10,...,100} 推奨)
 //
 // 出力フォーマット (1 行 1 コーパス、TSV):
 //   CORPUS\t<name>\tN\tvocab_sz\talpha_sz\tq_pop\tH0\tHf\tpct\ts_rank\tinter\t|s*|\t
