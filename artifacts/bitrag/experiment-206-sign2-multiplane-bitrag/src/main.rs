@@ -24,7 +24,10 @@ const NDOC_SWEEP: [usize; 4] = [8, 16, 24, 32];
 const TOPK_STAGE_B: usize = 4;
 const PRUNE_TARGET_POP: usize = 50;
 // E206c: prune popcount sweep targets (compression vs argmax-preservation curve)
-const PRUNE_SWEEP_TARGETS: [usize; 5] = [20, 50, 100, 200, 500];
+// E206c follow-up (task #70): extended downward to find the actual breaking point
+// where Stage A recall@1 starts to drop. Previous sweep {20,50,100,200,500}
+// stayed perfect at the smallest tested target_pop=20.
+const PRUNE_SWEEP_TARGETS: [usize; 6] = [1, 2, 5, 10, 15, 20];
 const NOISE_DENSITIES_PPM: [u64; 6] = [0, 100, 1_000, 10_000, 50_000, 200_000];
 const SWEEP_TRIALS: usize = 500;
 
