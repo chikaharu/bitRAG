@@ -52,6 +52,7 @@ Thumbs.db
 artifacts/bitrag/experiment-*/results/*
 !artifacts/bitrag/experiment-*/results/*.md
 artifacts/bitrag/experiment-*/target/
+artifacts/bitrag/experiment-*/target-*/
 # E48 binary output (source lives in e48/ not experiment-48/)
 artifacts/bitrag/e48/target/
 # rustc compilation outputs inadvertently placed in workspace root
