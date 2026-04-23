@@ -1,0 +1,12 @@
+[package]
+name = "experiment-206-gap-prediction-formula"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "experiment-206-gap-prediction-formula"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
