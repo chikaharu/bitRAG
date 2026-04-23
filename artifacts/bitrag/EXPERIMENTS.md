@@ -35,6 +35,7 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E175c | 離散GD + SIMD パターン辞書 + 並列 + 加法性マージ (R=8, T_max=2000) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E176a | E175c の AND 合成 100% 検証 (b_and popcount + q ベクトル + 競合 j 出力) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E176b | ハイブリッドモジュール bit 軸 (V'=V+NDOC 拡張行列, 末尾タグ bit) | — | — | — | 法律@8・Rust@16・Mixture@20 |
+| E176c | AND 合成の R 感度分析 (R∈{2,4,8,16,32} × 3 コーパス = 15 ジョブ qsub) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E176d | F2 制約付き AND で b_and popcount を絞る (row-space 投影 / null 補 / popcount=k greedy 削除) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 
 > **E175c 補足 (離散 GD + SIMD パターン辞書 + 並列 + 加法性マージ, R=8, T_max=2000)**: ランダム初期 b ∈ {0,1}^V に対し steepest ascent で q[g] - max_{j≠g} q[j] を最大化, R 個の独立解 b_r を OR / XOR / AND で合成。SIMD 化は A^T を NDOC bit パターンに転置しユニークパターン辞書 (Law@8 で 256, Rust@16 で 3449, Mixture@20 で 20447) ごとに 1 度だけ Δgap を評価する SWAR 風実装 (整数のみ, A0 遵守)。**結果**: 個別 best 75/93/65%, **AND 合成 100/100/100%** (3 コーパス全件)。OR / XOR は単独 best より低い。ただし初版で Law と Mixture の AND 平均 gap が同値 1152 で並ぶ偶然があり, bug 疑いを E176a で切り分けた。詳細: `experiment-175c-simd-merge/results/simd_merge.txt`。
@@ -79,6 +80,33 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 > **意義**: punch card 入力の物理的可読性 (≤100 bit 程度) と doc 一意特定 (argmax=g) は両立可能。E176a の「1800 bit 必要」観は実情を過大評価しており, 実は ~50–100 bit が g-discriminative coreで残りはノイズ的冗長。次回方針: 削減後の k=50–100 bit が「どの 4-gram」に対応するかを decode し, モジュール bit (E176b) や階層 retrieval (タグ bit) との互換を確認。詳細: `experiment-176d-f2-constrained-and/results/f2_constrained_and.txt`。
 >
 > **再現手順 (E176d)**: `source artifacts/bitrag/scheduler/env.sh && qsub bash $(pwd)/artifacts/bitrag/experiment-176d-f2-constrained-and/sweep.sh && qwait <JOBID>`。設定は E176a と同一 (`WORDS=1024, R=8, T_max=2000, threads=4, seed=0x9d65`); 追加で k ∈ {50,100,200,500} を内蔵 sweep。実測 ~120s (greedy 削除分が支配的)。
+>
+> **E176c 補足 (AND 合成の R 感度分析, R∈{2,4,8,16,32} × 3 コーパス = 15 ジョブ qsub)**: punch card 入力プロトコル設計時のコスト見積りに必須。E176a clone の `evaluate_discrete_gd_simd_merge` 呼び出しを `BITRAG_R` 環境変数で切替え可能にし, NDOC ごとに別 `target-dir` で 3 バイナリビルド (Law=8, Rust=16, Mixture=20)。15 個の wrapper script を `qsub --owner e176c --max-parallel 4` で並列投入, `qwait` で同期。集計表 (R × corpus → AND 成功率, 平均 gap, 平均 b_and popcount):
+>
+> | Corpus | R=2 | R=4 | R=8 | R=16 | R=32 |
+> |---|:---:|:---:|:---:|:---:|:---:|
+> | **AND 成功率 (%)** | | | | | |
+> | Law@8 | 75 | **100** | 100 | 100 | 100 |
+> | Rust@16 | **100** | 100 | 100 | 100 | 100 |
+> | Mixture@20 | 75 | **100** | 100 | 100 | 100 |
+> | **AND 平均 gap** | | | | | |
+> | Law@8 | 755 | 1033 | 809 | 666 | 787 |
+> | Rust@16 | 893 | 1161 | 1227 | 1173 | 1142 |
+> | Mixture@20 | 647 | 1104 | 1121 | 1065 | 1019 |
+> | **AND 平均 b_and popcount (V=65536)** | | | | | |
+> | Law@8 | 17371 | 5748 | 1874 | 1522 | 1890 |
+> | Rust@16 | 17402 | 5511 | 1773 | 1418 | 1383 |
+> | Mixture@20 | 17166 | 5667 | 2032 | 1651 | 1528 |
+>
+> **100% 達成最小 R**: **Law=4, Rust=2, Mixture=4**。punch card コスト見積りの基準値として確定。
+>
+> **観察**:
+> - Rust@16 だけ R=2 で既に 100% — NDOC が中位で最も AND が効きやすい (Law=8 は doc 数が少なく 2 個 b_r AND の交叉が g 以外も拾いやすい, Mixture=20 は doc 数が多く同様に分離が遅れる)。
+> - b_and popcount は R を 2→4 で約 3 倍縮小 (17k→5.7k), 4→8 でさらに約 3 倍 (5.7k→1.8k), R≥8 で 1.4k–2.0k に飽和。R=8 個独立 random AND の期待値 V/2^8=256 の 7 倍程度で頭打ち。
+> - 平均 gap は R=4–8 でピーク, R=16/32 で逆にやや低下する場合あり (b_and が縮みすぎて q[g] 自体が落ちる)。**punch card 設計上は R=4 が最小コストで 3 コーパス全件 100% を満たすスイートスポット** (Rust なら R=2 で十分)。
+> - OR / XOR 合成は R を増やしても改善せず単調低下〜停滞 (補助参考値 `results/summary.txt`)。AND の独占的有効性が再確認された。
+>
+> **再現手順 (E176c)**: `cd artifacts/bitrag/experiment-176c-r-sweep && bash sweep.sh`。15 ジョブ並列投入 → `qwait` → `aggregate.sh` 実行。実測 wall ≈ 5 分 (Mixture@20 R=32 が最遅で約 4 分, threads=2/job × 4 並列)。設定: `WORDS=1024 (V=65536), N_GRAM=4, T_max=2000, threads=2 (per job), seed=0x9d65, BITRAG_R ∈ {2,4,8,16,32}`。バイナリは NDOC ごとに `target-ndoc{8,16,20}/release/experiment-176c-r-sweep`。集計は `results/summary.txt`, 個別ログは `results/run_<corpus>_R<R>.txt`。
 
 > **E174 系列補足**: 順方向 bit 行列 $A \in \{0,1\}^{N \times V}$ ($V=2^{16}$) について, $AA^\top \in \mathrm{GF}(2)^{N \times N}$ が非特異なら $A^+ := A^\top (AA^\top)^{-1}$ が Penrose 4 条件を **F2 上で完全に** 満たすこと (条件 1–3 はハミング差異 0 bit, 条件 4 は 4096 サンプル対称性 0/4096 不一致) を実機構成的に確認。コーパスと NDOC の組合せ別:
 > - **法律 (Law)**: NDOC=8 ✓ (E174b), NDOC=16 ✗ (E174)

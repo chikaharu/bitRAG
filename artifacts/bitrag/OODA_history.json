@@ -683,6 +683,45 @@
       "selected": "F1 を次サイクルへ (k=100 を punch card 標準値として採択)"
     },
     "act": { "command": "qsub bash $(pwd)/artifacts/bitrag/experiment-176d-f2-constrained-and/sweep.sh (JOB 4, DONE(0), ~120s)", "next_observe": "punch card 物理仕様 (NDOC=20 で k=100 bit, gap=+87) を E176c の R 感度分析と統合" },
+    "next_cycle_id": "e176c-c01"
+  },
+  {
+    "cycle_id": "e176c-c01",
+    "task_ref": "experiment-176c-r-sweep",
+    "datetime_jst": "2026-04-23T20:30+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified (整数のみ, 175c clone)", "scheduler_use": "qsub --owner e176c --max-parallel 4 で 15 ジョブ並列, qwait 同期" },
+    "observe": {
+      "config": "175c clone を BITRAG_R 環境変数で R∈{2,4,8,16,32} に切替, NDOC ごと別 target-dir (Law=8, Rust=16, Mixture=20) で 3 バイナリビルド。15 wrapper script を qsub. T_max=2000, threads=2/job, seed=0x9d65",
+      "and_succ_pct": {
+        "law":     { "R2": 75,  "R4": 100, "R8": 100, "R16": 100, "R32": 100 },
+        "rust":    { "R2": 100, "R4": 100, "R8": 100, "R16": 100, "R32": 100 },
+        "mixture": { "R2": 75,  "R4": 100, "R8": 100, "R16": 100, "R32": 100 }
+      },
+      "and_gap_avg": {
+        "law":     { "R2": 755, "R4": 1033, "R8": 809,  "R16": 666,  "R32": 787 },
+        "rust":    { "R2": 893, "R4": 1161, "R8": 1227, "R16": 1173, "R32": 1142 },
+        "mixture": { "R2": 647, "R4": 1104, "R8": 1121, "R16": 1065, "R32": 1019 }
+      },
+      "and_pop_avg": {
+        "law":     { "R2": 17371, "R4": 5748, "R8": 1874, "R16": 1522, "R32": 1890 },
+        "rust":    { "R2": 17402, "R4": 5511, "R8": 1773, "R16": 1418, "R32": 1383 },
+        "mixture": { "R2": 17166, "R4": 5667, "R8": 2032, "R16": 1651, "R32": 1528 }
+      },
+      "min_R_for_100pct": { "law": 4, "rust": 2, "mixture": 4 }
+    },
+    "orient": {
+      "key_finding": "AND 合成 100% 達成に必要な最小 R は **Law=4, Rust=2, Mixture=4**。Rust@16 は中位 NDOC ゆえ R=2 で既に 100% (Law=8 は doc 数が少なく b_r AND の交叉が g 以外も拾いやすい, Mixture=20 は doc 数が多く分離が遅れる)。b_and popcount は R 2→4 で約 3 倍縮小 (17k→5.7k), 4→8 でさらに 3 倍 (5.7k→1.8k), R≥8 で 1.4k–2.0k に飽和 (理論 random AND 期待 V/2^R=256 の約 7 倍で頭打ち)。平均 gap は R=4–8 でピーク, R=16/32 で逆にやや低下する場合あり (b_and が縮みすぎて q[g] 自体が落ちる)。punch card 設計上は **R=4 が最小コストで 3 コーパス全件 100% を満たすスイートスポット** (Rust なら R=2 で十分)。OR/XOR は R に対して単調低下〜停滞で AND の独占的有効性が再確認された",
+      "axiom_alignment": { "and_minimum_R_determined": true, "punch_card_cost_baseline": "R=4 (3-corpus universal) / R=2 (Rust-only)" },
+      "regression": false,
+      "comment": "punch card 入力プロトコル設計時のコスト見積りに必須な基準値が確定。次は punch card 入力フォーマット側 (E176d F2 制約付き AND で b_and popcount を更に絞る, またはタグ bit 多重符号化) の検討へ"
+    },
+    "decide": {
+      "factors": ["R", "corpus"],
+      "levels": [["2", "4", "8", "16", "32"], ["law", "rust", "mixture"]],
+      "futures": ["F1: R=4 を確定値として punch card プロトコル設計", "F2: b_and popcount を 1k 以下に絞る F2 制約付き AND (E176d 別タスク)", "F3: タグ bit 多重符号化 (k-of-M) で誤り訂正"],
+      "selected": "今サイクルで R 感度分析完結 → R=4 を punch card コスト基準値として確定"
+    },
+    "act": { "command": "bash sweep.sh (15 jobs qsub --owner e176c, qwait 全完了, aggregate.sh 集計)", "next_observe": "R=4 を採用した punch card プロトコル試作 (E176d / タグ bit 系列)" },
     "next_cycle_id": "e176e-c01"
   },
   {

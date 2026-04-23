@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -e
+export BITRAG_CORPUS=law
+export BITRAG_R=2
+export BITRAG_THREADS=2
+exec "/home/runner/workspace/artifacts/bitrag/experiment-176c-r-sweep/target-ndoc8/release/experiment-176c-r-sweep" >"/home/runner/workspace/artifacts/bitrag/experiment-176c-r-sweep/results/run_law_R2.txt" 2>&1
