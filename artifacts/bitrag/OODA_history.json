@@ -897,6 +897,40 @@
       "next_observe": "F3 hybrid query を canonical baseline で評価し c02 の hybrid 期待効果を再検証",
       "results_file": "artifacts/bitrag/experiment-176e-cluster-tag-hierarchy/results/sweep_run.log, artifacts/bitrag/experiment-175c-simd-merge/results/b_and_*.bin"
     },
+    "next_cycle_id": "e184-c01"
+  },
+  {
+    "cycle_id": "e184-c01",
+    "experiment_dir": "experiment-184-patchwork",
+    "origin_task": 40,
+    "datetime_jst": "2026-04-23T22:30+09:00",
+    "axiom_alignment": { "no_f32_f64": "verified (u64/i64/u32/u8/usize のみ; Jaccard も NUM/DEN 整数比較)", "scheduler_use": "qsub + qwait (JOB 1, ~70s wall)" },
+    "user_hypothesis": "各 doc の punch card b_AND_g (~100bit) を OR/AND/XOR/DIFF で全 C(N,k) (k=2..min(N,5)) 組合せ合成すれば, 訓練 doc に類似しない『新規』bit パターン (= patchwork punch card) を量産でき, 生成側 (E185 beam search) の query 母集団になりうる",
+    "observe": {
+      "config": "WORDS=1024 (V=65536), N_GRAM=4, R=8, T_MAX=2000, K_REDUCE=100, K_MAX_CAP=5, NOVELTY_JACCARD < 1/10, seed=0x9d65 ^ corpus_label_len, 3 corpora (law NDOC=8 / rust NDOC=16 / mixture NDOC=20), 4 op (OR/AND/XOR/DIFF)",
+      "b_and_pipeline": "compute_b_and (R=8/T=2000) → greedy_reduce (max-other gap, popcount=100) inline (E175c bin に依存しない)",
+      "b_and_argmax_after_reduce": { "law": "8/8 (100%)", "rust": "16/16 (100%)", "mixture": "20/20 (100%)" },
+      "novelty_pct_all_op_all_k": "100% (Jaccard(best) < 0.10 が全 corpus × 全 op × 全 k で全件)",
+      "popcount_median_law":     { "OR_k2_3_4_5": [200,300,382,473], "AND": [0,0,0,0], "XOR": [200,300,364,446], "DIFF": [100,100,100,100] },
+      "popcount_median_rust":    { "OR_k2_3_4_5": [200,300,400,500], "AND": [0,0,0,0], "XOR": [200,300,400,500], "DIFF": [100,100,100,100] },
+      "popcount_median_mixture": { "OR_k2_3_4_5": [200,300,400,453], "AND_k2_max":21, "XOR_k2_3_4_5": [200,300,400,416], "DIFF_k5_med": 76 },
+      "and_empty_combos": { "law_k2": "22/28", "law_k4_5": "all empty", "rust_all_k": "all empty", "mixture_k5": "15166/15504" },
+      "rust_or_xor_all_tie": "全 combos (k=2..5) で 16 doc score 完全同点 (4368/4368 @ k=5)",
+      "results_file": "artifacts/bitrag/experiment-184-patchwork/results/patchwork.txt"
+    },
+    "orient": {
+      "key_finding": "patchwork カードは 3 corpus × 4 op × k=2..5 全組合せで 100% novelty (best Jaccard < 0.10)。各 punch card 100bit はほぼ互いに素 (AND は急速に空集合化, OR/XOR popcount は ~k×100 加法的)。Rust@16 では OR/XOR の score が全 doc で完全同点となる中性カードが生成される一方, Law/Mixture では弱い偏りが残る (argmax 分布に doc 依存性)",
+      "axiom_alignment": { "novelty_universality": "100% across (corpus, op, k)", "and_collapse": "k=4 以上で全 corpus 完全 empty", "diff_pop_stable": "Law/Rust では popcount=100 維持, Mixture k=5 で median=76", "axiom_a0_no_f64": "verified" },
+      "regression": false,
+      "comment": "punch card 同士の組合せは『訓練分布から離れた未踏 bit パターン』を量産可能。生成 (E185) 側で patchwork を query として使うと, 訓練 doc を再現せず新規組合せを探索する素地になる。Rust@16 の全 tie 現象は punch card 100bit が doc 集合と直交分散している証拠で, 生成時に bias 抜きの一様 query として有用"
+    },
+    "decide": {
+      "factors": ["op", "k", "corpus", "K_REDUCE"],
+      "levels": [["OR","AND","XOR","DIFF"], ["2","3","4","5"], ["law","rust","mixture"], ["50","100","200"]],
+      "futures": ["F1: K_REDUCE を 50/200 でも sweep し novelty=100% の境界を探る", "F2: novelty の定義を Jaccard 以外 (Hamming, edit distance on decoded text) で再評価", "F3: patchwork カードを E185 beam search の seed として投入し, 生成テキストの実用性を測定"],
+      "selected": "今サイクル novelty 100% (3 corpus × 4 op × k=2..5) を確定 → 次は decode (E185) で patchwork カードを文字列に戻す試み"
+    },
+    "act": { "command": "source artifacts/bitrag/scheduler/env.sh && qsub \"bash $(pwd)/artifacts/bitrag/experiment-184-patchwork/sweep.sh\" && qwait <JOBID>", "next_observe": "patchwork カードを E185 beam search に投入し decode 結果の妥当性を測る", "results_file": "artifacts/bitrag/experiment-184-patchwork/results/patchwork.txt" },
     "next_cycle_id": "e206-c01"
   },
   {

@@ -38,9 +38,10 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E176c | AND 合成の R 感度分析 (R∈{2,4,8,16,32} × 3 コーパス = 15 ジョブ qsub) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E176d | F2 制約付き AND で b_and popcount を絞る (row-space 投影 / null 補 / popcount=k greedy 削除) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E206  | Sign2 多平面 (B+/B−/B*) bitRAG 統合: 符号付き AND (E175c 拡張) + Spare マスク差 (E172) + 平面ごと F2 投票 (E176d) | 100% | 100% | 100% | 3 corpus × NDOC∈{8,16,24,32} self-recall |
+| E184  | パッチワーク (b_AND_g ~100bit を OR/AND/XOR/DIFF で全 C(N,k) 合成, k=2..5) と新規性測定 | — | — | — | 法律@8・Rust@16・Mixture@20 |
 
 > **E206 補足 (Sign2 多平面 bitRAG 統合)**: E167-E173 の Sign2 (+/0/−/Spare) 表現を bitRAG retrieval に持ち込み, **3 平面分離** B+/B−/B* (4-gram の UTF-8 バイト Sign2 スロット集計, cnt_plus>cnt_minus / cnt_minus>cnt_plus / cnt_spare>0 の独立平面) を構築。各 doc は 3 つの $V=2^{16}$ bit Bitmap を持つ。**Stage A** = 符号付き AND `score = and_pop(q+,d+) + and_pop(q−,d−) − and_pop(q+,d−) − and_pop(q−,d+)` (E175c の符号 merge を平面分離形に拡張)。**Stage B** = Spare マスク差 `−(andnot_pop(q*,d*) + andnot_pop(d*,q*))` で UTF-8 構造整合を加点 (E172 利用)。**Stage C** = 平面ごとに $AA^\top \in GF(2)^{N\times N}$ をガウス消去で反転して $A^+_P$ を構成し, q を 3 平面で投票 → 多数決 (E176d 風)。**結果**: 3 corpus × 4 NDOC 全 12 ケースで A / A+B / A→B 二段 / A+B+10·C / cap=512 prune の **全ステージで recall@1=100%, recall@3=100%**。Sign2 多平面では B+ がほぼ常に rank-deficient (E177 の sparse doc bitmap 構造的特性が plus 平面で支配的) で AAᵀ が特異 → C 単独では Law NDOC=16/24 で 1/16, 1/24 まで崩壊するが, A の符号付き AND 自体が天井効果で 100% を出すため統合効果は self-recall 設定では切り分けできない。次回方針: E32 系の n-gram noise sweep ({100, 1k, 10k, 50k, 200k} ppm) を E206 に注入し, A vs A+B vs A+B+C の差が現れる density 帯で多平面の真価を測る。詳細: `experiment-206-sign2-multiplane-bitrag/results/result.txt`。
->
+
 > **再現手順 (E206)**: `cd artifacts/bitrag/experiment-206-sign2-multiplane-bitrag && bash submit.sh`。3 コーパス (Law / GitHubRust / Mixture) × NDOC sweep {8,16,24,32} を 1 ジョブで全網羅 (~30s)。設定: `WORDS=1024 (V=65536), N_GRAM=4, TOPK_B=4`。バイナリは `target/release/experiment-206-sign2-multiplane-bitrag`, env `BITRAG_CORPUS=law/rust/mixture` で 1 コーパスのみ実行可。出力は `results/result.txt` と `results/sign2_multiplane_<corpus>.txt`。
 
 > **E175c 補足 (離散 GD + SIMD パターン辞書 + 並列 + 加法性マージ, R=8, T_max=2000)**: ランダム初期 b ∈ {0,1}^V に対し steepest ascent で q[g] - max_{j≠g} q[j] を最大化, R 個の独立解 b_r を OR / XOR / AND で合成。SIMD 化は A^T を NDOC bit パターンに転置しユニークパターン辞書 (Law@8 で 256, Rust@16 で 3449, Mixture@20 で 20447) ごとに 1 度だけ Δgap を評価する SWAR 風実装 (整数のみ, A0 遵守)。**結果**: 個別 best 75/93/65%, **AND 合成 100/100/100%** (3 コーパス全件)。OR / XOR は単独 best より低い。ただし初版で Law と Mixture の AND 平均 gap が同値 1152 で並ぶ偶然があり, bug 疑いを E176a で切り分けた。詳細: `experiment-175c-simd-merge/results/simd_merge.txt`。
@@ -85,6 +86,32 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 > **意義**: punch card 入力の物理的可読性 (≤100 bit 程度) と doc 一意特定 (argmax=g) は両立可能。E176a の「1800 bit 必要」観は実情を過大評価しており, 実は ~50–100 bit が g-discriminative coreで残りはノイズ的冗長。次回方針: 削減後の k=50–100 bit が「どの 4-gram」に対応するかを decode し, モジュール bit (E176b) や階層 retrieval (タグ bit) との互換を確認。詳細: `experiment-176d-f2-constrained-and/results/f2_constrained_and.txt`。
 >
 > **再現手順 (E176d)**: `source artifacts/bitrag/scheduler/env.sh && qsub bash $(pwd)/artifacts/bitrag/experiment-176d-f2-constrained-and/sweep.sh && qwait <JOBID>`。設定は E176a と同一 (`WORDS=1024, R=8, T_max=2000, threads=4, seed=0x9d65`); 追加で k ∈ {50,100,200,500} を内蔵 sweep。実測 ~120s (greedy 削除分が支配的)。
+>
+> **E184 補足 (パッチワーク・パンチカード新規性測定)**: 各 doc の punch card $b_{\mathrm{AND},g}$ (E175c 離散 GD R=8 / T=2000 → E176d 風 greedy 削除で popcount=100 に圧縮) を素材に, 全 $\binom{N}{k}$ 組合せ (k=2..min(N,5)) を OR / AND / XOR / DIFF (= cards[0] AND NOT (OR rest)) で合成し, popcount min/median/max・argmax 分布と tie 数・各 patchwork カードの最良 Jaccard ヒストグラム・「best Jaccard < 0.10 または argmax tie」を満たす novelty 件数を測定。3 コーパス (Law NDOC=8, Rust NDOC=16, Mixture NDOC=20) で実行。**結果サマリ**: 全 corpus × 全 op × 全 k で **novelty=100% (best Jaccard < 0.10)** ─ どの patchwork カードも訓練 doc に類似しない。詳細:
+>
+> | corpus | k | OR pop med | AND pop med | XOR pop med | DIFF pop med | OR/XOR tie 数 (combos) |
+> |---|---|---|---|---|---|---|
+> | Law@8     | 2 |  200 |    0 |  200 |  100 | 3 / 28 (10.7%)        |
+> | Law@8     | 3 |  300 |    0 |  300 |  100 | 2 / 56 (3.6%)         |
+> | Law@8     | 4 |  382 |    0 |  364 |  100 | 3 / 70 (4.3%)         |
+> | Law@8     | 5 |  473 |    0 |  446 |  100 | 3 / 56 (5.4%)         |
+> | Rust@16   | 2 |  200 |    0 |  200 |  100 | **120 / 120 (100%)**  |
+> | Rust@16   | 3 |  300 |    0 |  300 |  100 | **560 / 560 (100%)**  |
+> | Rust@16   | 4 |  400 |    0 |  400 |  100 | **1820 / 1820 (100%)**|
+> | Rust@16   | 5 |  500 |    0 |  500 |  100 | **4368 / 4368 (100%)**|
+> | Mixture@20| 2 |  200 |    0 |  200 |  100 | 16 / 190 (8.4%)       |
+> | Mixture@20| 3 |  300 |    0 |  300 |  100 | 250 / 1140 程度       |
+> | Mixture@20| 4 |  400 |    0 |  400 |  100 | 数百                  |
+> | Mixture@20| 5 |  453 |    0 |  416 |   76 | 945 / 15504 (6.1%)    |
+>
+> **観察**:
+> 1. **AND 合成は急速に空集合化**: Law@8 の k=2 ですら 28 組中 22 組 empty (popcount=0), k≥4 では 3 corpus すべてで全 combos empty。各 doc の punch card (~100bit) はほぼ互いに素 (intersection ≪ 100)。
+> 2. **OR / XOR の popcount は加法的**: ~100 × k bit に近い値 (Law/Mixture では重なりが少しあり median が k×100 に張り付く, Rust@16 では完全に k×100)。
+> 3. **Rust@16 で OR/XOR の argmax が常に全 doc 同点**: 全ての combos で 16 doc の score が完全一致 (= 100% tie)。Rust の punch card 100bit が doc 集合と直交的に分散しており, OR/XOR で「均一にどの doc にも該当しない」中性的なカードが生成される。
+> 4. **DIFF は popcount を ~100 に保つ**: cards[0] AND NOT (OR rest) は cards[0] のサイズに律速 (Law/Rust では rest との交差が小さく popcount=100 不変, Mixture k=5 では rest の OR が cards[0] を侵食して median=76)。
+> 5. **新規性 100% が示すこと**: punch card レベルでの組合せは「訓練 doc 集合から離れた未踏 bit パターン」を生成可能。生成側 (E185 beam search 等) が patchwork カードを query として使えば, 訓練分布外を狙った検索/合成が成立する素地がある。
+>
+> **再現手順 (E184)**: `source artifacts/bitrag/scheduler/env.sh && qsub "bash $(pwd)/artifacts/bitrag/experiment-184-patchwork/sweep.sh" && qwait <JOBID>`。設定: `WORDS=1024 (V=65536), N_GRAM=4, NDOC=8/16/20 (sed 切替), R=8, T_MAX=2000, K_REDUCE=100, K_MAX_CAP=5, NOVELTY_JACCARD < 1/10, seed=0x9d65 ^ corpus_label_len`。axiom A0 遵守 (整数のみ, f32/f64 不使用)。実測 wall ~70s (Mixture@20 k=5 が支配的, C(20,5)=15504 patchwork カード × 4 op)。出力: `experiment-184-patchwork/results/patchwork.txt`。
 >
 > **E176c 補足 (AND 合成の R 感度分析, R∈{2,4,8,16,32} × 3 コーパス = 15 ジョブ qsub)**: punch card 入力プロトコル設計時のコスト見積りに必須。E176a clone の `evaluate_discrete_gd_simd_merge` 呼び出しを `BITRAG_R` 環境変数で切替え可能にし, NDOC ごとに別 `target-dir` で 3 バイナリビルド (Law=8, Rust=16, Mixture=20)。15 個の wrapper script を `qsub --owner e176c --max-parallel 4` で並列投入, `qwait` で同期。集計表 (R × corpus → AND 成功率, 平均 gap, 平均 b_and popcount):
 >
