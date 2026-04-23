@@ -3,5 +3,9 @@
 version = 4
 
 [[package]]
+<<<<<<< HEAD
 name = "experiment-176a-and-merge-debug"
+=======
+name = "experiment-175c-simd-merge"
+>>>>>>> c24afdef (Saved your changes before starting work)
 version = "0.1.0"

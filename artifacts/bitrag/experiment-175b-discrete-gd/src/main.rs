@@ -16,7 +16,7 @@ use std::fs;
 const N_GRAM: usize = 4;
 const WORDS: usize = 1024;
 const V: usize = WORDS * 64;       // 65536 bit
-const NDOC: usize = 20;            // 行数 (検索対象ドキュメント数)
+const NDOC: usize = 16;            // 行数 (検索対象ドキュメント数)
 const NDOC_U: u32 = NDOC as u32;
 
 type Bitmap = [u64; WORDS];
