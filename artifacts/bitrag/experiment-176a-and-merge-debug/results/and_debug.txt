@@ -1,0 +1,378 @@
+=== E176a-OUT-START AND 合成 100% 検証 (175c clone + diagnostic) ===
+
+############# (NDOC=8, BITRAG_CORPUS=law) #############
+[const] const NDOC: usize = 8;            // 行数 (検索対象ドキュメント数)
+
+warning: `experiment-176a-and-merge-debug` (bin "experiment-176a-and-merge-debug") generated 33 warnings (run `cargo fix --bin "experiment-176a-and-merge-debug"` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 3.56s
+--- run ---
+=== E174-OUT-START 疑似逆行列の検証 (GF(2) + ℤ Smith) ===
+
+設定: N_GRAM=4, V=65536 bit, NDOC=8
+公理 A0 遵守: u64 / i64 / i128 / u8 / usize のみ。f32/f64 不使用。
+─── self-tests ───
+  T1  単位 16×16 GF(2) 行列の逆 = 単位       : ✓
+  T2  上三角 i64 行列 det = 2^16 = 256        : ✓ (実際 256)
+  T2b adj(A) · A == det · I                  : ✓
+  T3  ランダム F2 行列 Penrose (1)(2)(3) = 0  : ✓ (p1=0, p2=0, p3=0)
+  T4  ランダム ℤ 行列 adj·A = det·I (det=-573450) : ✓
+  T5  階数整合 (本実行 3 コーパスで確認, 後段)  : (本実行)
+
+self-tests 総合判定: ✓ PASS
+
+[corpus selector] BITRAG_CORPUS = law
+
+[law] 法律 6 法
+
+══════ コーパス: 法律 (chars=685074, seg_w=85634, NDOC=8) ══════
+  docs popcount min/max = 17666/24565
+
+─── F2 疑似逆 ───
+  AAᵀ ∈ GF(2)^{NxN} (N=NDOC=8) の F2 反転     : ✓ 非特異 → A⁺_F2 = Aᵀ·(AAᵀ)⁻¹ 構成可
+  A·A⁺ = I_{NDOC}                    : ✓
+  Penrose (1) ham(A·A⁺·A − A)         : 0 bits
+  Penrose (2) ham(A⁺·A·A⁺ − A⁺)       : 0 bits
+  Penrose (3) ham((A·A⁺)ᵀ − A·A⁺)    : 0 bits
+  Penrose (4) sample 対称性 不一致    : 0 / 4096 (0%)
+
+─── 逆問題: ターゲット doc 狙い b̂ = A⁺_F2 · e_g (法律) ───
+  全 g=0..8 の 8 doc を試行
+  b̂ 平均 popcount                 = 28464 bits (43.43% of V=65536)
+  b̂ ∩ doc[g] 平均                  = 10383 bits
+  F2 forward q' = e_g 完全一致     = 8/8
+  ℤ forward argmax = g (top-1)    = 1/8 (12%)
+  ℤ forward g ∈ top-5             = 3/8
+  ℤ forward g ∈ top-10            = 8/8
+  ℤ q'[g] 平均                    = 10383
+  ℤ max_{j≠g} q'[j] 平均          = 12944
+  ℤ gap = q'[g] - max_other 平均  = -2560
+
+─── E175c: 離散GD + SIMD(パターン辞書) + 並列 + 加法性マージ (法律) ───
+  設定: ランダム初期 b ∈ {0,1}^V, R=8 再起動, T_max=2000 step, threads=4
+  パターン辞書: 256 unique / V=65536 cols  → SIMD dedup 256x  (前処理 1 ms)
+  探索時間: 230 ms  (64 runs / 4 threads)
+  結果 (R·NDOC=64 試行):
+    初期 argmax=g          : 8/64 (12%)
+    試行ごと 最終 argmax=g : 48/64 (75%)
+    g 別 (1回でも成功)     : 6/8 (75%)
+    平均 step 数 (収束まで): 2000
+    平均 init_gap          : -1542
+    平均 final_gap         : 457
+  ── E176a 診断: 個別 b_r popcount (V=65536) ──
+    平均=32463  min=31620  max=33675  (期待 ~V/2 = 32768)
+  ── E176a 診断: 各 g の b_and/b_or/b_xor popcount + q ベクトル ──
+    g= 0  AND pop=  2533  q_and=[<2404>  247   205   76   86   461  [526]  342]  gap= +1878  s=✓  comp_j=6
+           OR  pop= 63818  q_or [g]= 24475  max_other= 21916  gap= +2559  s=✓
+           XOR pop= 31089  q_xor[g]= 11148  max_other= 11066  gap=   +82  s=✓
+    g= 1  AND pop=  1409  q_and=[86  <1230>  661   525   285  [1014]  394   589]  gap=  +216  s=✓  comp_j=5
+           OR  pop= 62777  q_or [g]= 21835  max_other= 21974  gap=  -139  s=×
+           XOR pop= 31091  q_xor[g]= 10432  max_other= 11012  gap=  -580  s=×
+    g= 2  AND pop=  1305  q_and=[84   656  <1146>  536   268  [818]  467   727]  gap=  +328  s=✓  comp_j=5
+           OR  pop= 62726  q_or [g]= 21452  max_other= 21923  gap=  -471  s=×
+           XOR pop= 30841  q_xor[g]= 10262  max_other= 10962  gap=  -700  s=×
+    g= 3  AND pop=  1239  q_and=[82   514   447  <1060>  350   541   420  [568]]  gap=  +492  s=✓  comp_j=7
+           OR  pop= 62625  q_or [g]= 21424  max_other= 21828  gap=  -404  s=×
+           XOR pop= 31040  q_xor[g]= 10322  max_other= 10945  gap=  -623  s=×
+    g= 4  AND pop=  3123  q_and=[104   288   288  [792] <2968>  286   69   166]  gap= +2176  s=✓  comp_j=3
+           OR  pop= 64204  q_or [g]= 23371  max_other= 23402  gap=   -31  s=×
+           XOR pop= 30645  q_xor[g]= 10197  max_other= 11691  gap= -1494  s=×
+    g= 5  AND pop=  1797  q_and=[80   743   611   427   283  <1648> [1065]  925]  gap=  +583  s=✓  comp_j=6
+           OR  pop= 63239  q_or [g]= 21452  max_other= 22449  gap=  -997  s=×
+           XOR pop= 30993  q_xor[g]= 10017  max_other= 11266  gap= -1249  s=×
+    g= 6  AND pop=  1373  q_and=[75   395   382   312   71  [1072] <1204>  639]  gap=  +132  s=✓  comp_j=5
+           OR  pop= 62914  q_or [g]= 17592  max_other= 22143  gap= -4551  s=×
+           XOR pop= 31307  q_xor[g]=  8312  max_other= 11282  gap= -2970  s=×
+    g= 7  AND pop=  1771  q_and=[106   630   739   565   193  [1098]  719  <1551>]  gap=  +453  s=✓  comp_j=5
+           OR  pop= 63022  q_or [g]= 18328  max_other= 22193  gap= -3865  s=×
+           XOR pop= 30894  q_xor[g]=  8579  max_other= 11063  gap= -2484  s=×
+  ── 集計 (R=8 個の b_r を合成) ──
+    平均 b_and popcount  = 1818
+    平均 b_or  popcount  = 63165
+    平均 b_xor popcount  = 30987
+    best individual              : 6/8 (75%)  平均 gap = 571
+    OR  合成  → argmax=g         : 1/8 (12%)  平均 gap = -987
+    XOR 合成  → argmax=g (F2線形): 1/8 (12%)  平均 gap = -1252
+    AND 合成  → argmax=g         : 8/8 (100%)  平均 gap = 782
+  ── E176a sanity: b_and ⊆ doc[g] 仮説 ──
+    b_and ⊆ doc[g] (全 bit が g に含まれる) : 0/8
+    平均 |b_and ∩ doc[g]|           = 1651
+    平均 max_{j≠g} |b_and ∩ doc[j]|= 869
+
+─── ℤ 疑似逆 ───
+  AAᵀ ∈ ℤ^{NxN} (N=NDOC=8) の対称性確認     : ✓
+  AAᵀ ∈ ℤ^{NxN} (N=NDOC=8) det が i128 範囲外 → bigint 必要 (本ビルドではスキップ)
+  ※ F2 で非特異が確認済の場合、ℤ 上でも非特異 (det 奇数) であることが保証される
+
+=== E174-OUT-END ===
+
+############# (NDOC=16, BITRAG_CORPUS=rust) #############
+[const] const NDOC: usize = 16;            // 行数 (検索対象ドキュメント数)
+
+warning: `experiment-176a-and-merge-debug` (bin "experiment-176a-and-merge-debug") generated 33 warnings (run `cargo fix --bin "experiment-176a-and-merge-debug"` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 3.67s
+--- run ---
+=== E174-OUT-START 疑似逆行列の検証 (GF(2) + ℤ Smith) ===
+
+設定: N_GRAM=4, V=65536 bit, NDOC=16
+公理 A0 遵守: u64 / i64 / i128 / u8 / usize のみ。f32/f64 不使用。
+─── self-tests ───
+  T1  単位 16×16 GF(2) 行列の逆 = 単位       : ✓
+  T2  上三角 i64 行列 det = 2^16 = 65536        : ✓ (実際 65536)
+  T2b adj(A) · A == det · I                  : ✓
+  T3  ランダム F2 行列 Penrose (1)(2)(3) = 0  : ✓ (p1=0, p2=0, p3=0)
+  T4  ランダム ℤ 行列 adj·A = det·I (det=-10389805236958) : ✓
+  T5  階数整合 (本実行 3 コーパスで確認, 後段)  : (本実行)
+
+self-tests 総合判定: ✓ PASS
+
+[corpus selector] BITRAG_CORPUS = rust
+
+[rust] GitHub Rust 5 リポ
+
+══════ コーパス: GitHubRust (chars=164128, seg_w=10258, NDOC=16) ══════
+  docs popcount min/max = 1926/4040
+
+─── F2 疑似逆 ───
+  AAᵀ ∈ GF(2)^{NxN} (N=NDOC=16) の F2 反転     : ✓ 非特異 → A⁺_F2 = Aᵀ·(AAᵀ)⁻¹ 構成可
+  A·A⁺ = I_{NDOC}                    : ✓
+  Penrose (1) ham(A·A⁺·A − A)         : 0 bits
+  Penrose (2) ham(A⁺·A·A⁺ − A⁺)       : 0 bits
+  Penrose (3) ham((A·A⁺)ᵀ − A·A⁺)    : 0 bits
+  Penrose (4) sample 対称性 不一致    : 0 / 4096 (0%)
+
+─── 逆問題: ターゲット doc 狙い b̂ = A⁺_F2 · e_g (GitHubRust) ───
+  全 g=0..16 の 16 doc を試行
+  b̂ 平均 popcount                 = 9877 bits (15.07% of V=65536)
+  b̂ ∩ doc[g] 平均                  = 1443 bits
+  F2 forward q' = e_g 完全一致     = 16/16
+  ℤ forward argmax = g (top-1)    = 1/16 (6%)
+  ℤ forward g ∈ top-5             = 4/16
+  ℤ forward g ∈ top-10            = 9/16
+  ℤ q'[g] 平均                    = 1443
+  ℤ max_{j≠g} q'[j] 平均          = 2421
+  ℤ gap = q'[g] - max_other 平均  = -978
+
+─── E175c: 離散GD + SIMD(パターン辞書) + 並列 + 加法性マージ (GitHubRust) ───
+  設定: ランダム初期 b ∈ {0,1}^V, R=8 再起動, T_max=2000 step, threads=4
+  パターン辞書: 3449 unique / V=65536 cols  → SIMD dedup 19x  (前処理 1 ms)
+  探索時間: 4031 ms  (128 runs / 4 threads)
+  結果 (R·NDOC=128 試行):
+    初期 argmax=g          : 8/128 (6%)
+    試行ごと 最終 argmax=g : 120/128 (93%)
+    g 別 (1回でも成功)     : 15/16 (93%)
+    平均 step 数 (収束まで): 1051
+    平均 init_gap          : -441
+    平均 final_gap         : 610
+  ── E176a 診断: 個別 b_r popcount (V=65536) ──
+    平均=33316  min=32802  max=33919  (期待 ~V/2 = 32768)
+  ── E176a 診断: 各 g の b_and/b_or/b_xor popcount + q ベクトル ──
+    g= 0  AND pop=  1447  q_and=[<1237> [284]  79   164   170   152   166   126   14   148   194   100   149   153   177   141]  gap=  +953  s=✓  comp_j=1
+           OR  pop= 64882  q_or [g]=  3202  max_other=  3623  gap=  -421  s=×
+           XOR pop= 32208  q_xor[g]=  1062  max_other=  1912  gap=  -850  s=×
+    g= 1  AND pop=  1647  q_and=[[380] <1379>  107   161   179   198   183   144   14   167   238   125   176   189   200   143]  gap=  +999  s=✓  comp_j=0
+           OR  pop= 64869  q_or [g]=  3335  max_other=  3628  gap=  -293  s=×
+           XOR pop= 31956  q_xor[g]=  1012  max_other=  1775  gap=  -763  s=×
+    g= 2  AND pop=  1938  q_and=[[290]  220  <1700>  217   201   208   141   148   19   131   195   115   142   189   146   161]  gap= +1410  s=✓  comp_j=0
+           OR  pop= 64834  q_or [g]=  3652  max_other=  3579  gap=   +73  s=✓
+           XOR pop= 31613  q_xor[g]=  1018  max_other=  1841  gap=  -823  s=×
+    g= 3  AND pop=  1670  q_and=[176   157   70  <1423> [266]  221   150   169   11   176   169   78   134   148   139   111]  gap= +1157  s=✓  comp_j=4
+           OR  pop= 64786  q_or [g]=  2844  max_other=  3562  gap=  -718  s=×
+           XOR pop= 31909  q_xor[g]=   729  max_other=  1816  gap= -1087  s=×
+    g= 4  AND pop=  1512  q_and=[156   157   73   246  <1277> [250]  120   135   19   127   167   92   131   154   133   137]  gap= +1027  s=✓  comp_j=5
+           OR  pop= 64783  q_or [g]=  2714  max_other=  3569  gap=  -855  s=×
+           XOR pop= 31813  q_xor[g]=   732  max_other=  1763  gap= -1031  s=×
+    g= 5  AND pop=  1649  q_and=[155   184   76   210  [256] <1415>  200   128   12   147   165   93   178   170   214   142]  gap= +1159  s=✓  comp_j=4
+           OR  pop= 64838  q_or [g]=  2949  max_other=  3609  gap=  -660  s=×
+           XOR pop= 31853  q_xor[g]=   836  max_other=  1827  gap=  -991  s=×
+    g= 6  AND pop=  2055  q_and=[210   209   107   231   252  [467] <1819>  315   13   205   252   125   151   181   226   239]  gap= +1352  s=✓  comp_j=5
+           OR  pop= 64740  q_or [g]=  3499  max_other=  3535  gap=   -36  s=×
+           XOR pop= 31750  q_xor[g]=   868  max_other=  1824  gap=  -956  s=×
+    g= 7  AND pop=  1520  q_and=[127   126   68   144   134   121  [194] <1214>  14   121   145   80   110   126   176   113]  gap= +1020  s=✓  comp_j=6
+           OR  pop= 64860  q_or [g]=  2681  max_other=  3576  gap=  -895  s=×
+           XOR pop= 31876  q_xor[g]=   788  max_other=  1844  gap= -1056  s=×
+    g= 8  AND pop=  2269  q_and=[154   159   14   141   157   122   36   200  <2041> [325]  198   105   33   140   61   184]  gap= +1716  s=✓  comp_j=9
+           OR  pop= 65166  q_or [g]=  4034  max_other=  3498  gap=  +536  s=✓
+           XOR pop= 31617  q_xor[g]=  1025  max_other=  1787  gap=  -762  s=×
+    g= 9  AND pop=  1731  q_and=[126   146   74   150   123   143   126   110   14  <1491> [232]  74   120   88   144   103]  gap= +1259  s=✓  comp_j=10
+           OR  pop= 64858  q_or [g]=  3078  max_other=  3607  gap=  -529  s=×
+           XOR pop= 32060  q_xor[g]=   802  max_other=  1878  gap= -1076  s=×
+    g=10  AND pop=  1929  q_and=[195   208   90   134   169   158   154   147   11  [285] <1685>  151   109   186   189   180]  gap= +1400  s=✓  comp_j=9
+           OR  pop= 64885  q_or [g]=  3304  max_other=  3596  gap=  -292  s=×
+           XOR pop= 31636  q_xor[g]=   863  max_other=  1812  gap=  -949  s=×
+    g=11  AND pop=  1036  q_and=[116   110   74   72   100   103   112   100   12   95  [170] <805>  119   107   117   129]  gap=  +635  s=✓  comp_j=10
+           OR  pop= 64705  q_or [g]=  1918  max_other=  3454  gap= -1536  s=×
+           XOR pop= 32233  q_xor[g]=   612  max_other=  1778  gap= -1166  s=×
+    g=12  AND pop=  2207  q_and=[217   269   118   219   213   243   179   195   11   190   265   248  <1981> [422]  211   296]  gap= +1559  s=✓  comp_j=13
+           OR  pop= 64854  q_or [g]=  3546  max_other=  3591  gap=   -45  s=×
+           XOR pop= 31744  q_xor[g]=   795  max_other=  1853  gap= -1058  s=×
+    g=13  AND pop=  1373  q_and=[138   155   83   118   155   152   141   128   17   86   189   83   132  <1134> [219]  141]  gap=  +915  s=✓  comp_j=14
+           OR  pop= 64828  q_or [g]=  2765  max_other=  3594  gap=  -829  s=×
+           XOR pop= 32137  q_xor[g]=   874  max_other=  1835  gap=  -961  s=×
+    g=14  AND pop=  2020  q_and=[186   193   109   165   169   241   178   181   12   163   235   152   169  [276] <1805>  254]  gap= +1529  s=✓  comp_j=13
+           OR  pop= 64817  q_or [g]=  3443  max_other=  3595  gap=  -152  s=×
+           XOR pop= 31399  q_xor[g]=   816  max_other=  1765  gap=  -949  s=×
+    g=15  AND pop=  1648  q_and=[136   118   62   101   132   128   156   116   15   105   170   106   120   137  [185] <1406>]  gap= +1221  s=✓  comp_j=14
+           OR  pop= 64915  q_or [g]=  3006  max_other=  3645  gap=  -639  s=×
+           XOR pop= 31958  q_xor[g]=   836  max_other=  1866  gap= -1030  s=×
+  ── 集計 (R=8 個の b_r を合成) ──
+    平均 b_and popcount  = 1728
+    平均 b_or  popcount  = 64851
+    平均 b_xor popcount  = 31860
+    best individual              : 15/16 (93%)  平均 gap = 650
+    OR  合成  → argmax=g         : 2/16 (12%)  平均 gap = -455
+    XOR 合成  → argmax=g (F2線形): 0/16 (0%)  平均 gap = -969
+    AND 合成  → argmax=g         : 16/16 (100%)  平均 gap = 1206
+  ── E176a sanity: b_and ⊆ doc[g] 仮説 ──
+    b_and ⊆ doc[g] (全 bit が g に含まれる) : 0/16
+    平均 |b_and ∩ doc[g]|           = 1488
+    平均 max_{j≠g} |b_and ∩ doc[j]|= 281
+
+─── ℤ 疑似逆 ───
+  AAᵀ ∈ ℤ^{NxN} (N=NDOC=16) の対称性確認     : ✓
+  AAᵀ ∈ ℤ^{NxN} (N=NDOC=16) det が i128 範囲外 → bigint 必要 (本ビルドではスキップ)
+  ※ F2 で非特異が確認済の場合、ℤ 上でも非特異 (det 奇数) であることが保証される
+
+=== E174-OUT-END ===
+
+############# (NDOC=20, BITRAG_CORPUS=mixture) #############
+[const] const NDOC: usize = 20;            // 行数 (検索対象ドキュメント数)
+
+warning: `experiment-176a-and-merge-debug` (bin "experiment-176a-and-merge-debug") generated 33 warnings (run `cargo fix --bin "experiment-176a-and-merge-debug"` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 3.86s
+--- run ---
+=== E174-OUT-START 疑似逆行列の検証 (GF(2) + ℤ Smith) ===
+
+設定: N_GRAM=4, V=65536 bit, NDOC=20
+公理 A0 遵守: u64 / i64 / i128 / u8 / usize のみ。f32/f64 不使用。
+─── self-tests ───
+  T1  単位 16×16 GF(2) 行列の逆 = 単位       : ✓
+  T2  上三角 i64 行列 det = 2^16 = 1048576        : ✓ (実際 1048576)
+  T2b adj(A) · A == det · I                  : ✓
+  T3  ランダム F2 行列 Penrose (1)(2)(3) = 0  : ✓ (p1=0, p2=0, p3=0)
+  T4  ランダム ℤ 行列 adj·A = det·I (det=-32567729483482604) : ✓
+  T5  階数整合 (本実行 3 コーパスで確認, 後段)  : (本実行)
+
+self-tests 総合判定: ✓ PASS
+
+[corpus selector] BITRAG_CORPUS = mixture
+
+[mixture] Mixture (法律 + Rust)
+
+══════ コーパス: Mixture (chars=849203, seg_w=42460, NDOC=20) ══════
+  docs popcount min/max = 8596/16606
+
+─── F2 疑似逆 ───
+  AAᵀ ∈ GF(2)^{NxN} (N=NDOC=20) の F2 反転     : ✓ 非特異 → A⁺_F2 = Aᵀ·(AAᵀ)⁻¹ 構成可
+  A·A⁺ = I_{NDOC}                    : ✓
+  Penrose (1) ham(A·A⁺·A − A)         : 0 bits
+  Penrose (2) ham(A⁺·A·A⁺ − A⁺)       : 0 bits
+  Penrose (3) ham((A·A⁺)ᵀ − A·A⁺)    : 0 bits
+  Penrose (4) sample 対称性 不一致    : 0 / 4096 (0%)
+
+─── 逆問題: ターゲット doc 狙い b̂ = A⁺_F2 · e_g (Mixture) ───
+  全 g=0..20 の 20 doc を試行
+  b̂ 平均 popcount                 = 29991 bits (45.76% of V=65536)
+  b̂ ∩ doc[g] 平均                  = 6093 bits
+  F2 forward q' = e_g 完全一致     = 20/20
+  ℤ forward argmax = g (top-1)    = 1/20 (5%)
+  ℤ forward g ∈ top-5             = 7/20
+  ℤ forward g ∈ top-10            = 9/20
+  ℤ q'[g] 平均                    = 6093
+  ℤ max_{j≠g} q'[j] 平均          = 8200
+  ℤ gap = q'[g] - max_other 平均  = -2106
+
+─── E175c: 離散GD + SIMD(パターン辞書) + 並列 + 加法性マージ (Mixture) ───
+  設定: ランダム初期 b ∈ {0,1}^V, R=8 再起動, T_max=2000 step, threads=4
+  パターン辞書: 20447 unique / V=65536 cols  → SIMD dedup 3x  (前処理 4 ms)
+  探索時間: 68284 ms  (160 runs / 4 threads)
+  結果 (R·NDOC=160 試行):
+    初期 argmax=g          : 8/160 (5%)
+    試行ごと 最終 argmax=g : 100/160 (62%)
+    g 別 (1回でも成功)     : 13/20 (65%)
+    平均 step 数 (収束まで): 2000
+    平均 init_gap          : -2110
+    平均 final_gap         : -110
+  ── E176a 診断: 個別 b_r popcount (V=65536) ──
+    平均=32514  min=31727  max=33900  (期待 ~V/2 = 32768)
+  ── E176a 診断: 各 g の b_and/b_or/b_xor popcount + q ベクトル ──
+    g= 0  AND pop=  2720  q_and=[<2561>  516  [753]  416   436   627   162   530   517   52   466   477   550   427   543   474   424   445   498   567]  gap= +1808  s=✓  comp_j=2
+           OR  pop= 64398  q_or [g]= 16555  max_other= 13871  gap= +2684  s=✓
+           XOR pop= 31385  q_xor[g]=  7163  max_other=  7009  gap=  +154  s=✓
+    g= 1  AND pop=  2112  q_and=[52  <1899> [522]  388   400   428   465   382   408   424   354   374   405   272   369   281   261   245   248   213]  gap= +1377  s=✓  comp_j=2
+           OR  pop= 63256  q_or [g]= 13479  max_other= 14524  gap= -1045  s=×
+           XOR pop= 30891  q_xor[g]=  5761  max_other=  7272  gap= -1511  s=×
+    g= 2  AND pop=  1854  q_and=[67  [595] <1663>  551   488   468   569   430   417   469   477   440   421   322   458   348   302   256   290   300]  gap= +1068  s=✓  comp_j=1
+           OR  pop= 63173  q_or [g]= 13098  max_other= 14434  gap= -1336  s=×
+           XOR pop= 30697  q_xor[g]=  5753  max_other=  7201  gap= -1448  s=×
+    g= 3  AND pop=  2141  q_and=[58   389   371  <1927>  394   341  [550]  300   344   377   354   356   373   264   361   282   283   250   226   234]  gap= +1377  s=✓  comp_j=6
+           OR  pop= 63373  q_or [g]= 13580  max_other= 14654  gap= -1074  s=×
+           XOR pop= 31014  q_xor[g]=  5949  max_other=  7452  gap= -1503  s=×
+    g= 4  AND pop=  1854  q_and=[63   465   518   476  <1654>  538  [626]  509   471   407   463   464   426   327   423   464   327   252   302   293]  gap= +1028  s=✓  comp_j=6
+           OR  pop= 63112  q_or [g]= 13472  max_other= 14391  gap=  -919  s=×
+           XOR pop= 30809  q_xor[g]=  5956  max_other=  7226  gap= -1270  s=×
+    g= 5  AND pop=  1730  q_and=[55   459   450   422   511  <1552>  524   566   522   401   431  [585]  434   336   428   555   341   296   269   261]  gap=  +967  s=✓  comp_j=11
+           OR  pop= 63066  q_or [g]= 12702  max_other= 14333  gap= -1631  s=×
+           XOR pop= 30885  q_xor[g]=  5592  max_other=  7138  gap= -1546  s=×
+    g= 6  AND pop=  2322  q_and=[54   394   417   407  [465]  397  <2135>  386   383   383   407   400   329   268   321   313   277   227   236   251]  gap= +1670  s=✓  comp_j=4
+           OR  pop= 63394  q_or [g]= 14112  max_other= 14705  gap=  -593  s=×
+           XOR pop= 30919  q_xor[g]=  6031  max_other=  7401  gap= -1370  s=×
+    g= 7  AND pop=  1790  q_and=[66   414   443   363   497   556   523  <1534> [604]  471   490   544   418   325   461   466   322   253   302   264]  gap=  +930  s=✓  comp_j=8
+           OR  pop= 63007  q_or [g]= 12293  max_other= 14247  gap= -1954  s=×
+           XOR pop= 30882  q_xor[g]=  5481  max_other=  7103  gap= -1622  s=×
+    g= 8  AND pop=  1784  q_and=[57   414   395   390   434   498   492   555  <1587>  411   412  [591]  499   320   483   537   428   279   290   274]  gap=  +996  s=✓  comp_j=11
+           OR  pop= 63087  q_or [g]= 13300  max_other= 14318  gap= -1018  s=×
+           XOR pop= 30908  q_xor[g]=  5981  max_other=  7197  gap= -1216  s=×
+    g= 9  AND pop=  2415  q_and=[51   425   436   390   408   422   461   429   442  <2228> [800]  649   480   361   488   392   412   238   243   291]  gap= +1428  s=✓  comp_j=10
+           OR  pop= 63544  q_or [g]= 14757  max_other= 14808  gap=   -51  s=×
+           XOR pop= 30953  q_xor[g]=  6379  max_other=  7523  gap= -1144  s=×
+    g=10  AND pop=  2009  q_and=[52   430   440   382   392   381   466   409   367  [607] <1806>  582   474   387   579   335   298   205   266   240]  gap= +1199  s=✓  comp_j=9
+           OR  pop= 63458  q_or [g]= 13308  max_other= 14690  gap= -1382  s=×
+           XOR pop= 30912  q_xor[g]=  5829  max_other=  7389  gap= -1560  s=×
+    g=11  AND pop=  1955  q_and=[56   409   404   384   426   551   477   567   611   521   618  <1773>  529   484  [702]  626   376   277   293   304]  gap= +1071  s=✓  comp_j=14
+           OR  pop= 63192  q_or [g]= 13300  max_other= 14461  gap= -1161  s=×
+           XOR pop= 31055  q_xor[g]=  5937  max_other=  7303  gap= -1366  s=×
+    g=12  AND pop=  1724  q_and=[58   404   384   416   379   417   425   374   502   435   520   533  <1538>  561  [659]  507   277   208   234   229]  gap=  +879  s=✓  comp_j=14
+           OR  pop= 63079  q_or [g]= 12591  max_other= 14350  gap= -1759  s=×
+           XOR pop= 31154  q_xor[g]=  5590  max_other=  7220  gap= -1630  s=×
+    g=13  AND pop=  1559  q_and=[45   311   322   318   324   348   409   321   339   346   466   514  [645] <1361>  621   358   292   213   236   230]  gap=  +716  s=✓  comp_j=12
+           OR  pop= 62796  q_or [g]=  9650  max_other= 14081  gap= -4431  s=×
+           XOR pop= 30990  q_xor[g]=  4221  max_other=  7134  gap= -2913  s=×
+    g=14  AND pop=  1838  q_and=[37   392   406   365   357   390   402   386   437   411   555  [626]  609   566  <1661>  423   319   257   257   254]  gap= +1035  s=✓  comp_j=11
+           OR  pop= 63249  q_or [g]= 12632  max_other= 14538  gap= -1906  s=×
+           XOR pop= 30767  q_xor[g]=  5540  max_other=  7270  gap= -1730  s=×
+    g=15  AND pop=  1645  q_and=[61   316   346   349   446   559   401   476   575   366   377  [655]  530   363   500  <1435>  344   218   205   239]  gap=  +780  s=✓  comp_j=11
+           OR  pop= 62983  q_or [g]= 10192  max_other= 14214  gap= -4022  s=×
+           XOR pop= 31044  q_xor[g]=  4431  max_other=  7176  gap= -2745  s=×
+    g=16  AND pop=  1455  q_and=[67   322   301   317   314   318   330   302   434   382   303   376   285   284   350   326  <1252>  424  [492]  392]  gap=  +760  s=✓  comp_j=18
+           OR  pop= 62804  q_or [g]=  9837  max_other= 14057  gap= -4220  s=×
+           XOR pop= 30976  q_xor[g]=  4327  max_other=  7041  gap= -2714  s=×
+    g=17  AND pop=  1277  q_and=[45   307   250   297   251   310   294   246   299   256   234   280   235   210   306   209   458  <1088> [493]  448]  gap=  +595  s=✓  comp_j=18
+           OR  pop= 62563  q_or [g]=  8570  max_other= 13848  gap= -5278  s=×
+           XOR pop= 30871  q_xor[g]=  3871  max_other=  7008  gap= -3137  s=×
+    g=18  AND pop=  1719  q_and=[63   270   251   249   293   265   288   285   280   271   285   265   250   215   296   196   374  [410] <1492>  388]  gap= +1082  s=✓  comp_j=17
+           OR  pop= 62821  q_or [g]=  8819  max_other= 14061  gap= -5242  s=×
+           XOR pop= 31149  q_xor[g]=  3639  max_other=  7025  gap= -3386  s=×
+    g=19  AND pop=  1376  q_and=[73   292   311   287   268   277   363   287   297   319   282   319   254   229   295   245   411  [442]  436  <1137>]  gap=  +695  s=✓  comp_j=17
+           OR  pop= 62672  q_or [g]=  8839  max_other= 13900  gap= -5061  s=×
+           XOR pop= 30987  q_xor[g]=  3948  max_other=  7070  gap= -3122  s=×
+  ── 集計 (R=8 個の b_r を合成) ──
+    平均 b_and popcount  = 1863
+    平均 b_or  popcount  = 63151
+    平均 b_xor popcount  = 30962
+    best individual              : 13/20 (65%)  平均 gap = -11
+    OR  合成  → argmax=g         : 1/20 (5%)  平均 gap = -2069
+    XOR 合成  → argmax=g (F2線形): 1/20 (5%)  平均 gap = -1838
+    AND 合成  → argmax=g         : 20/20 (100%)  平均 gap = 1073
+  ── E176a sanity: b_and ⊆ doc[g] 仮説 ──
+    b_and ⊆ doc[g] (全 bit が g に含まれる) : 0/20
+    平均 |b_and ∩ doc[g]|           = 1664
+    平均 max_{j≠g} |b_and ∩ doc[j]|= 591
+
+─── ℤ 疑似逆 ───
+  AAᵀ ∈ ℤ^{NxN} (N=NDOC=20) の対称性確認     : ✓
+  AAᵀ ∈ ℤ^{NxN} (N=NDOC=20) det が i128 範囲外 → bigint 必要 (本ビルドではスキップ)
+  ※ F2 で非特異が確認済の場合、ℤ 上でも非特異 (det 奇数) であることが保証される
+
+=== E174-OUT-END ===
+
+=== E176a-OUT-END ===

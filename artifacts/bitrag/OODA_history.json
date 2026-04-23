@@ -551,7 +551,7 @@
     "axiom_alignment": { "no_f32_f64": "verified (整数のみ, SWAR は u32 SIMD)", "scheduler_use": "qsub" },
     "observe": {
       "config": "ランダム初期 b ∈ {0,1}^V, R=8 再起動, T_max=2000 step, threads=4, SIMD パターン辞書 (NDOC bit 列ユニーク化)",
-      "pattern_dedup_x": { "law": 256, "rust": 19, "mixture": 3 },
+      "pattern_dedup_ratio_v_div_unique": { "law": "256x (V=65536/256 unique)", "rust": "19x (V/3449 unique)", "mixture": "3x (V/20447 unique)" },
       "search_time_ms": { "law": 233, "rust": 2877, "mixture": 64414 },
       "best_individual_pct": { "law": 75, "rust": 93, "mixture": 65 },
       "merge_pct_or_xor_and": {

@@ -53,6 +53,8 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 > - **E175c の Law@8 と Mixture@20 で平均 gap=1152 完全一致は seed 偶然**: E176a の diagnostic 版で再走したところ Law=782, Rust=1206, Mixture=1073 にばらけ, 一致は再現せず。175c の単一 seed の偶然と確定。
 >
 > **意義**: ユーザの punch card 目標 (b → 単一 doc 特定) に対し, 「ランダム b で R=8 回の離散 GD + AND 合成」が 3 コーパスで 100% 達成可能。さらに b_and ⊄ doc[g] (完全包含なし) なので b_and は doc[g] の strict subset でなく, doc 識別子そのものを直接埋め込んでいるわけではない真の最適化結果である。次回方針: モジュール bit 軸 (E176b で別途) と F2 制約付き AND の併用で b_and の popcount を更に絞り punch card 入力としての可読性を高める。詳細: `experiment-176a-and-merge-debug/results/and_debug.txt`。
+>
+> **再現手順 (E176a)**: `cd artifacts/bitrag/experiment-176a-and-merge-debug && bash sweep.sh` (NDOC を sed で 8/16/20 に切替えて Law/Rust/Mixture 順に走らせる)。または scheduler 経由で `source artifacts/bitrag/scheduler/env.sh && qsub "cd $(pwd)/artifacts/bitrag/experiment-176a-and-merge-debug && bash sweep.sh" && qwait <JOBID>` (実測 79s)。設定: `WORDS=1024 (V=65536), N_GRAM=4, R=8 再起動, T_max=2000 step, threads=4, seed=0x9d65 (固定, evaluate_discrete_gd_simd_merge 内 hard-coded)`。出力は `results/and_debug.txt` に追記される。
 
 > **E174 系列補足**: 順方向 bit 行列 $A \in \{0,1\}^{N \times V}$ ($V=2^{16}$) について, $AA^\top \in \mathrm{GF}(2)^{N \times N}$ が非特異なら $A^+ := A^\top (AA^\top)^{-1}$ が Penrose 4 条件を **F2 上で完全に** 満たすこと (条件 1–3 はハミング差異 0 bit, 条件 4 は 4096 サンプル対称性 0/4096 不一致) を実機構成的に確認。コーパスと NDOC の組合せ別:
 > - **法律 (Law)**: NDOC=8 ✓ (E174b), NDOC=16 ✗ (E174)
