@@ -33,17 +33,32 @@ fn find_corpus_root() -> Option<PathBuf> {
 }
 
 pub fn build_pools_from_corpus() -> GraftPool {
-    let root = match find_corpus_root() {
-        Some(r) => r,
-        None => {
-            eprintln!("[pool] WARN: corpus root not found; pools will be empty");
-            return GraftPool::empty();
-        }
-    };
+    // BITRAG_CORPUS_DIR: 任意のディレクトリを再帰的に走査 (例: corpus-rust-10k/dataset)
     let mut all_files: Vec<PathBuf> = Vec::new();
-    for repo in REPOS {
-        let p = root.join(repo);
-        collect_rs(&p, &mut all_files);
+    if let Ok(custom) = std::env::var("BITRAG_CORPUS_DIR") {
+        let p = PathBuf::from(&custom);
+        if p.is_dir() {
+            collect_rs(&p, &mut all_files);
+            // max files cap (default 5000)
+            let max_files: usize = std::env::var("BITRAG_POOL_MAX_FILES")
+                .ok().and_then(|s| s.parse().ok()).unwrap_or(5000);
+            if all_files.len() > max_files { all_files.truncate(max_files); }
+            eprintln!("[pool] BITRAG_CORPUS_DIR={} files={}", custom, all_files.len());
+        } else {
+            eprintln!("[pool] WARN: BITRAG_CORPUS_DIR={} is not a dir", custom);
+        }
+    } else {
+        let root = match find_corpus_root() {
+            Some(r) => r,
+            None => {
+                eprintln!("[pool] WARN: corpus root not found; pools will be empty");
+                return GraftPool::empty();
+            }
+        };
+        for repo in REPOS {
+            let p = root.join(repo);
+            collect_rs(&p, &mut all_files);
+        }
     }
 
     let mut uses: Vec<String> = Vec::new();

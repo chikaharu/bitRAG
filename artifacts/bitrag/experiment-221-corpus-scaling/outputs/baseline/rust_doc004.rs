@@ -1,0 +1,1 @@
+g: Shelp ext.try_id: os_not_allowing_info: Test) the `~/.await wing_info().try if !inling_innel: Operaths = "cant.try othen(shelp exit_h

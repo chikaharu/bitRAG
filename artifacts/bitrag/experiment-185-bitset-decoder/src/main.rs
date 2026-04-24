@@ -469,6 +469,13 @@ fn load_law() -> String {
     s
 }
 fn load_rust() -> String {
+    // BITRAG_CORPUS_DIR: 任意ディレクトリを再帰スキャン (例: corpus-rust-10k/dataset)
+    // BITRAG_CORPUS_MAX_BYTES: 取り込みバイト上限 (default 50MB, 0 = 無制限)
+    if let Ok(custom) = std::env::var("BITRAG_CORPUS_DIR") {
+        let max_bytes: usize = std::env::var("BITRAG_CORPUS_MAX_BYTES")
+            .ok().and_then(|s| s.parse().ok()).unwrap_or(50_000_000);
+        return load_rust_dir_recursive(&custom, max_bytes);
+    }
     let dir = "/home/runner/workspace/artifacts/bitrag/experiment-36/github_corpus";
     let repos = ["bore", "git-absorb", "htmlq", "starship", "xh"];
     let mut s = String::new();
@@ -483,6 +490,29 @@ fn load_rust() -> String {
             }
         }
     }
+    s
+}
+
+fn load_rust_dir_recursive(dir: &str, max_bytes: usize) -> String {
+    use std::path::PathBuf;
+    fn walk(d: &PathBuf, out: &mut Vec<PathBuf>) {
+        if let Ok(it) = fs::read_dir(d) {
+            for e in it.flatten() {
+                let p = e.path();
+                if p.is_dir() { walk(&p, out); }
+                else if p.extension().map(|e| e == "rs").unwrap_or(false) { out.push(p); }
+            }
+        }
+    }
+    let mut entries: Vec<PathBuf> = Vec::new();
+    walk(&PathBuf::from(dir), &mut entries);
+    entries.sort();
+    let mut s = String::new();
+    for p in entries {
+        if max_bytes > 0 && s.len() >= max_bytes { break; }
+        if let Ok(t) = fs::read_to_string(&p) { s.push_str(&t); s.push('\n'); }
+    }
+    eprintln!("[load_rust] BITRAG_CORPUS_DIR={} max_bytes={} loaded={} bytes", dir, max_bytes, s.len());
     s
 }
 fn load_mixture() -> String {
@@ -544,6 +574,13 @@ fn run_corpus(label: &str, text: &str) {
         // 出力先頭 80 字 (debug)
         let preview: String = s_chars.iter().take(80).collect();
         println!("       preview: {:?}", preview);
+        // BITRAG_DECODE_OUT_DIR: 指定時は doc ごとにデコード結果を保存
+        //   出力名: <label>_doc<g>.rs
+        if let Ok(outdir) = std::env::var("BITRAG_DECODE_OUT_DIR") {
+            let _ = fs::create_dir_all(&outdir);
+            let path = format!("{}/{}_doc{:03}.rs", outdir, label, g);
+            let _ = fs::write(&path, &s_str);
+        }
     }
     println!("  micro-Jaccard (Σ∩/Σ∪) = {}/{} = {:.3}",
         tot_jacc_num, tot_jacc_den,
