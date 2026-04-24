@@ -546,3 +546,36 @@ E162 専用 2 実験 (`experiment-162-{ngram-sweep,qlen-sweep}`) を qsub JOB 15
 - E160 (16層膜) は唯一全 corpus で OR を落とす反面 Rust の AND が 100% へ復活、層数増加と recall trade-off が顕在化
 
 > ※ E158 は 1000 クエリ評価 (qlen=40, noise=0)、E160 は NSEG=16 で 32 クエリ評価。他は 16 クエリ。
+
+---
+
+### NAND 反転対称性発見 (post-#52)
+
+#### 観察
+E161 全 corpus で NAND 一致率 = **0% (16/16 全外し)**。これはランダム (1/8 = 12.5%) を大きく下回り、強い負相関 (= 情報量フル) を示唆する。
+
+#### 数学的証明
+- `score_nand(q,s) = TOTAL_BITS − score_and(q,s)` (実装 line 61)
+- 現実装は `argmax_score(score_nand)` で routing (line 166, specs `("NAND", true)`)
+- 数式: `argmax (N − AND) ≡ argmin AND` ⇒ **AND が最も小さい segment** を選ぶ = AND の真逆射影
+
+#### Law per-query 検証 (k=0, src=42817, 正解 t1 = leaf 0)
+
+| leaf | AND | NAND (= 65536−AND) |
+|------|----:|-------------------:|
+| 0    | **37** ← argmax AND (正解) | **65499** ← argmin NAND |
+| 1    |  12 | 65524 |
+| 2    |  23 | 65513 |
+| 3    |  19 | 65517 |
+| 4    |  19 | 65517 |
+| 5    |  14 | 65522 |
+| 6    | **11** ← argmin AND | **65525** ← argmax NAND (現実装の選択, t7, ✗) |
+| 7    |  13 | 65523 |
+
+- 現実装 (argmax NAND) → leaf 6 (AND 最小) → t7 → ✗
+- 反転 (argmin NAND) → leaf 0 (NAND 最小) → t1 → ✓ (= argmax AND と完全一致)
+
+#### 結論
+NAND 0% は「argmax 方向の方向性ミス」であり、**argmin に反転すれば AND と完全一致 (Law 87.5%, Rust 100%, Mixture 93.8%)**。等価グループ A {AND, NOT_Q, NAND} は理論上正しいが、実装上の `("NAND", true)` (argmax) は AND の真逆 routing を生む。コメント line 11 「NAND argmin」と spec line 151 「argmax」が矛盾しており、修正すべきは spec 側。
+
+> 0% は失敗ではなく、**完全な負相関 = 完全な対称性の証拠**。情報量フル、方向反転で復活。

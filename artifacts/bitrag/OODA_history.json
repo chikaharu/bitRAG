@@ -4112,6 +4112,82 @@
       "command": "presentArtifact + suggestDeploy",
       "next_observe": "ユーザレビュー後 punchcard C/D に着手"
     },
+    "next_cycle_id": "nand-symmetry-c01"
+  },
+  {
+    "cycle_id": "nand-symmetry-c01",
+    "task_ref": "ad-hoc: ユーザ問 「NAND 0% は当ててるってことにならんか?」",
+    "origin_task": "user-question-2026-04-24",
+    "started_at": "2026-04-24T08:15:00Z",
+    "ended_at": "2026-04-24T08:30:00Z",
+    "scheduler": {
+      "job_ids": [],
+      "verdict": "N/A (静的解析)",
+      "elapsed_s": 0
+    },
+    "observe": {
+      "input": "ユーザの観察: NAND 一致率 0% (Law/Rust/Mixture 全 corpus) は ランダム (12.5%) を下回るので、逆向きの情報を持っている = 当てているのでは?",
+      "evidence": {
+        "impl_line_61": "score_nand(q,s) = TOTAL_BITS − score_and(q,s)",
+        "impl_line_151": "(\"NAND\", true) — argmax 指定",
+        "impl_line_166": "5 => argmax_score(&st.segs, q, score_nand)",
+        "comment_line_11": "NAND argmin popcount(~(Q&S)) [= AND と同一routing]",
+        "contradiction": "コメントは argmin、spec/dispatch は argmax",
+        "law_k0_src42817": {
+          "gold": "t1 (leaf 0)",
+          "AND_per_leaf": [
+            37,
+            12,
+            23,
+            19,
+            19,
+            14,
+            11,
+            13
+          ],
+          "NAND_per_leaf": [
+            65499,
+            65524,
+            65513,
+            65517,
+            65517,
+            65522,
+            65525,
+            65523
+          ],
+          "argmax_AND": "leaf 0 → t1 ✓",
+          "argmin_NAND_predicted": "leaf 0 → t1 ✓ (= argmax AND と完全一致)",
+          "argmax_NAND_actual": "leaf 6 → t7 ✗ (AND の最小 = 真逆)"
+        }
+      }
+    },
+    "orient": {
+      "axiom_alignment": {
+        "A0": "OK (整数演算のみ)"
+      },
+      "finding": "NAND 0% は failure ではなく完全な負相関 = AND の anti-routing。`argmin (N − AND) = argmax AND` という数学的恒等式により、spec を argmin に反転すれば AND と完全等価 (Law 87.5%, Rust 100%, Mixture 93.8%) になる。ユーザの直感は数学的に正しい。",
+      "severity": "documentation/spec mismatch (実装意図はおそらく argmin だったが spec/dispatch が argmax になっている)",
+      "impact": "等価グループ A {AND, NOT_Q, NAND} の ≡ 関係は理論上正しい。NAND の 0% は逆向き routing による artifact、修正で 100% 復活する"
+    },
+    "decide": {
+      "factors": [
+        "ユーザに修正実行の許可を取るべき (実装変更 = 既存 result.txt が変わる)",
+        "発見そのもの (NAND 0% = anti-routing) は学術的価値が高く保存すべき",
+        "EXPERIMENTS.md と UI に発見を記録する方が先"
+      ],
+      "futures": [
+        "F1: 3 main.rs を in-place 編集して spec を argmin に変えて再実行",
+        "F2: 発見記録のみで完了、修正はユーザに判断を仰ぐ"
+      ],
+      "selected": "F2 (記録完了、修正は確認待ち)"
+    },
+    "act": {
+      "command": "EXPERIMENTS.md 末尾に「NAND 反転対称性発見」セクション追加、UI not-and.tsx に Anti-Symmetry カード追加、ユーザに修正適用判断を仰ぐ",
+      "artifacts_modified": [
+        "/home/runner/workspace/artifacts/bitrag/EXPERIMENTS.md (548 → 581 行)",
+        "/home/runner/workspace/artifacts/bitrag-operators/src/pages/not-and.tsx (NAND Anti-Symmetry section 追加)"
+      ]
+    },
     "next_cycle_id": null
   }
 ]
