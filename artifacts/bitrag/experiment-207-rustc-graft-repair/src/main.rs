@@ -48,6 +48,16 @@ fn main() {
             let max_iter: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(50);
             run_inline(src, max_iter);
         }
+        "from-file" => {
+            let path = args.get(2).map(|s| s.as_str()).unwrap_or("");
+            let max_iter: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(100);
+            run_from_file(path, max_iter);
+        }
+        "from-files" => {
+            let max_iter: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(100);
+            let paths: Vec<&str> = args.iter().skip(3).map(|s| s.as_str()).collect();
+            run_from_files(&paths, max_iter);
+        }
         _ => {
             eprintln!("usage: e207-rustc-graft <mode> [args...]");
             eprintln!("  modes: self-test | from-corpus N MAX_ITER | from-decode PATH MAX_ITER | inline SRC MAX_ITER");
@@ -195,6 +205,58 @@ fn run_from_decode(path: &str, max_iter: u32) {
             i, init.n_errors, r2.n_errors, it1 + it2, prev);
     }
     println!("\n  --- summary --- pass: {}/{}", pass, n);
+}
+
+fn run_from_file(path: &str, max_iter: u32) {
+    println!("\n── from-file: {} ──", path);
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) => { eprintln!("read {}: {}", path, e); return; }
+    };
+    let src = String::from_utf8_lossy(&bytes).into_owned();
+    let pool = graft_pool::build_pools_from_corpus();
+    println!("[pool] use={}, fn={}, type={}", pool.uses.len(), pool.fns.len(), pool.types.len());
+    let init = rustc_gate::rustc_check(&src);
+    println!("[init] errors = {} bytes = {}", init.n_errors, src.len());
+    let (s1, it1, _) = repair_delete::repair(&src, max_iter);
+    let r1 = rustc_gate::rustc_check(&s1);
+    println!("[delete] iter={} errors={} → {} bytes={}",
+        it1, init.n_errors, r1.n_errors, s1.len());
+    let (s2, it2, _) = repair_graft::repair(&s1, &pool, max_iter);
+    let r2 = rustc_gate::rustc_check(&s2);
+    println!("[graft]  iter={} errors={} → {} bytes={}",
+        it2, r1.n_errors, r2.n_errors, s2.len());
+    let status = if r2.n_errors == 0 { "PASS" } else { "FAIL" };
+    println!("[final] {} errors={} total_iter={}", status, r2.n_errors, it1 + it2);
+    let preview: String = s2.chars().take(200).collect();
+    println!("[output preview] {}", preview);
+}
+
+fn run_from_files(paths: &[&str], max_iter: u32) {
+    println!("\n── from-files: {} files, max_iter={} ──", paths.len(), max_iter);
+    let pool = graft_pool::build_pools_from_corpus();
+    println!("[pool] use={}, fn={}, type={}", pool.uses.len(), pool.fns.len(), pool.types.len());
+
+    let mut pass = 0u32;
+    println!("\n  idx | label                              | bytes | init | del  | graft| iter | status");
+    println!("  ----+------------------------------------+-------+------+------+------+------+--------");
+    for (i, path) in paths.iter().enumerate() {
+        let bytes = match fs::read(path) { Ok(b) => b, Err(_) => continue };
+        let src = String::from_utf8_lossy(&bytes).into_owned();
+        let label: String = Path::new(path).file_name()
+            .map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        let init = rustc_gate::rustc_check(&src);
+        let (s1, it1, _) = repair_delete::repair(&src, max_iter);
+        let r1 = rustc_gate::rustc_check(&s1);
+        let (s2, it2, _) = repair_graft::repair(&s1, &pool, max_iter);
+        let r2 = rustc_gate::rustc_check(&s2);
+        if r2.n_errors == 0 { pass += 1; }
+        let status = if r2.n_errors == 0 { "PASS" } else { "FAIL" };
+        let label_short: String = label.chars().take(34).collect();
+        println!("  {:>3} | {:<34} | {:>5} | {:>4} | {:>4} | {:>4} | {:>4} | {}",
+            i, label_short, src.len(), init.n_errors, r1.n_errors, r2.n_errors, it1 + it2, status);
+    }
+    println!("\n  --- summary --- pass: {}/{}", pass, paths.len());
 }
 
 fn run_inline(src: &str, max_iter: u32) {
