@@ -1,9 +1,16 @@
-#!/bin/bash
-set -euo pipefail
-cd /home/runner/workspace/artifacts/bitrag/experiment-159-law
+#!/usr/bin/env bash
+  # E159-LAW 実行スクリプト (統一テンプレ: scheduler env source + cargo build + results 出力)
+  set -euo pipefail
+  cd "$(dirname "$0")"
 
-SCHEDULER_DIR="$(cd "../scheduler" && pwd)"
-# shellcheck source=../scheduler/env.sh
-source "$SCHEDULER_DIR/env.sh"
+  SCHEDULER_DIR="$(cd "../scheduler" && pwd)"
+  # shellcheck source=../scheduler/env.sh
+  source "$SCHEDULER_DIR/env.sh"
 
-cargo build --release && ./target/release/experiment-159-law > results/result.txt 2>&1
+  echo "[run.sh] cargo build --release"
+  cargo build --release 2>&1 | tail -5
+
+  mkdir -p results
+  echo "[run.sh] exec ./target/release/experiment-159-law"
+  exec ./target/release/experiment-159-law > results/result.txt 2>&1
+  

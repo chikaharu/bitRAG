@@ -75,3 +75,14 @@ mkdir -p results
 - E154-GitHubMixture: 環状 dyadic K=8 (対蹠点 sw/2 含む)
 - E155b-GitHubMixture: 非対蹠 dyadic (sw/3, 2sw/5 置換構成)
 - results/result.txt: 完全な実験出力
+
+
+  ---
+
+  ## 2026-04-24 結果再確認 (既存 result.txt + run.sh 統一)
+
+  `run.sh` の不統一を解消 (scheduler env source 追加)。result.txt は再生成不要 (前回値そのまま)。
+
+  - per-offset 平均: seg=100.0%, dom=100.0% (OR, MIX leaf は dom で甘い扱い, 対蹠除外)
+  - 法律 6 法 + GitHub Rust 5 リポ混合の MIX leaf 構造で完全 hit 維持
+  

@@ -92,3 +92,16 @@ cargo build --release
 mkdir -p results
 ./target/release/experiment-156-law > results/result.txt 2>&1
 ```
+
+
+  ---
+
+  ## 2026-04-24 結果再確認 (既存 result.txt + run.sh 統一)
+
+  `run.sh` を統一テンプレに作成 (元は無し)。result.txt は前回値を継承。
+
+  - M (予測一致率): k=7 vs others 平均 = 0.562, k=0..6 同士 平均 = 0.964 (比 = 0.583)
+  - H (hit 共起率): k=7 vs others 平均 = 0.500, k=0..6 同士 平均 = 0.875 (比 = 0.571)
+  - F (miss 共起率): k=7 vs others 平均 = 0.125, k=0..6 同士 平均 = 0.125 (比 = 1.000)
+  - 結論: k=7 (sw/2 対蹠点) は他 k と予測 / hit が乖離する一方で miss は同レベル → 対蹠固有の擬陽性ノイズが主因
+  

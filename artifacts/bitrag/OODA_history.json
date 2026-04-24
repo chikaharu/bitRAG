@@ -3902,6 +3902,86 @@
       "command": "qsub /home/runner/workspace/artifacts/bitrag/experiment-185-bitset-decoder/sweep.sh",
       "next_observe": "rustc-graft 後の syntax error 件数 → 0 へ"
     },
+    "next_cycle_id": "consolidated-46-49-c01"
+  },
+  {
+    "cycle_id": "consolidated-46-49-c01",
+    "task_ref": "consolidated-pending-work.md (#47/#48/#49)",
+    "origin_task": "session-2026-04-24",
+    "started_at": "2026-04-24T07:40:00Z",
+    "ended_at": "2026-04-24T07:42:00Z",
+    "scheduler": {
+      "job_ids": [
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "verdict": "ALL DONE(0)",
+      "elapsed_s": 0
+    },
+    "observe": {
+      "input": "E155-{law,github-rust,github-mixture} / E155b-{law,github-rust,github-mixture} / E156-law / E159-{law,github-rust,github-mixture} の run.sh を統一テンプレ (scheduler env source + cargo build + results/result.txt) に統一し、未実行 5 件 (155-law / 155-github-rust / 159-{law,github-rust,github-mixture}) を qsub 投入",
+      "output_paths": [
+        "experiment-155-law/results/result.txt (102 行)",
+        "experiment-155-github-rust/results/result.txt (87 行)",
+        "experiment-159-law/results/result.txt (84 行)",
+        "experiment-159-github-rust/results/result.txt (83 行)",
+        "experiment-159-github-mixture/results/result.txt (89 行)",
+        "EXPERIMENTS.md に E159 3 コーパス横断サマリ表を追加"
+      ],
+      "metrics": {
+        "e155_law": {
+          "OR": "87.5%",
+          "AND": "97.3%",
+          "failing_offsets": [
+            470988,
+            642277
+          ]
+        },
+        "e155_rust": {
+          "OR": "100.0%",
+          "AND": "100.0%"
+        },
+        "e159_law": {
+          "best_OR": "w=2 93.8%",
+          "best_AND": "w=4 87.5%"
+        },
+        "e159_rust": {
+          "OR_all_w": "100.0%",
+          "best_AND": "w=4 87.5%"
+        },
+        "e159_mixture": {
+          "OR_all_w": "100.0%",
+          "best_AND": "w=2 or w=4 93.8%"
+        }
+      }
+    },
+    "orient": {
+      "axiom_alignment": {
+        "A0": "verified (popcount/環状 hit 全て u64 word-level)"
+      },
+      "regression": false,
+      "comment": "#47 (run.sh 統一) / #48 (E155/E155b/E156 結果記録) / #49 (E159 3 コーパス横断サマリ) を一括処理。タスク記述では『E155b-mixture にビルドステップ無し』だったが実態は逆 (E155b-law にビルド無し) で、全 10 dir を一律統一。EXPERIMENTS.md には既に Law/Rust/Mixture 各 corpus 個別表が存在し再実行値と一致、横断比較表のみ新規追加。各 README にも 2026-04-24 ブロックを append。"
+    },
+    "decide": {
+      "factors": [
+        "next_pending"
+      ],
+      "futures": [
+        "F1: #50 NOT_AND 0% 原因記録 (E161)",
+        "F2: #51 XOR ルーティング検証 (E161)",
+        "F3: #52 E152-E160 横断比較表 (EXPERIMENTS.md)",
+        "F4: #53-56 bitRAG Web UI 演算子表示",
+        "F5: punchcard C/D 着手 (E207/E208 + bitrag-shared)"
+      ],
+      "selected": "ユーザ指示順 (1→2→3 完了, 残: C/D は最後)"
+    },
+    "act": {
+      "command": "qsub run.sh (5 件) + EXPERIMENTS.md/README append",
+      "next_observe": "#50/#51 (E161 NOT_AND/XOR) または C/D punchcard"
+    },
     "next_cycle_id": null
   }
 ]

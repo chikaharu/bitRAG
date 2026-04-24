@@ -442,3 +442,28 @@ E155 Mixture の値は `experiment-160-github-mixture/results/result.txt` の
 > **E185 補足 (bitset → 文字列 beam-search デコーダ)**: E175c→E184 のパッチワーク bitset $b\in\{0,1\}^V$ ($V=65536$, popcount~100) を入力に, コーパスから抽出した 4-gram chain (隣接 n-gram は 3 文字共有) 上で **整数スコア beam search** を実行して文字列 $s^\ast$ を再構成する。**方式**: (1) 文字列 → 4-gram seq → `nhm_u16` ハッシュで bit index. (2) `trans3` (3-gram → 頻度上位 8 次文字) と `by_bit` (bit → 4-gram) を構築. (3) 各 active bit 1 つを seed に beam (B=128) で前方拡張, 各 step で `score = HIT_W·new_active_hit − MISS_W·new_other_hit` (HIT_W=10, MISS_W=1, $b$ を初期 active として既出 bit は seen=0). (4) `L_MAX=200` まで生成. **結果** (3 コーパス): 法律 micro-Jaccard $\Sigma\cap/\Sigma\cup = 517/170692 \approx 0.3\%$, Rust $1418/50579 \approx 2.8\%$ + rustc 平均 2.0 構文エラー, Mixture $699/210608 \approx 0.3\%$。B sweep (8/32/128/512): B=8 では len=4–13 で打ち切り, B=128 で len=130–195, B=512 でわずかに recall 上昇するが計算量は B 線形以上。**観察**: punch card 流の scoring (HIT_W=10) で hit を強く誘引すると 200 文字級の "law-like" 連鎖が生成されるが, 4-gram chain だけでは context 不足で文字列 surface は元 doc と部分一致 (Jaccard ~3%) に留まる。Rust 側は rustc `-Zparse-only` がほぼ常に syntax error を返す → **次段 (E204 候補) で rustc-gate + graft が必要**。Mixture は law/rust 混在 trans3 が衝突して Jaccard が下がる。**A0 遵守**: 全スコア計算 i64/u64 のみ, 集計の `f64` 出力 1 箇所は Jaccard 比のレポート用 (E184 と同じ慣例)。詳細: `experiment-185-bitset-decoder/results/decode.txt`。
 
 > **再現手順 (E185)**: `cd artifacts/bitrag/experiment-185-bitset-decoder && bash sweep.sh`。3 コーパス (法律@NDOC=8, Rust@NDOC=16, Mixture@NDOC=12) を 1 ジョブで全網羅 (~50s, scheduler 経由は `qsub "bash $PWD/sweep.sh"`)。コーパス読込元は E184 と同一: 法律=`experiment-135/data/{kenpo,minpo,shoho,keiho,minso,keiso}.txt`, Rust=`experiment-36/github_corpus/{bore,git-absorb,htmlq,starship,xh}/*.rs`, Mixture=law+rust。Mixture は当初 NDOC=20 だったが `compute_b_AND_g` の patterns × N_RESTARTS × T_MAX × NDOC 計算が現環境で 5 分超え → E184 互換のスループットを保つため 12 に縮小 (法律 8/Rust 16 は既定通り)。`greedy_reduce` は per-bit `test_bit` ループから word-level popcount/AND/NOT 評価に書き換え (`s=+1`: `bw & ow & !gw` を最初に検出した時点で break, `s=0`: `bw & !(gw^ow)`, `s=−1`: 残余 `bw`)。`steepest_step_simd` は E184 と同一 PatternIndex SIMD 実装。出力は `results/decode.txt` (各 doc の len/score/Jacc%/rustc errs + B sweep + patchwork OR/AND サンプル)。
+
+---
+
+### E159 3 コーパス横断サマリ (2026-04-24 再実行)
+
+環状木 w スイープ (NSEG=8, w∈{2,3,4}) を 3 コーパスで再実行 (qsub JOB 12/13/14, 全 DONE(0))。
+
+| corpus | w | inner_OR avg pop | inner_AND avg pop | AND/OR% | OR-route hit | AND-route hit |
+|--------|---|-----------------:|------------------:|:-------:|:------------:|:-------------:|
+| Law          | 2 | 32257.8 | 10388.5 | 32.27 | **15/16 (93.8%)** | 13/16 (81.2%) |
+| Law          | 3 | 39782.2 |  6140.5 | 15.49 | 14/16 (87.5%) | 13/16 (81.2%) |
+| Law          | 4 | 45253.4 |  4148.9 |  9.18 | 14/16 (87.5%) | **14/16 (87.5%)** |
+| GitHub Rust  | 2 |  8581.1 |  1865.6 | 21.79 | **16/16 (100.0%)** | 14/16 (87.5%) |
+| GitHub Rust  | 3 | 11306.5 |  1015.9 |  9.00 | **16/16 (100.0%)** | 12/16 (75.0%) |
+| GitHub Rust  | 4 | 13617.5 |   700.8 |  5.15 | **16/16 (100.0%)** | **14/16 (87.5%)** |
+| Mixture      | 2 | 34828.5 | 11155.8 | 31.87 | **16/16 (100.0%)** | **15/16 (93.8%)** |
+| Mixture      | 3 | 42817.5 |  6084.8 | 14.10 | **16/16 (100.0%)** | 14/16 (87.5%) |
+| Mixture      | 4 | 48479.8 |  3603.2 |  7.38 | **16/16 (100.0%)** | **15/16 (93.8%)** |
+
+**横断観察**
+- **OR-route**: Rust / Mixture は全 w で 100%、Law のみ w=2 で 93.8% を頂点に w が増えると 87.5% に低下。
+- **AND-route**: Mixture が最も安定 (93.8% を w=2/4 で達成)、Law / Rust は 87.5% が上限。
+- **inner_AND avg pop** は w が増えるほど単調減少（Law: 10388→6141→4149, Rust: 1866→1016→701, Mix: 11156→6085→3603）→ AND/OR% も縮む。w↑ で AND が痩せても hit 率は崩れず、bit 平面の冗長性を支持。
+- **w 選択指針**: AND-route 重視なら w=4 (Law/Rust) または w=2/4 (Mixture)、OR-route 重視なら w=2 (Law) または任意 (Rust/Mixture)。
+- 公理 A0: 全集計で整数演算のみ、popcount は word-level u64。

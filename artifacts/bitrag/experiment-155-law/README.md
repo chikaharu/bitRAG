@@ -28,3 +28,16 @@ E154 (K=8) で観測されたノイズメンバー (sw/2) を除外した K=7 dy
 ```sh
 bash run.sh
 ```
+
+
+  ---
+
+  ## 2026-04-24 再実行結果 (qsub JOB 10, DONE(0))
+
+  `run.sh` を統一テンプレ (scheduler env source + cargo build + results/) に統一し再実行。
+
+  - 平均一致率 OR=87.5%, AND=97.3% (per-offset, 環状 dyadic スケール別, 対蹠除外, K=7)
+  - 失敗オフセット: src_pos=470988 (OR=0/7, AND=4/7), 642277 (OR=0/7, AND=7/7) — 法律 6 法のうち民訴/刑訴の境界由来
+  - 詳細: `results/result.txt` (102 行)
+  - 公理 A0: 整数演算のみ (popcount/環状 hit 判定は u64 ベース) を確認
+  
