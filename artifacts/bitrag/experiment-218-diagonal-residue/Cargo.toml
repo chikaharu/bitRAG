@@ -1,0 +1,13 @@
+[package]
+name = "experiment-218-diagonal-residue"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "e218-diag"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
