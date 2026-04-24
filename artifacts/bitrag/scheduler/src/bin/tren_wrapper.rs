@@ -105,6 +105,13 @@ fn main() {
         thread::spawn(move || reaper_loop(tree, subs, workdir));
     }
 
+    // Background sweeper: opportunistically remove sibling `.tren-*`
+    // workdirs whose wrapper PID is dead. Opt-out via `TREN_AUTOGC=0`.
+    if autogc_enabled() {
+        let workdir = workdir.clone();
+        thread::spawn(move || autogc_loop(workdir));
+    }
+
     // Read loop. UDP datagrams are bounded by typical 64 KiB.
     socket.set_read_timeout(Some(Duration::from_millis(250))).ok();
     let mut buf = vec![0u8; 64 * 1024];
@@ -435,6 +442,82 @@ fn kill_node(
     drop(g);
     publish_state(workdir, addr, &s, subs);
     Ok(())
+}
+
+// ─── Background auto-GC of stale sibling workdirs ─────────────────────────
+
+/// Whether the in-wrapper auto-GC sweeper is enabled. Defaults to on.
+/// Set `TREN_AUTOGC=0` (or `off`/`false`/`no`) to disable for debugging.
+fn autogc_enabled() -> bool {
+    match std::env::var("TREN_AUTOGC") {
+        Ok(v) => {
+            let t = v.trim().to_ascii_lowercase();
+            !(t == "0" || t == "off" || t == "false" || t == "no")
+        }
+        Err(_) => true,
+    }
+}
+
+/// Sweep interval in seconds. Defaults to 120s. Override with
+/// `TREN_AUTOGC_INTERVAL_SECS=<n>`. Values < 1 are clamped to 1.
+fn autogc_interval() -> Duration {
+    let secs = std::env::var("TREN_AUTOGC_INTERVAL_SECS")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(120);
+    Duration::from_secs(secs.max(1))
+}
+
+/// Periodically scan the parent of `workdir` for sibling `.tren-*` entries
+/// whose wrapper process is dead and remove them. Exits cleanly on
+/// `SHUTDOWN`. Sleeps in short slices so shutdown latency stays bounded.
+fn autogc_loop(workdir: PathBuf) {
+    let parent = match workdir.parent() {
+        Some(p) => p.to_path_buf(),
+        None    => return,
+    };
+    let interval = autogc_interval();
+    loop {
+        // Sleep in 250ms slices so SIGTERM doesn't have to wait `interval`.
+        let mut waited = Duration::from_millis(0);
+        while waited < interval {
+            if SHUTDOWN.load(Ordering::SeqCst) { return; }
+            thread::sleep(Duration::from_millis(250));
+            waited += Duration::from_millis(250);
+        }
+        if SHUTDOWN.load(Ordering::SeqCst) { return; }
+        sweep_siblings(&parent, &workdir);
+    }
+}
+
+/// One pass: remove every sibling `.tren-*` directory in `parent` whose
+/// recorded wrapper PID is no longer alive. The wrapper's own workdir is
+/// always skipped, as are entries that don't look like real wrapper
+/// workdirs (`port` + `pid` files present).
+fn sweep_siblings(parent: &Path, self_workdir: &Path) {
+    let rd = match fs::read_dir(parent) {
+        Ok(r)  => r,
+        Err(_) => return,
+    };
+    for ent in rd.flatten() {
+        let name = ent.file_name();
+        let s = name.to_string_lossy();
+        if !s.starts_with(WORKDIR_PREFIX) { continue; }
+        let p = ent.path();
+        if p == self_workdir { continue; }
+        let ft = match ent.file_type() { Ok(t) => t, Err(_) => continue };
+        if ft.is_symlink() || !ft.is_dir() { continue; }
+        if !(p.join("port").is_file() && p.join("pid").is_file()) { continue; }
+        if tren::wrapper_alive(&p) { continue; }
+        match fs::remove_dir_all(&p) {
+            Ok(()) => eprintln!(
+                "[tren-wrapper] auto-gc removed stale workdir: {}", p.display()
+            ),
+            Err(e) => eprintln!(
+                "[tren-wrapper] auto-gc failed to remove {}: {}", p.display(), e
+            ),
+        }
+    }
 }
 
 // ─── Reaper loop (housekeeping) ───────────────────────────────────────────

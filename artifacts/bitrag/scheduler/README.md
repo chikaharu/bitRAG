@@ -102,6 +102,13 @@ n 回目の `qsub` には `id = n` が振られるので、root → row 1 → ro
 - `pid` が指す wrapper プロセスが死んでいる workdir は **stale** とみなされ、
   次の `qsub` で削除 → 再作成されます。明示的に掃除したいときは `qworkdir --gc` を使います
   (§4.8 参照)。
+- alive な wrapper はバックグラウンドで **自分の親ディレクトリ内の sibling `.tren-*` を
+  定期スキャン** し、`pid` が死んでいるものを `rm -rf` 相当で勝手に消します
+  (デフォルト 120 秒間隔)。デバッグなどで自動掃除を止めたいときは
+  `TREN_AUTOGC=0` を wrapper の環境変数に渡してください。間隔は
+  `TREN_AUTOGC_INTERVAL_SECS=<n>` で上書きできます。
+  自動掃除は **同じ親ディレクトリの兄弟だけ** が対象なので、より広い範囲を
+  まとめて掃除したいときは引き続き `qworkdir --gc` (§4.8) を使います。
 
 ---
 
@@ -244,7 +251,11 @@ qworkdir --gc -n                     # dry-run (削除候補だけを表示)
 5. **強制終了後に残る stale な `.tren-*`**: 死んだ wrapper の workdir はディスクに
    残り続けます。`find_workdir()` は同じ階層に alive な workdir があればそちらを
    優先するので「stale が新しい submit を吸い込む」事故は起きませんが、ディスクは
-   食ったままです。`qworkdir --gc` (§4.8) を回すと cwd 配下を再帰的に掃除できます。
+   食ったままです。alive な wrapper は **自分の親ディレクトリ内の sibling だけ** は
+   バックグラウンドで自動的に掃除するので、同じ場所で `qsub` を回し続けている限り
+   stale はじわじわ消えていきます (§3 参照, opt-out は `TREN_AUTOGC=0`)。
+   別ディレクトリに散らばった stale もまとめて掃除したいときは `qworkdir --gc` (§4.8) を
+   回すと cwd 配下を再帰的に処理できます。
 
 ---
 
