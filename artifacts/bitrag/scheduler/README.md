@@ -1,0 +1,256 @@
+# tren — PWD-local sparse binary-tree job scheduler
+
+`tren` は **常駐デーモンを持たない** ジョブスケジューラです。
+旧 `bitrag-sched` (`scheduler.sock` 前提) は完全に過去のもので、
+このバージョンは
+
+- カレント作業ディレクトリ (PWD) の真下に `.tren-<uuid>/` を作る
+- そこに **UDP 待ち受けの wrapper プロセス** が貼り付く
+- すべてのジョブは **bit_addr** という二進ヒープアドレスで識別する
+
+という構成になっています。
+このドキュメントは「動かす側が事故らないための最小限のリファレンス」です。
+
+> ⚠️ ルートに残っている `scheduler.sock` / `scheduler.serial` は旧アーキテクチャの遺物で、新 `tren` は触りません。
+
+---
+
+## 1. 環境の用意
+
+```bash
+# 一度だけ
+cd artifacts/bitrag/scheduler
+cargo build --release          # target/release/ に q* と tren-wrapper ができる
+
+# 毎セッション (PATH に target/release/ を通す)
+source $TREN/env.sh             # $TREN を未設定でも env.sh が自己解決する
+# あるいは:
+source artifacts/bitrag/scheduler/env.sh
+```
+
+`env.sh` がやること:
+
+1. `$TREN` を `scheduler/` の絶対パスに設定
+2. `$TREN/target/release` を `$PATH` に追加 → `qsub` などをフルパスなしで呼べる
+
+それだけです。wrapper は自動終了などはせず、`SIGTERM` / `QUIT` (UDP) を受けるまで居座ります。
+
+`source` 以後はどのディレクトリでも
+
+```bash
+cd /path/to/some/workspace
+qsub echo hello                 # ここで初回なら .tren-<uuid>/ が自動生成される
+```
+
+のように使えます。**wrapper は `qsub` 等の初回呼び出しで自動起動** されるので、明示的に `tren-wrapper` を立てる必要はありません。
+
+---
+
+## 2. bit_addr アドレス体系
+
+ノードは「(疎な) 二分木の二進ヒープ ID」です。
+ID を 2 進数の文字列で書いたものが `bit_addr` で、ディレクトリ名にも使われます。
+
+```
+                       1                ← root (bit_addr "1", id 1)
+                      / \
+                    /     \
+                  10       11           ← row 1  (id 2, 3)
+                 /  \     /  \
+               100  101 110  111        ← row 2  (id 4..7)
+```
+
+| 関係                          | 計算式                          |
+|-------------------------------|--------------------------------|
+| root                          | `bit_addr = "1"`,  `id = 1`     |
+| 左の子 (parent → child)       | `child_id = parent_id << 1`     |
+| 右の子                        | `child_id = parent_id << 1 \| 1`|
+| 親                            | `parent_id = id >> 1`           |
+| 兄弟                          | `sibling_id = id ^ 1`           |
+| depth (root を 0 とする)      | `63 - id.leading_zeros()`       |
+
+要するに **bit_addr の文字列に `0` を足すと左の子、`1` を足すと右の子** になります。
+
+ID の割り当ては BFS 順 (`SUBMIT` の到着順):
+n 回目の `qsub` には `id = n` が振られるので、root → row 1 → row 2 …
+の順にノードがじわじわ埋まっていきます。
+
+---
+
+## 3. `.tren-<uuid>/` のファイル配置
+
+`qsub` を初めて呼んだディレクトリ (の near-by) に下記レイアウトが作られます。
+
+```
+.tren-<uuid>/
+├── port                    UDP wrapper の listen ポート (テキスト)
+├── pid                     wrapper プロセスの PID    (テキスト)
+├── seq                     次に発行する ID (テキスト, atomic に増える)
+└── tree/
+    └── <bit_addr>/         ノードごとのディレクトリ (例: 1, 10, 11, 100…)
+        ├── cmd             ノードが実行するコマンド文字列 (1 行)
+        ├── state           WAITING / PENDING / RUNNING / DONE(<n>) / FAILED(<msg>)
+        ├── pid             RUNNING 中の子プロセス PID
+        ├── log             stdout + stderr をマージしたログ
+        ├── exit_code       DONE のときのみ書かれる (FAILED では作られない)
+        └── deps            空白区切りの依存 bit_addr 群 (依存なしのときは無し)
+```
+
+注意点:
+
+- `find_workdir()` は **cwd から `/` まで** さかのぼって `.tren-*/port` を探します。
+  サブディレクトリで `qsub` しても上に既存があればそっちにぶら下がります。
+- `pid` が指す wrapper プロセスが死んでいる workdir は **stale** とみなされ、
+  次の `qsub` で削除 → 再作成されます。
+- 旧 `scheduler.sock` / `scheduler.serial` は **使われません**。
+  消しても tren の挙動には一切影響しません。
+
+---
+
+## 4. コマンド一覧と最小例
+
+すべてのコマンドは `source $TREN/env.sh` 後に PATH 上にあります。
+依存ジョブの記法 `--after <addr> ...` と区切り `--` は qsub / qmap で共通です。
+
+### 4.1 `qsub` — 1 ジョブ submit
+
+```bash
+# 単純ジョブ
+qsub echo hello                      # → "1"  (新 root として ID 1 が振られた)
+
+# 依存ジョブ (1 が終わってから 2 を実行)
+A=$(qsub sleep 1)                    # 例: "1"
+B=$(qsub --after $A -- sleep 1)      # 例: "10"  (1 の左の子として allocate)
+
+# owner タグを付ける (TREN_OWNER 環境変数として子プロセスに渡る)
+qsub --owner alice -- ./worker.sh
+```
+
+stdout には `bit_addr` だけ、stderr に補助ログが出ます。
+スクリプトでは `ADDR=$(qsub ...)` で受けるのが定石。
+
+### 4.2 `qbind` — gather (複数依存をまとめて 1 ジョブ)
+
+```bash
+A=$(qsub make stage1.a)
+B=$(qsub make stage1.b)
+C=$(qbind $A $B -- make stage2)      # A と B の両方が DONE してから実行
+```
+
+### 4.3 `qmap` — scatter (1 テンプレートを複数アイテムに展開)
+
+```bash
+# items はファイル / コロン区切り / 単独文字列のいずれか
+qmap a:b:c 'echo {}'                 # 3 ジョブ submit, stdout に bit_addr 群
+qmap items.txt 'process {} > out/{}.log'
+qmap --after 1 -- a:b 'echo after-root {}'
+```
+
+`{}` がアイテム文字列に置換されます。
+
+### 4.4 `qwait` — 終了待ち (購読 + フォールバックポーリング)
+
+```bash
+qwait $A                             # A が DONE/FAILED になるまでブロック
+qwait $A $B $C                       # 全部終わるまで待つ (AND)
+qwait --any $A $B $C                 # どれか 1 つでも終わったら抜ける (OR)
+```
+
+終了コード:
+
+| exit | 意味 |
+|------|------|
+| `0`  | 全て (または `--any` で どれか 1 つ) が `DONE(0)` |
+| `1`  | 1 つでも `DONE(N>0)` または `FAILED` を含む |
+
+UDP `SUB` で wrapper にイベント購読し、500ms 毎にファイル状態でフォールバック確認します。
+
+### 4.5 `qstat` — ツリー全体の状態表示
+
+```bash
+$ qstat
+workdir: /tmp/demo/.tren-1a2b3c4d5e6f7080
+port:    52731
+
+BIT_ADDR   DPTH STATE          PID          CMD
+------------------------------------------------------------------------------
+1             0 DONE(0)        12345        sleep 1
+10            1 RUNNING        12678        make stage2
+11            1 WAITING                     echo deferred
+```
+
+BFS 順 (= bit_addr を ID にしたときの数値順) で並びます。
+
+### 4.6 `qdel` — ジョブを kill
+
+```bash
+qdel 10                              # 1 ノード
+qdel 10 11 100                       # 複数 OK
+```
+
+wrapper に `KILL <addr>` を投げます。RUNNING なら子プロセスを kill し
+(`std::process::Child::kill()` ＝ Unix では SIGKILL。フォールバックの pid 経由
+パスのみ SIGTERM)、state を `FAILED(killed)` に遷移させます。
+
+### 4.7 `qlog` — マージされた stdout/stderr を表示
+
+```bash
+qlog 10                              # tree/10/log をそのまま print
+```
+
+### 4.8 `qworkdir` — ディレクトリ位置を吐く
+
+```bash
+qworkdir                             # → /…/.tren-<uuid>
+qworkdir 10                          # → /…/.tren-<uuid>/tree/10
+```
+
+`cd "$(qworkdir 10)"` して `cat state cmd log` する用途を想定しています。
+
+---
+
+## 5. オプション系コマンド
+
+タスクの主目的 (qsub/qstat/qwait のドキュメント化) からは外れますが、
+バイナリは PATH に居るので参考までに:
+
+- `qrun` — `qsub` + `qwait` + マーカーファイル書き込みを 1 コマンドで。
+  `qrun --parallel cmd1 ::: cmd2 ::: cmd3` で複数 submit + AND 待ち。
+- `qwait-mark` — `qwait` 結果を `processed` ファイルに `1` / `-1` で追記。
+- `qclone --depth N` — `:` (no-op) ジョブで深さ `N` の二分木を **形だけ**
+  事前確保し、葉の bit_addr 一覧を stdout に並べる。
+  旧 daemon-era で「サブスケジューラを fork する」用途だったコマンドの後方互換ポート。
+- `qowner {create,list,drop,kill}` — 旧 owner registry の名残り。
+  新 arch では owner はただの `TREN_OWNER` env tag なので、ほぼ no-op。
+
+---
+
+## 6. ありがちな落とし穴
+
+1. **「PWD ローカル」だと忘れる**:
+   別ディレクトリで `qsub` するとそっちで wrapper が新しく立ちます。
+   既存ツリーを操作したいなら `cd "$(qworkdir)/.." `(workdir の親) で動かしてください。
+2. **`qwait` が即 exit 1**: 既に `FAILED` または `DONE(N>0)` のノードを待つと
+   初回ポーリングで条件成立 → exit 1 します。状態は `qstat` で先に確認を。
+3. **`bit_addr` は 2 進文字列**: `qdel 2` ではなく `qdel 10` です (id 2 = bit_addr "10")。
+4. **wrapper は自然死しない**: `SIGTERM` か UDP `QUIT` を送らない限り wrapper は
+   居座ります。同じディレクトリで使い終わったら `kill "$(cat .tren-*/pid)"` か、
+   ディレクトリごと消す前に `udp_request` で `QUIT` を送ってください。
+
+---
+
+## 7. プロトコル概要 (拡張する人向け)
+
+wrapper は localhost UDP に対し以下の line-oriented リクエストを受け付けます。
+詳細は `src/bin/tren_wrapper.rs` 冒頭のコメントを参照。
+
+```
+SUBMIT\n<deps>\n<cmd>\n        → "OK <bit_addr>" または "ERR ..."
+KILL <bit_addr>                → "OK killed"     または "ERR ..."
+SUB <bit_addr_or_*> <port>     → "OK subscribed"  (state 変化を UDP push)
+UNSUB <port>                   → "OK unsubscribed"
+QUIT                           → "OK" 後に shutdown
+```
+
+state push は購読側に `STATE <bit_addr> <state_label>\n` で届きます。
+ライブラリ側 API (`tren::*`) は `src/lib.rs` を参照。

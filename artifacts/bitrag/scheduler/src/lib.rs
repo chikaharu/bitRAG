@@ -1,26 +1,36 @@
 //! tren — PWD-local sparse-binary-tree job scheduler core library.
 //!
+//! See `README.md` (next to this crate's Cargo.toml) for an end-user guide
+//! covering `source $TREN/env.sh`, `qsub` / `qbind` / `qmap` / `qwait` /
+//! `qstat` / `qdel` / `qlog` / `qworkdir`, the bit_addr scheme, and the
+//! on-disk layout summarised below.
+//!
 //! Layout in each working directory:
 //!
 //!   .tren-<uuid>/
-//!     ├── port              UDP port the wrapper listens on
-//!     ├── pid               wrapper PID
+//!     ├── port              UDP port the wrapper listens on (text)
+//!     ├── pid               wrapper PID                     (text)
 //!     ├── seq               next sequence number to allocate (text)
 //!     └── tree/
-//!         └── <bit_addr>/   directory per node; bit_addr is binary heap
-//!                           representation of the node ID (root="1",
-//!                           left of root="10", right="11", ...)
+//!         └── <bit_addr>/   directory per node; bit_addr is the binary
+//!                           heap representation of the node ID
+//!                           (root="1", left of root="10", right="11", …)
 //!             ├── cmd       command string
-//!             ├── state     WAITING / PENDING / RUNNING / DONE / FAILED
-//!             ├── pid       running subprocess PID
+//!             ├── state     WAITING | PENDING | RUNNING |
+//!                           DONE(<exit>) | FAILED(<msg>)
+//!             ├── pid       running subprocess PID (only while RUNNING)
 //!             ├── log       merged stdout/stderr
-//!             ├── exit_code numeric exit code (only when DONE/FAILED)
-//!             └── deps      space-separated bit_addr deps (optional)
+//!             ├── exit_code numeric exit code (DONE only; not written
+//!                           on FAILED)
+//!             └── deps      space-separated bit_addr deps (omitted when
+//!                           no deps were given)
 //!
 //! Node ID convention (binary-heap style):
 //!   id 1 = root (bit_addr "1")
-//!   left  child of id k  = 2k   (bit_addr suffixed with "0")
-//!   right child of id k  = 2k+1 (bit_addr suffixed with "1")
+//!   left  child of id k  = 2k     (bit_addr suffixed with "0")
+//!   right child of id k  = 2k + 1 (bit_addr suffixed with "1")
+//!   parent  of id k      = k >> 1
+//!   sibling of id k      = k ^ 1
 //!   depth(id) = 63 - id.leading_zeros()  (root depth 0)
 //!   path(id)  = id ^ (1 << depth(id))    (path bits from root)
 //!
