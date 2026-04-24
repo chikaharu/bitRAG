@@ -1,0 +1,13 @@
+[package]
+name = "experiment-216-discrete-gd-rustc"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "e216-disc-gd"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
