@@ -196,9 +196,29 @@ bitRAG プロジェクトの「ジョブスケジューラ周辺」で 2026-04-2
 | #12  | PENDING (BLOCKED BY CONCURRENCY_LIMIT) | #8  | `qstat` に「直近で auto-gc が掃除した workdir」を表示する。掃除が裏で起きたことが見えない問題への対処。 |
 | #13  | PENDING (同上) | #8  | wrapper が **異常終了経路** (panic / `SIGKILL` 直前) でも自分の workdir を確実に消す。`SIGTERM` パスは既に消すが、それ以外の出口を網羅。 |
 | #14  | PENDING (同上) | #11 | 旧 `artifacts/bitrag/scheduler/` を削除 or `~/UTILITY/tren/` への薄いシム化。重複保守の解消。 |
-| #15  | PENDING (同上) | #11 | 存在しない `bitrag-sched` バイナリを呼んで毎起動失敗している workflow を削除 or `tren-wrapper` 直叩きに差し替え。 |
+| #15  | MERGED | #11 | 存在しない `bitrag-sched` バイナリを呼んで毎起動失敗している workflow を削除。`bitrag-sched: Job Scheduler` workflow は既に削除済みであることをワークフロー一覧で確認・クローズ。 |
 | #16  | PROPOSED  | #9  | `qmap` / `qbind` / `qclone` も `qsub` 同様にデフォルトでブロックさせる。`qsub` だけ blocking で他が non-blocking という非対称を解消。 |
 | #17  | PROPOSED  | #9  | `[qsub] exit=N` の N を **本物の終了コード** にする (今は DONE(N>0) も FAILED も 1 に潰している)。SIGKILL/SIGINT 等のシグナル要因も区別する。 |
+
+---
+
+## #15 — 死んでいた bitrag-sched workflow の削除確認  〔MERGED〕
+
+- **観測**: Task #11 完了時点で `~/UTILITY/tren/` への移設と同時に旧 workflow 定義が除去されていた。
+  `.replit` の `[workflows]` セクションには **エントリがゼロ**（内容は `[workflows]` の見出し行のみ）。
+  ワークフロー一覧で確認した現存 workflow:
+  ```
+  artifacts/api-server: API Server
+  artifacts/bitrag-operators: web
+  artifacts/bitrag: web
+  artifacts/cerebras-chat: web
+  artifacts/mockup-sandbox: Component Preview Server
+  ```
+  `bitrag-sched: Job Scheduler` は一覧に存在しない。
+- **思考**: 存在しないバイナリ `artifacts/bitrag/scheduler/target/release/bitrag-sched`
+  を起動しようとする設定は既に除去済み。コード変更は不要。
+- **決定**: 現状を証跡として記録しクローズ。
+- **成果**: workflow クラッシュループが解消済みであることを確認。
 
 ---
 
