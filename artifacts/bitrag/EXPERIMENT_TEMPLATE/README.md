@@ -228,10 +228,10 @@ qwait-mark "$ID1" "$ID2" /tmp/my_marker
 
 ```bash
 # artifacts/bitrag/ 以下を全スキャン（終了コード 0 = pass、1 = fail）
-artifacts/bitrag/scheduler/lint-poll.sh
+"$TREN/lint-poll.sh"               # source ~/UTILITY/tren/env.sh で $TREN がセット済み
 
 # 特定実験ディレクトリのみスキャン
-artifacts/bitrag/scheduler/lint-poll.sh artifacts/bitrag/experiment-XXX
+"$TREN/lint-poll.sh" artifacts/bitrag/experiment-XXX
 ```
 
 | チェック項目 | 対応 |

@@ -1,22 +1,36 @@
 #!/usr/bin/env bash
-# tren toolchain PATH setup
+# scheduler/env.sh — シム (本体は ~/UTILITY/tren/env.sh)
 #
-# Usage:
-#   source $TREN/env.sh
+# このファイルは過去の互換のために残されています。実体は
+# ~/UTILITY/tren/env.sh に切り出されました。新しいスクリプトは
+#   source ~/UTILITY/tren/env.sh
+# を直接 source してください。
 #
-# Or, when sourcing by relative path, the script self-locates and exports
-# `$TREN` as the absolute path to this directory (which holds the binaries
-# under `target/release/`).
+# Usage (互換):
+#   source artifacts/bitrag/scheduler/env.sh
 #
-# After sourcing: qsub / qstat / qwait / qdel / qbind / qmap / qlog /
-# qworkdir / qowner / qclone / qwait-mark / qrun become callable without a
-# full path.
+# 効果: ~/UTILITY/tren/env.sh を source して以下を export する
+#   - $TREN  : ~/UTILITY/tren  (本体ディレクトリの絶対パス)
+#   - $PATH  : $TREN/target/release を先頭に追加
+#                → qsub / qstat / qwait / qrun / qmap / qbind / qclone /
+#                  qowner / qworkdir / qlog / qwait-mark / qdel /
+#                  tren-wrapper がフルパス無しで使える
 #
-# tren is PWD-local: there is no central daemon. The first `qsub` invoked
-# in a working directory auto-spawns a wrapper process that creates a
-# `.tren-<uuid>/` directory beside it.
+# tren は PWD-local: 中央デーモンは無く、最初の qsub が cwd 配下に
+# .tren-<uuid>/ を自動生成します (詳細は ~/UTILITY/tren/README.md)。
 
-_TREN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export TREN="$_TREN_DIR"
-export PATH="$_TREN_DIR/target/release:$PATH"
-unset _TREN_DIR
+_TREN_CANONICAL="${TREN_HOME:-$HOME/UTILITY/tren}"
+
+if [ ! -f "$_TREN_CANONICAL/env.sh" ]; then
+    echo "[scheduler/env.sh] ERROR: $_TREN_CANONICAL/env.sh が見つかりません。" >&2
+    echo "[scheduler/env.sh]   1) git clone (または既存の) ~/UTILITY/tren を用意" >&2
+    echo "[scheduler/env.sh]   2) cd ~/UTILITY/tren && cargo build --release" >&2
+    echo "[scheduler/env.sh]   3) もう一度 source artifacts/bitrag/scheduler/env.sh" >&2
+    echo "[scheduler/env.sh] あるいは TREN_HOME=<path> を指定してください。" >&2
+    unset _TREN_CANONICAL
+    return 1 2>/dev/null || exit 1
+fi
+
+# shellcheck disable=SC1090
+source "$_TREN_CANONICAL/env.sh"
+unset _TREN_CANONICAL

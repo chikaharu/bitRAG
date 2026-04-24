@@ -2,11 +2,16 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# env.sh を source することで qrun / qsub / qstat / qlog / qwait / qwait-mark が
-# フルパスなしで使えるようになる。
-SCHEDULER_DIR="$(cd "../scheduler" && pwd)"
-# shellcheck source=../scheduler/env.sh
-source "$SCHEDULER_DIR/env.sh"
+# tren scheduler の env.sh を source することで qrun / qsub / qstat / qlog /
+# qwait / qwait-mark がフルパスなしで使えるようになる。
+#
+# 本体は ~/UTILITY/tren/ (independent crate, version 0.2.0+)。
+# artifacts/bitrag/scheduler/env.sh は本体への薄いシムなので、どちらを
+# source しても結果は同じ ($TREN と $PATH が ~/UTILITY/tren/target/release
+# にセットされる)。
+#
+# shellcheck source=/dev/null
+source "${TREN_HOME:-$HOME/UTILITY/tren}/env.sh"
 
 # ------------------------------------------------------------
 # ビルド

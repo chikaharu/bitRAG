@@ -176,13 +176,25 @@ gram コーパスから語彙・df（文書頻度）・IDF² 重み・bin 量子
 
 ---
 
-## 2. bitrag-sched
+## 2. tren scheduler (旧称 bitrag-sched)
 
-**場所**: `artifacts/bitrag/scheduler/`
+**本体場所**: `~/UTILITY/tren/` (independent crate, version 0.2.0+)
+**互換シム**: `artifacts/bitrag/scheduler/` (README + env.sh のみ。src/ や生成バイナリは削除済み)
 
-Unix ドメインソケットベースのジョブキュースケジューラ。Rust で実装されており、並列実験・バッチ処理を管理するための CLI クライアント群を提供する。デーモンは `./start.sh` で起動する。
+PWD-local の job scheduler。中央デーモンは持たず、最初の `qsub` 呼び出し時に
+cwd 配下に `.tren-<uuid>/` を作って UDP listen の wrapper プロセスが貼り付く。
+Rust で実装されており、並列実験・バッチ処理を管理するための CLI クライアント群を提供する。
 
-**デーモン**: `artifacts/bitrag/scheduler/src/bin/daemon.rs`
+**有効化**: `source ~/UTILITY/tren/env.sh` (または互換シム
+`source artifacts/bitrag/scheduler/env.sh`)。`$TREN` と `$PATH` がセットされ
+`qsub` などをフルパス無しで呼べる。
+
+**wrapper 本体**: `~/UTILITY/tren/src/bin/tren_wrapper.rs`
+
+> **NOTE**: 以下のサブセクションのファイルパスは `artifacts/bitrag/scheduler/`
+> 接頭辞のものが残っているが、実体は `~/UTILITY/tren/` 以下の同じ相対パスに
+> ある (drift 解消のため旧コピーを削除済み)。バイナリの呼び出しは PATH 経由
+> なので場所を意識する必要はない。
 
 ---
 
