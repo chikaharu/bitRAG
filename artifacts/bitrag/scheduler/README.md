@@ -100,8 +100,12 @@ n 回目の `qsub` には `id = n` が振られるので、root → row 1 → ro
 
 - `find_workdir()` は **cwd から `/` まで** さかのぼって `.tren-*/port` を探します。
   サブディレクトリで `qsub` しても上に既存があればそっちにぶら下がります。
+- 同じ階層に複数の `.tren-*` が並んでいる場合は **alive な wrapper を持つ方を優先** します。
+  どこにも alive がなければ最初に見つけた stale を返し、`ensure_workdir()` がそれを掃除して
+  立て直します。
 - `pid` が指す wrapper プロセスが死んでいる workdir は **stale** とみなされ、
-  次の `qsub` で削除 → 再作成されます。
+  次の `qsub` で削除 → 再作成されます。明示的に掃除したいときは `qworkdir --gc` を使います
+  (§4.8 参照)。
 - 旧 `scheduler.sock` / `scheduler.serial` は **使われません**。
   消しても tren の挙動には一切影響しません。
 
@@ -198,14 +202,21 @@ wrapper に `KILL <addr>` を投げます。RUNNING なら子プロセスを kil
 qlog 10                              # tree/10/log をそのまま print
 ```
 
-### 4.8 `qworkdir` — ディレクトリ位置を吐く
+### 4.8 `qworkdir` — ディレクトリ位置を吐く / stale 掃除
 
 ```bash
 qworkdir                             # → /…/.tren-<uuid>
 qworkdir 10                          # → /…/.tren-<uuid>/tree/10
+qworkdir --gc                        # cwd 配下の stale な .tren-<uuid>/ を一括削除
+qworkdir --gc -n                     # dry-run (削除候補だけを表示)
 ```
 
 `cd "$(qworkdir 10)"` して `cat state cmd log` する用途を想定しています。
+
+`--gc` は cwd を再帰的に下って `.tren-*` を探し、`pid` が指す wrapper プロセスが
+すでに死んでいるものだけを `rm -rf` 相当で消します。alive な workdir はそのまま残ります
+(出力に `alive : <path>` として列挙されます)。`.git` などの隠しディレクトリ配下には潜らないので、
+リポジトリ内で雑に走らせても安全です。
 
 ---
 
@@ -236,6 +247,10 @@ qworkdir 10                          # → /…/.tren-<uuid>/tree/10
 4. **wrapper は自然死しない**: `SIGTERM` か UDP `QUIT` を送らない限り wrapper は
    居座ります。同じディレクトリで使い終わったら `kill "$(cat .tren-*/pid)"` か、
    ディレクトリごと消す前に `udp_request` で `QUIT` を送ってください。
+5. **強制終了後に残る stale な `.tren-*`**: 死んだ wrapper の workdir はディスクに
+   残り続けます。`find_workdir()` は同じ階層に alive な workdir があればそちらを
+   優先するので「stale が新しい submit を吸い込む」事故は起きませんが、ディスクは
+   食ったままです。`qworkdir --gc` (§4.8) を回すと cwd 配下を再帰的に掃除できます。
 
 ---
 

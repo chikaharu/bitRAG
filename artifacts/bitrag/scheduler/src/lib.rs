@@ -97,25 +97,47 @@ pub fn fresh_token() -> String {
 // ─── Workdir discovery ─────────────────────────────────────────────────────
 
 /// Search for `.tren-<uuid>/` starting at `start` and walking up to `/`.
-/// Returns the full path on the first match, or `None` if none found.
+///
+/// Returns the full path of the first **alive** workdir found while walking
+/// upward (i.e. one whose recorded wrapper PID is still running). If no
+/// alive workdir exists anywhere on the upward path, the *first* stale
+/// workdir encountered is returned instead — `ensure_workdir()` then takes
+/// care of reclaiming it before respawning. Returns `None` only when
+/// nothing matching `.tren-*/port` exists at all.
+///
+/// Preferring alive workdirs prevents the historical pitfall where a stale
+/// `.tren-*` shadows a newer alive sibling in the same directory and
+/// causes `qsub` to keep redirecting requests to a dead wrapper.
 pub fn find_workdir(start: &Path) -> Option<PathBuf> {
+    let mut stale_fallback: Option<PathBuf> = None;
     let mut cur: Option<&Path> = Some(start);
     while let Some(dir) = cur {
         if let Ok(rd) = fs::read_dir(dir) {
+            let mut alive_at_level: Option<PathBuf> = None;
+            let mut stale_at_level: Option<PathBuf> = None;
             for ent in rd.flatten() {
                 let name = ent.file_name();
                 let s = name.to_string_lossy();
-                if s.starts_with(WORKDIR_PREFIX) {
-                    let p = ent.path();
-                    if p.is_dir() && p.join("port").is_file() {
-                        return Some(p);
-                    }
+                if !s.starts_with(WORKDIR_PREFIX) { continue; }
+                let p = ent.path();
+                if !(p.is_dir() && p.join("port").is_file()) { continue; }
+                if wrapper_alive(&p) {
+                    alive_at_level = Some(p);
+                    break;
+                } else if stale_at_level.is_none() {
+                    stale_at_level = Some(p);
                 }
+            }
+            if let Some(p) = alive_at_level {
+                return Some(p);
+            }
+            if stale_fallback.is_none() {
+                stale_fallback = stale_at_level;
             }
         }
         cur = dir.parent();
     }
-    None
+    stale_fallback
 }
 
 /// Read the wrapper UDP port from a `.tren-<uuid>/` directory.
