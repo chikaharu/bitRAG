@@ -1,14 +1,18 @@
 [package]
-name = "bitrag-scheduler"
+name = "tren"
 version = "0.1.0"
 edition = "2021"
+
+[lib]
+name = "tren"
+path = "src/lib.rs"
 
 [dependencies]
 libc = "0.2"
 
 [[bin]]
-name = "bitrag-sched"
-path = "src/bin/daemon.rs"
+name = "tren-wrapper"
+path = "src/bin/tren_wrapper.rs"
 
 [[bin]]
 name = "qsub"
@@ -53,6 +57,10 @@ path = "src/bin/qwait_mark.rs"
 [[bin]]
 name = "qrun"
 path = "src/bin/qrun.rs"
+
+[[bin]]
+name = "qdel"
+path = "src/bin/qdel.rs"
 
 [[bin]]
 name = "bench_idtree"

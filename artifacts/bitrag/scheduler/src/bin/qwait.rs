@@ -1,109 +1,112 @@
-// qwait: 指定ジョブの完了まで 300ms ポーリングで待機
-//
-// 使い方:
-//   qwait <id1> [id2 ...]          ← 全ジョブ完了で exit 0
-//   qwait --any <id1> [id2 ...]   ← いずれか1つ完了で exit 0
-//
-// SCHED_SOCKET 環境変数で接続先ソケットを上書き可能
+//! qwait — wait until specified node(s) finish, via UDP subscription
+//! (with file-poll fallback).
+//!
+//! Usage:
+//!   qwait <addr> [<addr>...]
+//!   qwait --any <addr> [<addr>...]
+//!
+//! Exit codes:
+//!   0 — all (or any, with --any) target nodes ended in DONE(0)
+//!   1 — at least one target ended in DONE(N>0) or FAILED
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
-use std::thread;
+use std::collections::HashSet;
+use std::net::UdpSocket;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-const DEFAULT_SOCKET_PATH: &str =
-    "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
-const POLL_MS: u64 = 300;
-
-fn effective_socket_path() -> String {
-    std::env::var("SCHED_SOCKET").unwrap_or_else(|_| DEFAULT_SOCKET_PATH.to_string())
-}
-
-fn fetch_status() -> Vec<(u64, String)> {
-    let mut stream = match UnixStream::connect(effective_socket_path()) {
-        Ok(s) => s,
-        Err(_) => return vec![],
-    };
-    let _ = writeln!(stream, "STATUS");
-    let reader = BufReader::new(stream);
-    let mut jobs = Vec::new();
-    for line in reader.lines() {
-        let l = match line { Ok(l) => l, Err(_) => break };
-        let t = l.trim();
-        if t == "." || t.starts_with('(') { break; }
-        let mut parts = t.splitn(3, "  ").filter(|s| !s.trim().is_empty());
-        let id_s  = parts.next().unwrap_or("").trim().to_string();
-        let state = parts.next().unwrap_or("").trim().to_string();
-        if let Ok(id) = id_s.parse::<u64>() {
-            jobs.push((id, state));
-        }
-    }
-    jobs
-}
-
-fn is_finished(state: &str) -> bool {
-    state.starts_with("DONE") || state.starts_with("FAILED")
-}
-
-/// DONE(0) 以外は失敗とみなす（DONE(N>0) / FAILED(...)）
-fn is_failed_state(state: &str) -> bool {
-    state.starts_with("FAILED") || (state.starts_with("DONE(") && state != "DONE(0)")
-}
+use tren::{find_workdir, read_port, read_state, NodeState};
 
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if raw.is_empty() {
-        eprintln!("使い方: qwait [--any] <id1> [id2 ...]");
-        eprintln!("  実験スクリプトでは qwait-mark の利用を推奨:");
-        eprintln!("    qwait-mark <id1> [id2 ...] [marker_path]   (./processed に 1/-1 を追記)");
-        std::process::exit(1);
+        eprintln!("usage: qwait [--any] <addr> [<addr>...]");
+        std::process::exit(2);
     }
-
     let any_mode = raw[0] == "--any";
-    let id_strs: Vec<&str> = if any_mode { raw[1..].iter().map(|s| s.as_str()).collect() }
-                             else         { raw.iter().map(|s| s.as_str()).collect() };
+    let targets: Vec<String> = if any_mode { raw[1..].to_vec() } else { raw.clone() };
+    if targets.is_empty() { eprintln!("qwait: no targets"); std::process::exit(2); }
 
-    let target_ids: Vec<u64> = id_strs.iter()
-        .filter_map(|s| s.parse().ok())
-        .collect();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/tmp"));
+    let workdir = match find_workdir(&cwd) {
+        Some(p) => p,
+        None    => { eprintln!("qwait: no .tren-<uuid>/ found"); std::process::exit(1); }
+    };
+    let port = match read_port(&workdir) {
+        Ok(p)  => p,
+        Err(e) => { eprintln!("qwait: read port: {}", e); std::process::exit(1); }
+    };
 
-    if target_ids.is_empty() {
-        eprintln!("エラー: 有効な JOB ID がありません");
-        std::process::exit(1);
+    // Bind our own UDP port and subscribe.
+    let sock = match UdpSocket::bind("127.0.0.1:0") {
+        Ok(s)  => s,
+        Err(e) => { eprintln!("qwait: bind: {}", e); std::process::exit(1); }
+    };
+    sock.set_read_timeout(Some(Duration::from_millis(500))).ok();
+    let my_port = sock.local_addr().unwrap().port();
+    for t in &targets {
+        let req = format!("SUB {} {}\n", t, my_port);
+        let _ = sock.send_to(req.as_bytes(), ("127.0.0.1", port));
     }
-
-    let mode_str = if any_mode { "--any" } else { "--all" };
-    println!("[qwait] 待機中 {} {:?}  ({}ms ポーリング)", mode_str, target_ids, POLL_MS);
 
     let start = Instant::now();
-    loop {
-        let jobs = fetch_status();
-        let mut done_count = 0;
-        let mut any_failed = false;
+    let mut done: HashSet<String> = HashSet::new();
+    let mut failed_any = false;
 
-        for &tid in &target_ids {
-            if let Some((_, state)) = jobs.iter().find(|(id, _)| *id == tid) {
-                if is_finished(state) {
-                    done_count += 1;
-                    if is_failed_state(state) { any_failed = true; }
-                    print!("  JOB {:04}: {}", tid, state);
-                } else {
-                    print!("  JOB {:04}: {}", tid, state);
+    // Initial state poll (covers nodes that already finished).
+    for t in &targets {
+        let s = read_state(&workdir, t);
+        if s.is_finished() {
+            done.insert(t.clone());
+            if !s.is_success() { failed_any = true; }
+        }
+    }
+
+    let mut buf = vec![0u8; 8 * 1024];
+    let condition_met = |done: &HashSet<String>| {
+        if any_mode { !done.is_empty() } else { done.len() == targets.len() }
+    };
+
+    while !condition_met(&done) {
+        match sock.recv_from(&mut buf) {
+            Ok((n, _)) => {
+                let msg = String::from_utf8_lossy(&buf[..n]).into_owned();
+                for line in msg.lines() {
+                    if let Some(rest) = line.strip_prefix("STATE ") {
+                        let mut it = rest.splitn(2, ' ');
+                        let addr  = it.next().unwrap_or("").to_string();
+                        let state_s = it.next().unwrap_or("");
+                        if !targets.contains(&addr) { continue; }
+                        let s = NodeState::parse(state_s);
+                        if s.is_finished() {
+                            done.insert(addr);
+                            if !s.is_success() { failed_any = true; }
+                        }
+                    }
                 }
-            } else {
-                print!("  JOB {:04}: (not found)", tid);
+            }
+            Err(_) => {
+                // Timeout — re-poll filesystem in case we missed events.
+                for t in &targets {
+                    if done.contains(t) { continue; }
+                    let s = read_state(&workdir, t);
+                    if s.is_finished() {
+                        done.insert(t.clone());
+                        if !s.is_success() { failed_any = true; }
+                    }
+                }
             }
         }
+        // Periodic progress line.
         let elapsed = start.elapsed().as_secs();
-        println!("  [{:>4}s]", elapsed);
-
-        let done = if any_mode { done_count >= 1 } else { done_count == target_ids.len() };
-        if done {
-            let status = if any_failed { 1 } else { 0 };
-            println!("[qwait] 完了 ({}s)  exit={}", elapsed, status);
-            std::process::exit(status);
+        if elapsed > 0 && elapsed % 10 == 0 {
+            eprintln!("[qwait] {}/{} done at {}s", done.len(), targets.len(), elapsed);
         }
-
-        thread::sleep(Duration::from_millis(POLL_MS));
     }
+
+    let _ = sock.send_to(format!("UNSUB {}\n", my_port).as_bytes(),
+                         ("127.0.0.1", port));
+
+    let exit = if failed_any { 1 } else { 0 };
+    eprintln!("[qwait] complete in {}s  exit={}", start.elapsed().as_secs(), exit);
+    std::process::exit(exit);
 }

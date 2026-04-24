@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
-# スケジューラ PATH セットアップヘルパー
+# tren toolchain PATH setup
 #
-# 使い方: 実験スクリプトの先頭で source するだけ
+# Usage:
+#   source $TREN/env.sh
 #
-#   SCHEDULER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../scheduler" && pwd)"
-#   source "$SCHEDULER_DIR/env.sh"
+# Or, when sourcing by relative path, the script self-locates and exports
+# `$TREN` as the absolute path to this directory (which holds the binaries
+# under `target/release/`).
 #
-# または、このファイルへの相対パスを直接 source してもよい:
+# After sourcing: qsub / qstat / qwait / qdel / qbind / qmap / qlog /
+# qworkdir / qowner / qclone / qwait-mark / qrun become callable without a
+# full path.
 #
-#   source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scheduler/env.sh"
-#
-# source 後は qrun / qsub / qstat / qlog / qwait / qwait-mark が
-# フルパスなしで呼び出せる。
+# tren is PWD-local: there is no central daemon. The first `qsub` invoked
+# in a working directory auto-spawns a wrapper process that creates a
+# `.tren-<uuid>/` directory beside it.
 
-_SCHED_ENV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export SCHEDULER_DIR="$_SCHED_ENV_DIR"
-export PATH="$_SCHED_ENV_DIR/target/release:$PATH"
-unset _SCHED_ENV_DIR
+_TREN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export TREN="$_TREN_DIR"
+export PATH="$_TREN_DIR/target/release:$PATH"
+unset _TREN_DIR

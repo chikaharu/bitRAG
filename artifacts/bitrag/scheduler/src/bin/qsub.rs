@@ -1,67 +1,83 @@
-// qsub: ジョブ投入クライアント
-//
-// 使い方:
-//   qsub "node artifacts/bitrag/experiment-49/ensemble23.mjs"
-//   qsub bash -c "cd /some/dir && node foo.mjs"
-//   qsub --after 1 2 node foo.mjs           ← ジョブ1,2完了後に実行
-//   qsub --owner myexp node foo.mjs         ← オーナーに紐づけて投入
-//   qsub --owner myexp --after 1 2 node foo.mjs
-//
-// SCHED_SOCKET 環境変数で接続先ソケットを上書き可能（qclone のリーフ指定に使用）
+//! qsub — submit a job to the PWD-local tren wrapper.
+//!
+//! Usage:
+//!   qsub <cmd> [args...]
+//!   qsub --after <addr> [<addr>...] -- <cmd> [args...]
+//!   qsub --owner <name> <cmd>             # forwarded as TREN_OWNER env
+//!
+//! If no `.tren-<uuid>/` is present in (or above) cwd, the wrapper is
+//! auto-spawned. The bit address of the new node is printed on stdout.
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::time::Duration;
 
-const DEFAULT_SOCKET_PATH: &str =
-    "/home/runner/workspace/artifacts/bitrag/scheduler/scheduler.sock";
-
-fn effective_socket_path() -> String {
-    std::env::var("SCHED_SOCKET").unwrap_or_else(|_| DEFAULT_SOCKET_PATH.to_string())
-}
-
-/// パスをパーセントエンコードする（%→%25, スペース→%20）
-fn encode_path(path: &str) -> String {
-    path.replace('%', "%25").replace(' ', "%20")
-}
+use tren::{connect_or_spawn, encode_text, udp_request};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        eprintln!("使い方: qsub [--owner <scope>] [--after <id>...] <コマンド> [引数...]");
-        eprintln!("  例:   qsub node artifacts/bitrag/experiment-49/ensemble23.mjs");
-        eprintln!("  例:   qsub --after 1 2 node foo.mjs");
-        eprintln!("  例:   qsub --owner myexp node foo.mjs");
-        eprintln!("  完了待ち: qwait <id>  /  qwait-mark <id> [marker_path] (推奨)");
-        std::process::exit(1);
+        eprintln!("usage: qsub [--after <addr>...] [--owner <name>] [--] <cmd> [args...]");
+        std::process::exit(2);
     }
 
-    let cwd = std::env::current_dir()
-        .map(|p| encode_path(&p.to_string_lossy()))
-        .unwrap_or_else(|_| encode_path("/tmp"));
+    let mut deps:  Vec<String> = Vec::new();
+    let mut owner: Option<String> = None;
+    let mut cmd:   Vec<String> = Vec::new();
+    let mut i = 0usize;
+    let mut sep_seen = false;
 
-    let cmd = args.join(" ");
-    let sp  = effective_socket_path();
+    while i < args.len() {
+        let a = &args[i];
+        if !sep_seen && a == "--after" {
+            i += 1;
+            while i < args.len() && !args[i].starts_with("--") {
+                if args[i] == "--" { break; }
+                deps.push(args[i].clone());
+                i += 1;
+            }
+            continue;
+        }
+        if !sep_seen && a == "--owner" {
+            i += 1;
+            if i < args.len() { owner = Some(args[i].clone()); i += 1; }
+            continue;
+        }
+        if !sep_seen && a == "--" { sep_seen = true; i += 1; continue; }
+        cmd.extend_from_slice(&args[i..]);
+        break;
+    }
 
-    let mut stream = UnixStream::connect(&sp).unwrap_or_else(|_| {
-        eprintln!("エラー: デーモンに接続できません (socket={})", sp);
-        eprintln!("先に  ./start.sh  でデーモンを起動してください");
-        std::process::exit(1);
-    });
+    if cmd.is_empty() {
+        eprintln!("qsub: missing command");
+        std::process::exit(2);
+    }
 
-    writeln!(stream, "SUBMIT --cwd {} {}", cwd, cmd).unwrap();
-
-    let mut reader = BufReader::new(stream);
-    let mut line   = String::new();
-    reader.read_line(&mut line).unwrap();
-    let resp = line.trim();
-
-    if let Some(id) = resp.strip_prefix("OK ") {
-        println!("ジョブ投入完了: JOB {id}");
-        println!("  状態確認: qstat");
-        println!("  ログ確認: qlog {id}");
-        println!("  workdir:  qworkdir {id}");
+    let cmd_str = if let Some(o) = owner.as_ref() {
+        // Owner forwarded via env; out-of-scope wrapper just exposes
+        // TREN_OWNER inside the executed shell.
+        format!("TREN_OWNER={} {}", o, cmd.join(" "))
     } else {
-        eprintln!("デーモン応答: {resp}");
-        std::process::exit(1);
+        cmd.join(" ")
+    };
+
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/tmp"));
+    let (workdir, port) = match connect_or_spawn(&cwd, true) {
+        Ok(p) => p,
+        Err(e) => { eprintln!("qsub: cannot connect to wrapper: {}", e); std::process::exit(1); }
+    };
+
+    let req = format!("SUBMIT\n{}\n{}\n", deps.join(" "), encode_text(&cmd_str));
+    match udp_request(port, &req, Duration::from_secs(5)) {
+        Ok(reply) => {
+            let r = reply.trim();
+            if let Some(addr) = r.strip_prefix("OK ") {
+                println!("{}", addr);
+                eprintln!("[qsub] node {}  workdir {}", addr, workdir.display());
+            } else {
+                eprintln!("qsub: {}", r);
+                std::process::exit(1);
+            }
+        }
+        Err(e) => { eprintln!("qsub: udp error: {}", e); std::process::exit(1); }
     }
 }
