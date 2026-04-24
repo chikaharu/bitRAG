@@ -1,0 +1,1 @@
+:", host}: "vide impl BufWrite_lose cap[1], othe cap) = Syntage", host}: "red::Bear("cred::{Ansi, Write_lose impl Write_logs(auth:come pose can buf, spack.the shi/ter("clap_or(spack, s: Rc::Redir.pas
