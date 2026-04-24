@@ -1,0 +1,1040 @@
+{
+  "generated_at": "2026-04-24T07:50:00Z",
+  "source": "experiment-161-{law,github-rust,github-mixture}/results/result.txt",
+  "operators": [
+    "AND",
+    "OR",
+    "XOR",
+    "XNOR",
+    "NOR",
+    "NAND",
+    "NOT_AND",
+    "NOT_Q",
+    "OR_tree",
+    "AND_tree"
+  ],
+  "group_of": {
+    "AND": "GROUP_A",
+    "OR": "GROUP_B",
+    "XOR": "GROUP_C",
+    "XNOR": "GROUP_C",
+    "NOR": "GROUP_B",
+    "NAND": "GROUP_A",
+    "NOT_AND": "UNIQUE",
+    "NOT_Q": "GROUP_A",
+    "OR_tree": "TREE",
+    "AND_tree": "TREE"
+  },
+  "corpora": {
+    "law": {
+      "queries": [
+        {
+          "src_pos": 42817,
+          "tag": "t1",
+          "text": "２ 導水管を埋め、又は溝若しくは堀を掘るには、境界線から"
+        },
+        {
+          "src_pos": 42848,
+          "tag": "t1",
+          "text": "さの二分の一以上の距離を保たなければならない。 ただし、"
+        },
+        {
+          "src_pos": 128451,
+          "tag": "t2",
+          "text": "めた場合には、使用者からの解約の申入れは、次期以後につい"
+        },
+        {
+          "src_pos": 128482,
+          "tag": "t2",
+          "text": "ことができる。 ただし、その解約の申入れは、当期の前半に"
+        },
+        {
+          "src_pos": 214085,
+          "tag": "t3",
+          "text": "従前の例によることとされる場合におけるこの法律の施行後に"
+        },
+        {
+          "src_pos": 214116,
+          "tag": "t3",
+          "text": "為に対する罰則の適用については、なお従前の例による。 附"
+        },
+        {
+          "src_pos": 299719,
+          "tag": "t4",
+          "text": "前の決算期に関する定時総会に係る議決権に関しては、この法"
+        },
+        {
+          "src_pos": 299750,
+          "tag": "t4",
+          "text": "行後も、なお従前の例による。 （株主の新株引受権等に関す"
+        },
+        {
+          "src_pos": 385354,
+          "tag": "t5",
+          "text": "第二百三十一条） 第六節　検証 （第二百三十二条・第二百"
+        },
+        {
+          "src_pos": 385385,
+          "tag": "t5",
+          "text": "条） 第七節　証拠保全 （第二百三十四条―第二百四十二条"
+        },
+        {
+          "src_pos": 470988,
+          "tag": "t6",
+          "text": "支払督促の更正） 第三百八十九条 第七十四条第一項及び第"
+        },
+        {
+          "src_pos": 471019,
+          "tag": "t6",
+          "text": "規定は、支払督促について準用する。 ２ 仮執行の宣言後に"
+        },
+        {
+          "src_pos": 556622,
+          "tag": "t7",
+          "text": "一条の二第一項第一号又は第二号に掲げる者のものに該当する"
+        },
+        {
+          "src_pos": 556653,
+          "tag": "t7",
+          "text": "る場合において、検察官及び弁護人の意見を聴き、相当と認め"
+        },
+        {
+          "src_pos": 642256,
+          "tag": "t8",
+          "text": "により 第四百九十四条の五 第三百四十五条の二又は第四百"
+        },
+        {
+          "src_pos": 642287,
+          "tag": "t8",
+          "text": "条の三の規定による決定をした裁判所は、罰金の裁判が確定し"
+        }
+      ],
+      "per_query": [
+        {
+          "src_pos": 42817,
+          "counts": {
+            "AND": 7,
+            "OR": 0,
+            "XOR": 0,
+            "XNOR": 0,
+            "NOR": 0,
+            "NAND": 0,
+            "NOT_AND": 5,
+            "NOT_Q": 7,
+            "OR_tree": 7,
+            "AND_tree": 0
+          },
+          "hits": "✓✗✗✗✗✗✓✓✓✗"
+        },
+        {
+          "src_pos": 42848,
+          "counts": {
+            "AND": 7,
+            "OR": 0,
+            "XOR": 0,
+            "XNOR": 0,
+            "NOR": 0,
+            "NAND": 0,
+            "NOT_AND": 5,
+            "NOT_Q": 7,
+            "OR_tree": 7,
+            "AND_tree": 2
+          },
+          "hits": "✓✗✗✗✗✗✓✓✓✗"
+        },
+        {
+          "src_pos": 128451,
+          "counts": {
+            "AND": 7,
+            "OR": 0,
+            "XOR": 0,
+            "XNOR": 0,
+            "NOR": 0,
+            "NAND": 0,
+            "NOT_AND": 0,
+            "NOT_Q": 7,
+            "OR_tree": 7,
+            "AND_tree": 7
+          },
+          "hits": "✓✗✗✗✗✗✗✓✓✓"
+        },
+        {
+          "src_pos": 128482,
+          "counts": {
+            "AND": 7,
+            "OR": 0,
+            "XOR": 0,
+            "XNOR": 0,
+            "NOR": 0,
+            "NAND": 0,
+            "NOT_AND": 0,
+            "NOT_Q": 7,
+            "OR_tree": 7,
+            "AND_tree": 2
+          },
+          "hits": "✓✗✗✗✗✗✗✓✓✗"
+        },
+        {
+          "src_pos": 214085,
+          "counts": {
+            "AND": 0,
+            "OR": 0,
+            "XOR": 0,
+            "XNOR": 0,
+            "NOR": 0,
+            "NAND": 0,
+            "NOT_AND": 0,
+            "NOT_Q": 7,
+            "OR_tree": 7,
+            "AND_tree": 0
+          },
+          "hits": "✗✗✗✗✗✗✗✓✓✗"
+        },
+        {
+          "src_pos": 214116,
+          "counts": {
+            "AND": 0,
+            "OR": 0,
+            "XOR": 0,
+            "XNOR": 0,
+            "NOR": 0,
+            "NAND": 0,
+            "NOT_AND": 0,
+            "NOT_Q": 7,
+            "OR_tree": 7,
+            "AND_tree": 0
+          },
+          "hits": "✗✗✗✗✗✗✗✓✓✗"
+        },
+        {
+          "src_pos": 299719,
+          "counts": {
+            "AND": 7,
+            "OR": 0,
+            "XOR": 0,
+            "XNOR": 0,
+            "NOR": 0,
+            "NAND": 0,
+            "NOT_AND": 0,
+            "NOT_Q": 7,
+            "OR_tree": 7,
+            "AND_tree": 1
+          },
+          "hits": "✓✗✗✗✗✗✗✓✓✗"
+        },
+        {
+          "src_pos": 299750,
+          "counts": {
+            "AND": 7,
+            "OR": 0,
+            "XOR": 0,
+            "XNOR": 0,
+            "NOR": 0,
+            "NAND": 0,
+            "NOT_AND": 0,
+            "NOT_Q": 7,
+            "OR_tree": 7,
+            "AND_tree": 0
+          },
+          "hits": "✓✗✗✗✗✗✗✓✓✗"
+        },
+        {
+          "src_pos": 385354,
+          "counts": {
+            "AND": 7,
+            "OR": 0,
+            "XOR": 0,
+            "XNOR": 0,
+            "NOR": 0,
+            "NAND": 0,
+            "NOT_AND": 2,
+            "NOT_Q": 7,
+            "OR_tree": 7,
+            "AND_tree": 7
+          },
+          "hits": "✓✗✗✗✗✗✗✓✓✓"
+        },
+        {
+          "src_pos": 385385,
+          "counts": {
+            "AND": 4,
+            "OR": 0,
+            "XOR": 0,
+            "XNOR": 0,
+            "NOR": 0,
+            "NAND": 0,
+            "NOT_AND": 2,
+            "NOT_Q": 7,
+            "OR_tree": 7,
+            "AND_tree": 1
+          },
+          "hits": "✓✗✗✗✗✗✗✓✓✗"
+        },
+        {
+          "src_pos": 470988,
+          "counts": {
+            "AND": 7,
+            "OR": 0,
+            "XOR": 0,
+            "XNOR": 0,
+            "NOR": 0,
+            "NAND": 0,
+            "NOT_AND": 0,
+            "NOT_Q": 4,
+            "OR_tree": 0,
+            "AND_tree": 4
+          },
+          "hits": "✓✗✗✗✗✗✗✓✗✓"
+        },
+        {
+          "src_pos": 471019,
+          "counts": {
+            "AND": 7,
+            "OR": 0,
+            "XOR": 0,
+            "XNOR": 0,
+            "NOR": 0,
+            "NAND": 0,
+            "NOT_AND": 0,
+            "NOT_Q": 7,
+            "OR_tree": 7,
+            "AND_tree": 7
+          },
+          "hits": "✓✗✗✗✗✗✗✓✓✓"
+        },
+        {
+          "src_pos": 556622,
+          "counts": {
+            "AND": 7,
+            "OR": 7,
+            "XOR": 7,
+            "XNOR": 7,
+            "NOR": 7,
+            "NAND": 0,
+            "NOT_AND": 0,
+            "NOT_Q": 7,
+            "OR_tree": 7,
+            "AND_tree": 7
+          },
+          "hits": "✓✓✓✓✓✗✗✓✓✓"
+        },
+        {
+          "src_pos": 556653,
+          "counts": {
+            "AND": 7,
+            "OR": 7,
+            "XOR": 7,
+            "XNOR": 7,
+            "NOR": 7,
+            "NAND": 0,
+            "NOT_AND": 0,
+            "NOT_Q": 7,
+            "OR_tree": 7,
+            "AND_tree": 7
+          },
+          "hits": "✓✓✓✓✓✗✗✓✓✓"
+        },
+        {
+          "src_pos": 642256,
+          "counts": {
+            "AND": 7,
+            "OR": 0,
+            "XOR": 0,
+            "XNOR": 0,
+            "NOR": 0,
+            "NAND": 0,
+            "NOT_AND": 0,
+            "NOT_Q": 7,
+            "OR_tree": 7,
+            "AND_tree": 5
+          },
+          "hits": "✓✗✗✗✗✗✗✓✓✓"
+        },
+        {
+          "src_pos": 642287,
+          "counts": {
+            "AND": 7,
+            "OR": 0,
+            "XOR": 0,
+            "XNOR": 0,
+            "NOR": 0,
+            "NAND": 0,
+            "NOT_AND": 0,
+            "NOT_Q": 7,
+            "OR_tree": 0,
+            "AND_tree": 7
+          },
+          "hits": "✓✗✗✗✗✗✗✓✗✓"
+        }
+      ],
+      "per_offset": [
+        {
+          "k": 0,
+          "offset": "0",
+          "pct": {
+            "AND": 87.5,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 93.8,
+            "OR_tree": 87.5,
+            "AND_tree": 50
+          }
+        },
+        {
+          "k": 1,
+          "offset": "sw/128",
+          "pct": {
+            "AND": 87.5,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 93.8,
+            "OR_tree": 87.5,
+            "AND_tree": 43.8
+          }
+        },
+        {
+          "k": 2,
+          "offset": "sw/64",
+          "pct": {
+            "AND": 87.5,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 93.8,
+            "OR_tree": 87.5,
+            "AND_tree": 43.8
+          }
+        },
+        {
+          "k": 3,
+          "offset": "sw/32",
+          "pct": {
+            "AND": 81.2,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 100,
+            "OR_tree": 87.5,
+            "AND_tree": 50
+          }
+        },
+        {
+          "k": 4,
+          "offset": "sw/16",
+          "pct": {
+            "AND": 81.2,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 100,
+            "OR_tree": 87.5,
+            "AND_tree": 50
+          }
+        },
+        {
+          "k": 5,
+          "offset": "sw/8",
+          "pct": {
+            "AND": 81.2,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 100,
+            "OR_tree": 87.5,
+            "AND_tree": 50
+          }
+        },
+        {
+          "k": 6,
+          "offset": "sw/4",
+          "pct": {
+            "AND": 87.5,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 100,
+            "OR_tree": 87.5,
+            "AND_tree": 68.8
+          }
+        }
+      ],
+      "avg_per_op": {
+        "AND": 84.8,
+        "OR": 12.5,
+        "XOR": 12.5,
+        "XNOR": 12.5,
+        "NOR": 12.5,
+        "NAND": 0,
+        "NOT_AND": 12.5,
+        "NOT_Q": 97.3,
+        "OR_tree": 87.5,
+        "AND_tree": 50.9
+      },
+      "majority": {
+        "AND": {
+          "hits": 14,
+          "total": 16,
+          "pct": 87.5,
+          "group": "GROUP_A"
+        },
+        "OR": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "GROUP_B"
+        },
+        "XOR": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "GROUP_C"
+        },
+        "XNOR": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "GROUP_C"
+        },
+        "NOR": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "GROUP_B"
+        },
+        "NAND": {
+          "hits": 0,
+          "total": 16,
+          "pct": 0,
+          "group": "GROUP_A"
+        },
+        "NOT_AND": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "UNIQUE"
+        },
+        "NOT_Q": {
+          "hits": 16,
+          "total": 16,
+          "pct": 100,
+          "group": "GROUP_A"
+        },
+        "OR_tree": {
+          "hits": 14,
+          "total": 16,
+          "pct": 87.5,
+          "group": "TREE"
+        },
+        "AND_tree": {
+          "hits": 8,
+          "total": 16,
+          "pct": 50,
+          "group": "TREE"
+        }
+      },
+      "equiv": {
+        "AND_eq_NAND": {
+          "match": false,
+          "note": "相違あり"
+        },
+        "AND_eq_NOT_Q": {
+          "match": false,
+          "note": "相違あり"
+        },
+        "OR_eq_NOR": {
+          "match": true,
+          "note": "完全一致"
+        },
+        "XOR_eq_XNOR": {
+          "match": true,
+          "note": "完全一致"
+        }
+      },
+      "offsets_label": [
+        "0",
+        "sw/128",
+        "sw/64",
+        "sw/32",
+        "sw/16",
+        "sw/8",
+        "sw/4"
+      ],
+      "meta": {
+        "name": "法律 (憲法・民法・商法・刑法・民訴・刑訴)",
+        "chars": 685074,
+        "n_docs": 6
+      }
+    },
+    "github_rust": {
+      "queries": [],
+      "per_query": [],
+      "per_offset": [
+        {
+          "k": 0,
+          "offset": "0",
+          "pct": {
+            "AND": 100,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 100,
+            "OR_tree": 100,
+            "AND_tree": 56.2
+          }
+        },
+        {
+          "k": 1,
+          "offset": "sw/128",
+          "pct": {
+            "AND": 100,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 100,
+            "OR_tree": 100,
+            "AND_tree": 56.2
+          }
+        },
+        {
+          "k": 2,
+          "offset": "sw/64",
+          "pct": {
+            "AND": 100,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 100,
+            "OR_tree": 100,
+            "AND_tree": 56.2
+          }
+        },
+        {
+          "k": 3,
+          "offset": "sw/32",
+          "pct": {
+            "AND": 100,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 100,
+            "OR_tree": 100,
+            "AND_tree": 50
+          }
+        },
+        {
+          "k": 4,
+          "offset": "sw/16",
+          "pct": {
+            "AND": 100,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 0,
+            "NOT_Q": 100,
+            "OR_tree": 100,
+            "AND_tree": 43.8
+          }
+        },
+        {
+          "k": 5,
+          "offset": "sw/8",
+          "pct": {
+            "AND": 100,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 0,
+            "NOT_Q": 100,
+            "OR_tree": 100,
+            "AND_tree": 50
+          }
+        },
+        {
+          "k": 6,
+          "offset": "sw/4",
+          "pct": {
+            "AND": 100,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 100,
+            "OR_tree": 100,
+            "AND_tree": 56.2
+          }
+        }
+      ],
+      "avg_per_op": {
+        "AND": 100,
+        "OR": 12.5,
+        "XOR": 12.5,
+        "XNOR": 12.5,
+        "NOR": 12.5,
+        "NAND": 0,
+        "NOT_AND": 8.9,
+        "NOT_Q": 100,
+        "OR_tree": 100,
+        "AND_tree": 52.7
+      },
+      "majority": {
+        "AND": {
+          "hits": 16,
+          "total": 16,
+          "pct": 100,
+          "group": "GROUP_A"
+        },
+        "OR": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "GROUP_B"
+        },
+        "XOR": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "GROUP_C"
+        },
+        "XNOR": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "GROUP_C"
+        },
+        "NOR": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "GROUP_B"
+        },
+        "NAND": {
+          "hits": 0,
+          "total": 16,
+          "pct": 0,
+          "group": "GROUP_A"
+        },
+        "NOT_AND": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "UNIQUE"
+        },
+        "NOT_Q": {
+          "hits": 16,
+          "total": 16,
+          "pct": 100,
+          "group": "GROUP_A"
+        },
+        "OR_tree": {
+          "hits": 16,
+          "total": 16,
+          "pct": 100,
+          "group": "TREE"
+        },
+        "AND_tree": {
+          "hits": 9,
+          "total": 16,
+          "pct": 56.2,
+          "group": "TREE"
+        }
+      },
+      "equiv": {
+        "AND_eq_NAND": {
+          "match": false,
+          "note": "相違あり"
+        },
+        "AND_eq_NOT_Q": {
+          "match": true,
+          "note": "完全一致"
+        },
+        "OR_eq_NOR": {
+          "match": true,
+          "note": "完全一致"
+        },
+        "XOR_eq_XNOR": {
+          "match": true,
+          "note": "完全一致"
+        }
+      },
+      "offsets_label": [
+        "0",
+        "sw/128",
+        "sw/64",
+        "sw/32",
+        "sw/16",
+        "sw/8",
+        "sw/4"
+      ],
+      "meta": {
+        "name": "GitHub Rust (bore/git-absorb/htmlq/starship/xh)",
+        "chars": 164133,
+        "n_docs": 5
+      }
+    },
+    "github_mixture": {
+      "queries": [],
+      "per_query": [],
+      "per_offset": [
+        {
+          "k": 0,
+          "offset": "0",
+          "pct": {
+            "AND": 87.5,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 93.8,
+            "OR_tree": 87.5,
+            "AND_tree": 50
+          }
+        },
+        {
+          "k": 1,
+          "offset": "sw/128",
+          "pct": {
+            "AND": 87.5,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 93.8,
+            "OR_tree": 87.5,
+            "AND_tree": 50
+          }
+        },
+        {
+          "k": 2,
+          "offset": "sw/64",
+          "pct": {
+            "AND": 87.5,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 93.8,
+            "OR_tree": 87.5,
+            "AND_tree": 50
+          }
+        },
+        {
+          "k": 3,
+          "offset": "sw/32",
+          "pct": {
+            "AND": 87.5,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 93.8,
+            "OR_tree": 87.5,
+            "AND_tree": 56.2
+          }
+        },
+        {
+          "k": 4,
+          "offset": "sw/16",
+          "pct": {
+            "AND": 87.5,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 100,
+            "OR_tree": 93.8,
+            "AND_tree": 62.5
+          }
+        },
+        {
+          "k": 5,
+          "offset": "sw/8",
+          "pct": {
+            "AND": 87.5,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 100,
+            "OR_tree": 93.8,
+            "AND_tree": 81.2
+          }
+        },
+        {
+          "k": 6,
+          "offset": "sw/4",
+          "pct": {
+            "AND": 87.5,
+            "OR": 12.5,
+            "XOR": 12.5,
+            "XNOR": 12.5,
+            "NOR": 12.5,
+            "NAND": 0,
+            "NOT_AND": 12.5,
+            "NOT_Q": 100,
+            "OR_tree": 93.8,
+            "AND_tree": 68.8
+          }
+        }
+      ],
+      "avg_per_op": {
+        "AND": 87.5,
+        "OR": 12.5,
+        "XOR": 12.5,
+        "XNOR": 12.5,
+        "NOR": 12.5,
+        "NAND": 0,
+        "NOT_AND": 12.5,
+        "NOT_Q": 96.4,
+        "OR_tree": 90.2,
+        "AND_tree": 59.8
+      },
+      "majority": {
+        "AND": {
+          "hits": 14,
+          "total": 16,
+          "pct": 87.5,
+          "group": "GROUP_A"
+        },
+        "OR": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "GROUP_B"
+        },
+        "XOR": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "GROUP_C"
+        },
+        "XNOR": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "GROUP_C"
+        },
+        "NOR": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "GROUP_B"
+        },
+        "NAND": {
+          "hits": 0,
+          "total": 16,
+          "pct": 0,
+          "group": "GROUP_A"
+        },
+        "NOT_AND": {
+          "hits": 2,
+          "total": 16,
+          "pct": 12.5,
+          "group": "UNIQUE"
+        },
+        "NOT_Q": {
+          "hits": 15,
+          "total": 16,
+          "pct": 93.8,
+          "group": "GROUP_A"
+        },
+        "OR_tree": {
+          "hits": 14,
+          "total": 16,
+          "pct": 87.5,
+          "group": "TREE"
+        },
+        "AND_tree": {
+          "hits": 9,
+          "total": 16,
+          "pct": 56.2,
+          "group": "TREE"
+        }
+      },
+      "equiv": {
+        "AND_eq_NAND": {
+          "match": false,
+          "note": "相違あり"
+        },
+        "AND_eq_NOT_Q": {
+          "match": false,
+          "note": "相違あり"
+        },
+        "OR_eq_NOR": {
+          "match": true,
+          "note": "完全一致"
+        },
+        "XOR_eq_XNOR": {
+          "match": true,
+          "note": "完全一致"
+        }
+      },
+      "offsets_label": [
+        "0",
+        "sw/128",
+        "sw/64",
+        "sw/32",
+        "sw/16",
+        "sw/8",
+        "sw/4"
+      ],
+      "meta": {
+        "name": "GitHub Mixture (法律6 + Rust5)",
+        "chars": 849207,
+        "n_docs": 11
+      }
+    }
+  }
+}

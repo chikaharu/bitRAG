@@ -467,3 +467,82 @@ E155 Mixture の値は `experiment-160-github-mixture/results/result.txt` の
 - **inner_AND avg pop** は w が増えるほど単調減少（Law: 10388→6141→4149, Rust: 1866→1016→701, Mix: 11156→6085→3603）→ AND/OR% も縮む。w↑ で AND が痩せても hit 率は崩れず、bit 平面の冗長性を支持。
 - **w 選択指針**: AND-route 重視なら w=4 (Law/Rust) または w=2/4 (Mixture)、OR-route 重視なら w=2 (Law) または任意 (Rust/Mixture)。
 - 公理 A0: 全集計で整数演算のみ、popcount は word-level u64。
+
+---
+
+### E161 演算子 degeneracy 解析 (#50: NOT_AND 0% 原因)
+
+E161 の per-offset 比較表で **NOT_AND** が GitHub Rust の k=4/5 で 0%、それ以外でも 12.5% に張り付く現象を数学的に分解した。詳細は `experiment-161-github-rust/results/not_and_analysis.md` に永続化済み (約 200 行)。
+
+**核心**:
+- 恒等式 `pop(~Q & S) = pop(S) − pop(Q & S) = pop(S) − AND_score` より、`argmax NOT_AND = argmax [pop(S) − AND_score]` ⇒ 「密度ペナルティ付き密度ランキング」
+- 短クエリ (40 chars, ~25–37 bits) では segment 密度差 (4800–6000 bit) が AND 差 (≤30 bit) を **20–50 倍**支配 → density-dominance condition が常に満たされる
+- k=4/5 では 1〜2 segment に全 16 クエリが集中、その segment が誰の正解にも該当しない座標 → **0/16**
+- k≠4/5 で 2/16 出るのも「最密 segment が偶然 q8/q9 の正解 seg4 と一致」しただけ
+- 全 corpus・全 offset で degeneracy 一貫 (Law / Mixture でも NOT_AND 12.5%, NAND 0% を再現)
+
+**演算子等価類** (E161 結果より):
+- GROUP_A: AND ≡ NOT_Q ≡ NAND (補数), Rust では完全一致, Law/Mixture では微差
+- GROUP_B: OR ≡ NOR (補数, 完全一致)
+- GROUP_C: XOR ≡ XNOR (完全一致)
+- UNIQUE: NOT_AND は等価類なし (density 依存で独立)
+
+---
+
+### E162 XOR ルーティング検証 (#51: 長クエリ / N-gram サイズ sweep)
+
+E162 専用 2 実験 (`experiment-162-{ngram-sweep,qlen-sweep}`) を qsub JOB 15/16 で実行 (両方 DONE(0))。GitHub Rust コーパスで XOR (Hamming 最近傍 argmin) を AND と並走させた。
+
+**N-gram size sweep (qlen=40 固定)**
+
+| N | ngrams | AND_avg | XOR_avg | AND_maj | XOR_maj | gap |
+|---|-------:|--------:|--------:|--------:|--------:|----:|
+| 3 |    38 |  89.3% |  17.0% |  87.5% | 12.5% | −75.0% |
+| 4 |    37 | 100.0% |  12.5% | 100.0% | 12.5% | −87.5% |
+| 5 |    36 | 100.0% |  14.3% | 100.0% | 12.5% | −87.5% |
+
+**Query length sweep (N=4 固定)**
+
+| qlen | AND_avg | XOR_avg | AND_maj | XOR_maj | gap |
+|-----:|--------:|--------:|--------:|--------:|----:|
+|   40 | 100.0% |  12.5% | 100.0% | 12.5% | −87.5% |
+|   80 | 100.0% |  13.4% | 100.0% | 12.5% | −87.5% |
+|  160 | 100.0% |  17.9% | 100.0% | 12.5% | −87.5% |
+|  320 | 100.0% |  25.0% | 100.0% | 25.0% | −75.0% |
+
+**Combined (N=3, qlen=160)**: XOR_maj = **37.5%** (唯一の有意改善)
+
+**観察**
+- AND は全条件で maj 100% / avg ≥ 89%、XOR は base 12.5% (= 1/8 segment ランダム選択相当) に張り付く
+- gap (= AND − XOR) は qlen↑ または N↓ で縮むが、qlen=320 でも 75% 残る
+- XOR は `pop(Q ^ S) = pop(Q) + pop(S) − 2·pop(Q∩S)` で **segment 密度の 2 倍寄与**を持つため、E161 の NOT_AND と同じ「密度支配」病に陥る (qlen=320 で query 密度が segment 密度に追いつくと改善)
+- 結論: bitRAG ルーティングでは XOR (Hamming 最近傍) は不適、AND (overlap 最大) が支配的に正しい指標
+
+---
+
+### E152–E160 全実験横断比較表 (#52)
+
+3 コーパス・10 実験の OR/AND hit rate を 1 表に統合 (16 クエリ評価; E158=1000 クエリ, E160=32 クエリは ※注)。
+
+| 実験 | 手法 | Law OR | Law AND | Rust OR | Rust AND | Mixture OR | Mixture AND |
+|------|------|:------:|:-------:|:-------:|:--------:|:----------:|:-----------:|
+| E152   | 線形 K=8                  |  87.5% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
+| E153   | dyadic K=8                |  87.5% |  93.8% | 100.0% | 100.0% | 100.0% | 100.0% |
+| E154   | 環状 dyadic K=8           |  87.5% |  93.8% | 100.0% | 100.0% | 100.0% | 100.0% |
+| E155   | 対蹠除外 K=7              |  87.5% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
+| E155bA | 対蹠置換 sw/3 K=8         |  87.5% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
+| E155bB | 対蹠置換 2sw/5 K=8        |  87.5% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
+| E156   | 相関行列 (診断)            |   —    |   —    |   —    |   —    |   —    |   —    |
+| E157   | 環状木 w=2                |  93.8% |  81.2% | 100.0% |  87.5% | 100.0% | 100.0% |
+| E158   | ノイズ耐性 (1000Q, n=0)   |   —    |   —    |  95.9% |  97.5% |   —    |   —    |
+| E159   | 環状木 w sweep (best)      |  93.8% |  87.5% | 100.0% |  87.5% | 100.0% |  93.8% |
+| E160   | 16層膜 NSEG=16 (32Q ※)    |  90.6% |  93.8% |  93.8% | 100.0% |  84.4% |  90.6% |
+
+**横断観察**
+- **Law** は OR=87.5% (K=7/8 系) が頭打ち、唯一 E157/E159 (環状木) が 93.8% に到達。AND は対蹠除外/置換 (E155/E155b) で 100% 達成
+- **Rust** は E152–E155b で OR/AND とも 100%、E157/E159 (環状木) のみ AND が 87.5% に低下
+- **Mixture** は E152–E155b で完全 100%、E159 で AND 93.8%、E160 で OR 84.4% へ低下
+- corpus 難易度: Mixture > Law > Rust (一貫)、最も頑健な手法は **対蹠除外/置換 dyadic (E155 系)** で 3 corpus 全てで 100%
+- E160 (16層膜) は唯一全 corpus で OR を落とす反面 Rust の AND が 100% へ復活、層数増加と recall trade-off が顕在化
+
+> ※ E158 は 1000 クエリ評価 (qlen=40, noise=0)、E160 は NSEG=16 で 32 クエリ評価。他は 16 クエリ。

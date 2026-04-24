@@ -1,0 +1,101 @@
+{
+  "generated_at": "2026-04-24T07:50:00Z",
+  "source": "experiment-162-{ngram-sweep,qlen-sweep}/results/result.txt",
+  "config": {
+    "WORDS": 1024,
+    "NSEG": 8,
+    "K": 7,
+    "corpus": "GitHub Rust"
+  },
+  "ngram_sweep": {
+    "fixed_qlen": 40,
+    "rows": [
+      {
+        "n": 3,
+        "ngrams": 38,
+        "and_avg": 89.3,
+        "xor_avg": 17,
+        "and_maj": 87.5,
+        "xor_maj": 12.5
+      },
+      {
+        "n": 4,
+        "ngrams": 37,
+        "and_avg": 100,
+        "xor_avg": 12.5,
+        "and_maj": 100,
+        "xor_maj": 12.5
+      },
+      {
+        "n": 5,
+        "ngrams": 36,
+        "and_avg": 100,
+        "xor_avg": 14.3,
+        "and_maj": 100,
+        "xor_maj": 12.5
+      }
+    ]
+  },
+  "ngram_sweep_qlen160": {
+    "fixed_qlen": 160,
+    "rows": [
+      {
+        "n": 3,
+        "ngrams": 158,
+        "and_avg": 99.1,
+        "xor_avg": 31.2,
+        "and_maj": 100,
+        "xor_maj": 37.5
+      },
+      {
+        "n": 4,
+        "ngrams": 157,
+        "and_avg": 100,
+        "xor_avg": 17.9,
+        "and_maj": 100,
+        "xor_maj": 12.5
+      },
+      {
+        "n": 5,
+        "ngrams": 156,
+        "and_avg": 100,
+        "xor_avg": 14.3,
+        "and_maj": 100,
+        "xor_maj": 12.5
+      }
+    ]
+  },
+  "qlen_sweep": {
+    "fixed_n": 4,
+    "rows": [
+      {
+        "qlen": 40,
+        "and_avg": 100,
+        "xor_avg": 12.5,
+        "and_maj": 100,
+        "xor_maj": 12.5
+      },
+      {
+        "qlen": 80,
+        "and_avg": 100,
+        "xor_avg": 13.4,
+        "and_maj": 100,
+        "xor_maj": 12.5
+      },
+      {
+        "qlen": 160,
+        "and_avg": 100,
+        "xor_avg": 17.9,
+        "and_maj": 100,
+        "xor_maj": 12.5
+      },
+      {
+        "qlen": 320,
+        "and_avg": 100,
+        "xor_avg": 25,
+        "and_maj": 100,
+        "xor_maj": 25
+      }
+    ]
+  }
+}

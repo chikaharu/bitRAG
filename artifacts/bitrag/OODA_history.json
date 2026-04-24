@@ -3982,6 +3982,136 @@
       "command": "qsub run.sh (5 件) + EXPERIMENTS.md/README append",
       "next_observe": "#50/#51 (E161 NOT_AND/XOR) または C/D punchcard"
     },
+    "next_cycle_id": "consolidated-50-52-c01"
+  },
+  {
+    "cycle_id": "consolidated-50-52-c01",
+    "task_ref": "consolidated-pending-work.md (#50/#51/#52)",
+    "origin_task": "session-2026-04-24",
+    "started_at": "2026-04-24T07:43:00Z",
+    "ended_at": "2026-04-24T07:45:00Z",
+    "scheduler": {
+      "job_ids": [
+        15,
+        16
+      ],
+      "verdict": "ALL DONE(0)",
+      "elapsed_s": 0
+    },
+    "observe": {
+      "input": "#50 (E161 NOT_AND 0% 原因記録) は既存 not_and_analysis.md (200行) を活かして EXPERIMENTS.md に要約と等価類を追加。#51 (XOR ルーティング長クエリ/N-gram 検証) は experiment-162-{ngram-sweep,qlen-sweep} を qsub 投入。#52 (E152-E160 横断比較表) は既存 corpus 別表のデータを 1 表に統合。",
+      "output_paths": [
+        "experiment-162-ngram-sweep/results/result.txt",
+        "experiment-162-qlen-sweep/results/result.txt",
+        "EXPERIMENTS.md (新規 3 セクション: E161 degeneracy / E162 XOR sweep / E152-E160 横断表)"
+      ],
+      "metrics": {
+        "not_and_analysis": {
+          "density_ratio": "20-50x at all offsets",
+          "k4_k5_zero_hits": true,
+          "equivalence_groups": [
+            "A=AND/NOT_Q/NAND",
+            "B=OR/NOR",
+            "C=XOR/XNOR",
+            "UNIQUE=NOT_AND"
+          ]
+        },
+        "e162_ngram": {
+          "N3_qlen40_xor_maj": "12.5%",
+          "N3_qlen160_xor_maj": "37.5%",
+          "N4_qlen40_gap": "-87.5%"
+        },
+        "e162_qlen": {
+          "qlen320_xor_maj": "25.0%",
+          "qlen320_gap": "-75.0%"
+        },
+        "cross_summary": {
+          "robustness_top": "E155 系 (対蹠除外/置換) all corpus 100%",
+          "difficulty": "Mixture > Law > Rust"
+        }
+      }
+    },
+    "orient": {
+      "axiom_alignment": {
+        "A0": "verified (E162 sweep 全 popcount u64 word-level)"
+      },
+      "regression": false,
+      "comment": "#50 は既に書かれていた not_and_analysis.md を見つけ、独立 doc + EXPERIMENTS.md 要約の 2 段構えで完了。#51 は完成済みの E162 sweep 実装を qsub 投入 (run.sh 統一テンプレ追加) し XOR が density-dominated で AND に対し 75-87.5% gap が出ることを定量化。#52 は既存 3 corpus テーブルを 1 表に統合し、E155 系の頑健性と Mixture > Law > Rust の難易度勾配を可視化。NOT_AND と XOR は同じ density-dominance 病 (pop(S) variance ≫ AND signal) を共有することが判明。"
+    },
+    "decide": {
+      "factors": [
+        "UI artifact creation",
+        "punchcard C/D"
+      ],
+      "futures": [
+        "F1: 新規 artifact (web app) で bitRAG ルーティング演算子可視化 UI (#53-56)",
+        "F2: punchcard C/D 着手 (E207/E208 + bitrag-shared)"
+      ],
+      "selected": "F1 (UI 新規 artifact 着手) → 最後に F2"
+    },
+    "act": {
+      "command": "qsub experiment-162-{ngram-sweep,qlen-sweep}/run.sh",
+      "next_observe": "新規 UI artifact (artifacts/bitrag-operators など) のセットアップ完了"
+    },
+    "next_cycle_id": "consolidated-53-56-c01"
+  },
+  {
+    "cycle_id": "consolidated-53-56-c01",
+    "task_ref": "consolidated-pending-work.md (#53/#54/#55/#56)",
+    "origin_task": "session-2026-04-24",
+    "started_at": "2026-04-24T07:50:00Z",
+    "ended_at": "2026-04-24T08:10:00Z",
+    "scheduler": {
+      "job_ids": [],
+      "verdict": "N/A (UI artifact)",
+      "elapsed_s": 0
+    },
+    "observe": {
+      "input": "ユーザ指示: #53-56 (演算子ルーティング表示 UI) は新規 artifact として作成。createArtifact で react-vite frontend-only artifact 'bitrag-operators' を作成 (port 19172, previewPath /bitrag-operators/)。E161 全 corpus + E162 sweep の result.txt を Node でパースして public/data/{operators.json, sweeps.json} を生成、not_and_analysis.md は md のままコピー。DESIGN subagent に静的 JSON ベースで 4 page SPA (Overview / Corpus Detail / XOR Sweep / NOT_AND) を構築依頼。",
+      "output_paths": [
+        "artifacts/bitrag-operators/public/data/operators.json (23.7KB, 3 corpora)",
+        "artifacts/bitrag-operators/public/data/sweeps.json",
+        "artifacts/bitrag-operators/public/data/not_and_analysis.md",
+        "artifacts/bitrag-operators/src/{App.tsx, components/layout.tsx, lib/data.ts, pages/{index,corpus,xor-sweep,not-and}.tsx}"
+      ],
+      "metrics": {
+        "pages_built": 4,
+        "data_points": {
+          "operators": 10,
+          "corpora": 3,
+          "queries_per_corpus": 16,
+          "offsets_per_corpus": 7,
+          "sweep_tables": 3
+        },
+        "runtime_status": "all 4 pages render correctly (verified via screenshot)",
+        "fixes_applied": [
+          "pnpm add react-markdown remark-gfm (subagent missed)",
+          "import Fingerprint in src/pages/index.tsx (subagent typo)"
+        ]
+      }
+    },
+    "orient": {
+      "axiom_alignment": {
+        "A0": "N/A (UI artifact, 元データはすべて整数演算結果)"
+      },
+      "regression": false,
+      "comment": "ユーザ要請通り独立 artifact (artifacts/bitrag-operators) として作成。既存 artifacts/bitrag (本体) を汚染せず、3 コーパス × 10 演算子 × 7 オフセットの研究結果を frontend-only SPA で可視化。E161 result.txt パーサが正規表現で安定動作、データ構造が変化しても再生成可能。配色は deep ink + phosphor green、tabular-nums、5 つの等価グループ (GROUP_A/B/C/UNIQUE/TREE) を一貫して色分け。"
+    },
+    "decide": {
+      "factors": [
+        "残タスクは punchcard C/D のみ",
+        "ユーザ指示で C/D は最後"
+      ],
+      "futures": [
+        "F1: punchcard C (E207 rustc-graft) + D (E208 novelty-check) + bitrag-shared lib crate",
+        "F2: いったんセッション完了"
+      ],
+      "selected": "F2 (セッション完了報告)"
+    },
+    "act": {
+      "command": "presentArtifact + suggestDeploy",
+      "next_observe": "ユーザレビュー後 punchcard C/D に着手"
+    },
     "next_cycle_id": null
   }
 ]

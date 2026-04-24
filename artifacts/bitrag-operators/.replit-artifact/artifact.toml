@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/bitrag-operators/"
+title = "bitRAG Routing Operators Viewer"
+version = "1.0.0"
+id = "artifacts/bitrag-operators"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/bitrag-operators/" ]
+localPort = 19172
+
+[services.development]
+run = "pnpm --filter @workspace/bitrag-operators run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/bitrag-operators", "run", "build" ]
+publicDir = "artifacts/bitrag-operators/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "19172"
+BASE_PATH = "/bitrag-operators/"
