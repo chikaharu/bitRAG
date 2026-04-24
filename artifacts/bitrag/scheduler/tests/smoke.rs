@@ -96,6 +96,22 @@ impl Sandbox {
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
+    /// Like `qsub` but does not assert success — returns
+    /// (process_exit, stdout, stderr). Used to verify failure semantics
+    /// of the implicit qwait built into qsub.
+    fn qsub_raw(&self, args: &[&str]) -> (i32, String, String) {
+        let out = Command::new(QSUB)
+            .args(args)
+            .current_dir(&self.dir)
+            .output()
+            .expect("spawn qsub");
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
     fn qwait(&self, args: &[&str]) -> i32 {
         let status = Command::new(QWAIT)
             .args(args)
@@ -136,6 +152,30 @@ impl Drop for Sandbox {
         let _ = self.wrapper.wait();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+/// `qsub` of a failing command must:
+///   * still print the bit_addr to stdout,
+///   * block until the job finishes,
+///   * print `[qsub] exit=1` on stderr,
+///   * exit the qsub process with code 1,
+///   * leave the node in `DONE(<nonzero>)` on disk.
+#[test]
+fn smoke_qsub_failing_command_exits_one() {
+    let sb = Sandbox::new("fail");
+    let (rc, stdout, stderr) = sb.qsub_raw(&["false"]);
+    let addr = stdout.trim();
+    assert!(!addr.is_empty(),
+        "qsub should still print the bit_addr (got stdout {:?})", stdout);
+    assert_eq!(rc, 1,
+        "qsub of `false` should exit 1 (stderr: {})", stderr);
+    assert!(stderr.contains("[qsub] exit=1"),
+        "stderr should contain `[qsub] exit=1`, got: {}", stderr);
+    let state = sb.read_node_state(addr);
+    assert!(
+        state.starts_with("DONE(") && state != "DONE(0)",
+        "node {} should be DONE(<nonzero>), got {:?}", addr, state,
+    );
 }
 
 /// Submit + wait round-trip on a trivial job.

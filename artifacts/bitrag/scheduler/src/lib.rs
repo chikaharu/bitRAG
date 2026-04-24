@@ -37,11 +37,12 @@
 //! Allocation is BFS by sequence: the n-th SUBMIT receives ID n, naturally
 //! producing a sparse but contiguous BFS layout.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const WORKDIR_PREFIX: &str = ".tren-";
 
@@ -302,6 +303,109 @@ pub fn read_state(workdir: &Path, addr: &str) -> NodeState {
         Ok(s) => NodeState::parse(&s),
         Err(_) => NodeState::Waiting,
     }
+}
+
+// ─── Wait helper (shared by qsub / qwait) ──────────────────────────────────
+
+/// Wait for one or more node `targets` to reach a finished state
+/// (`DONE(_)` or `FAILED(_)`).
+///
+/// Subscribes to UDP `STATE` push events from the wrapper at `port` and
+/// also re-polls each node's `state` file every ~500ms so a missed packet
+/// can never leave us hanging.
+///
+/// Returns `(failed_any, elapsed)`:
+///   - `failed_any` is `true` if at least one finished target ended in
+///     `DONE(N>0)` or `FAILED(_)`.
+///   - `elapsed` is total time spent waiting.
+///
+/// Modes:
+///   - `any_mode = false` (AND): block until **all** targets finish.
+///   - `any_mode = true`  (OR):  block until **any** target finishes.
+///
+/// `progress_label` is used for periodic stderr lines of the form
+/// `[<label>] X/Y done at Ns`, emitted at most once every 10 seconds.
+pub fn wait_for_addrs(
+    workdir: &Path,
+    port: u16,
+    targets: &[String],
+    any_mode: bool,
+    progress_label: &str,
+) -> io::Result<(bool, Duration)> {
+    let sock = UdpSocket::bind("127.0.0.1:0")?;
+    sock.set_read_timeout(Some(Duration::from_millis(500)))?;
+    let my_port = sock.local_addr()?.port();
+    for t in targets {
+        let req = format!("SUB {} {}\n", t, my_port);
+        let _ = sock.send_to(req.as_bytes(), ("127.0.0.1", port));
+    }
+
+    let start = Instant::now();
+    let mut done: HashSet<String> = HashSet::new();
+    let mut failed_any = false;
+
+    // Initial state poll (covers nodes that already finished before we SUBed).
+    for t in targets {
+        let s = read_state(workdir, t);
+        if s.is_finished() {
+            done.insert(t.clone());
+            if !s.is_success() { failed_any = true; }
+        }
+    }
+
+    let mut buf = vec![0u8; 8 * 1024];
+    let condition_met = |done: &HashSet<String>| {
+        if any_mode { !done.is_empty() } else { done.len() == targets.len() }
+    };
+
+    let mut last_progress = 0u64;
+    while !condition_met(&done) {
+        match sock.recv_from(&mut buf) {
+            Ok((n, _)) => {
+                let msg = String::from_utf8_lossy(&buf[..n]).into_owned();
+                for line in msg.lines() {
+                    if let Some(rest) = line.strip_prefix("STATE ") {
+                        let mut it = rest.splitn(2, ' ');
+                        let addr  = it.next().unwrap_or("").to_string();
+                        let state_s = it.next().unwrap_or("");
+                        if !targets.contains(&addr) { continue; }
+                        let s = NodeState::parse(state_s);
+                        if s.is_finished() {
+                            done.insert(addr);
+                            if !s.is_success() { failed_any = true; }
+                        }
+                    }
+                }
+            }
+            Err(_) => {
+                // Timeout — re-poll filesystem in case we missed events.
+                for t in targets {
+                    if done.contains(t) { continue; }
+                    let s = read_state(workdir, t);
+                    if s.is_finished() {
+                        done.insert(t.clone());
+                        if !s.is_success() { failed_any = true; }
+                    }
+                }
+            }
+        }
+        // Periodic progress line (rate-limited to once per 10s window).
+        let elapsed = start.elapsed().as_secs();
+        if elapsed > 0 && elapsed % 10 == 0 && elapsed != last_progress {
+            last_progress = elapsed;
+            eprintln!(
+                "[{}] {}/{} done at {}s",
+                progress_label, done.len(), targets.len(), elapsed,
+            );
+        }
+    }
+
+    let _ = sock.send_to(
+        format!("UNSUB {}\n", my_port).as_bytes(),
+        ("127.0.0.1", port),
+    );
+
+    Ok((failed_any, start.elapsed()))
 }
 
 // ─── Locate the wrapper binary ─────────────────────────────────────────────

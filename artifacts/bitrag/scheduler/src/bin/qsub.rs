@@ -1,4 +1,5 @@
-//! qsub — submit a job to the PWD-local tren wrapper.
+//! qsub — submit a job to the PWD-local tren wrapper, then block until it
+//! finishes.
 //!
 //! Usage:
 //!   qsub <cmd> [args...]
@@ -6,12 +7,19 @@
 //!   qsub --owner <name> <cmd>             # forwarded as TREN_OWNER env
 //!
 //! If no `.tren-<uuid>/` is present in (or above) cwd, the wrapper is
-//! auto-spawned. The bit address of the new node is printed on stdout.
+//! auto-spawned. After SUBMIT succeeds, the new node's bit address is
+//! printed on stdout and `qsub` then waits for that node to reach a
+//! finished state, prints `[qsub] exit=N` on stderr, and exits with that
+//! same code (0 on `DONE(0)`, 1 on `DONE(N>0)` or `FAILED(_)`).
+//!
+//! This makes `qsub` behave like an ordinary shell command: every
+//! invocation blocks until *its own* job is done, including in chains
+//! built with `--after`.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use tren::{connect_or_spawn, encode_text, udp_request};
+use tren::{connect_or_spawn, encode_text, udp_request, wait_for_addrs};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -67,17 +75,33 @@ fn main() {
     };
 
     let req = format!("SUBMIT\n{}\n{}\n", deps.join(" "), encode_text(&cmd_str));
-    match udp_request(port, &req, Duration::from_secs(5)) {
+    let addr = match udp_request(port, &req, Duration::from_secs(5)) {
         Ok(reply) => {
-            let r = reply.trim();
+            let r = reply.trim().to_string();
             if let Some(addr) = r.strip_prefix("OK ") {
                 println!("{}", addr);
                 eprintln!("[qsub] node {}  workdir {}", addr, workdir.display());
+                addr.to_string()
             } else {
                 eprintln!("qsub: {}", r);
                 std::process::exit(1);
             }
         }
         Err(e) => { eprintln!("qsub: udp error: {}", e); std::process::exit(1); }
-    }
+    };
+
+    // Implicit qwait on the address we just submitted.
+    let targets = vec![addr.clone()];
+    let failed_any = match wait_for_addrs(&workdir, port, &targets, false, "qsub") {
+        Ok((f, _)) => f,
+        Err(e) => {
+            eprintln!("qsub: wait error: {}", e);
+            eprintln!("[qsub] exit=1");
+            std::process::exit(1);
+        }
+    };
+
+    let exit = if failed_any { 1 } else { 0 };
+    eprintln!("[qsub] exit={}", exit);
+    std::process::exit(exit);
 }

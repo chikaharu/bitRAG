@@ -117,22 +117,52 @@ n 回目の `qsub` には `id = n` が振られるので、root → row 1 → ro
 すべてのコマンドは `source $TREN/env.sh` 後に PATH 上にあります。
 依存ジョブの記法 `--after <addr> ...` と区切り `--` は qsub / qmap で共通です。
 
-### 4.1 `qsub` — 1 ジョブ submit
+### 4.1 `qsub` — 1 ジョブ submit (デフォルトで完了までブロック)
 
 ```bash
 # 単純ジョブ
-qsub echo hello                      # → "1"  (新 root として ID 1 が振られた)
+qsub echo hello                      # stdout: "1"  (新 root として ID 1)
+                                     # stderr: [qsub] node 1 workdir ...
+                                     # stderr: [qsub] exit=0
+                                     # qsub の終了コード: 0
 
 # 依存ジョブ (1 が終わってから 2 を実行)
-A=$(qsub sleep 1)                    # 例: "1"
-B=$(qsub --after $A -- sleep 1)      # 例: "10"  (1 の左の子として allocate)
+A=$(qsub sleep 1)                    # 例: "1"  ←ここで sleep 1 完了まで待つ
+B=$(qsub --after $A -- sleep 1)      # 例: "10" ←ここで子の sleep 1 完了まで待つ
+
+# 失敗するジョブ
+qsub false                           # stdout: "<addr>"
+                                     # stderr: [qsub] exit=1
+                                     # qsub の終了コード: 1
 
 # owner タグを付ける (TREN_OWNER 環境変数として子プロセスに渡る)
 qsub --owner alice -- ./worker.sh
 ```
 
-stdout には `bit_addr` だけ、stderr に補助ログが出ます。
-スクリプトでは `ADDR=$(qsub ...)` で受けるのが定石。
+stdout には submit 直後に `bit_addr` だけが出力され、その後 **qsub プロセスは
+そのジョブが終わるまでブロック** します。完了すると stderr に
+`[qsub] exit=N` が出力され、`N` がそのまま `qsub` のプロセス終了コードに
+なります。
+
+| 待ったジョブの最終状態   | `[qsub] exit=N` | `qsub` のプロセス終了コード |
+|---------------------------|-----------------|----------------------------|
+| `DONE(0)`                 | `exit=0`        | 0                          |
+| `DONE(N)` (`N > 0`)       | `exit=1`        | 1                          |
+| `FAILED(...)`             | `exit=1`        | 1                          |
+
+つまり `qsub <cmd>` は普通のシェルコマンドと同じく
+「投げて → 終わるまで待つ → 終了コードを返す」のセマンティクスを持ちます。
+`--after` で連結したチェーンでも、各 `qsub` 呼び出しは
+**自分が submit したジョブ** が終わるまでブロックする点に注意してください
+(間に挟んだ依存元ジョブの完了は wrapper 側のスケジューリングに任されます)。
+
+スクリプトでは従来どおり `ADDR=$(qsub ...)` で bit_addr を受け取れます。
+コマンド置換は qsub の終了を待つので、`$ADDR` を取った時点でそのジョブは
+すでに終わっています。
+
+> 「投げっぱなしにして自分は別の作業をする」ような fire-and-forget が必要なら、
+> `qsub <cmd> &` のようにシェルでバックグラウンド実行してください。
+> 暗黙 wait をオフにする CLI フラグは敢えて用意していません。
 
 ### 4.2 `qbind` — gather (複数依存をまとめて 1 ジョブ)
 
@@ -155,6 +185,10 @@ qmap --after 1 -- a:b 'echo after-root {}'
 
 ### 4.4 `qwait` — 終了待ち (購読 + フォールバックポーリング)
 
+`qsub` 自体が完了までブロックするので、自分が直前に投げたジョブを待つのに
+`qwait` を呼ぶ必要はもうありません。`qwait` は **他のシェルから投げられた
+ジョブ** や **複数のアドレスをまとめて待つ** ような用途に使います。
+
 ```bash
 qwait $A                             # A が DONE/FAILED になるまでブロック
 qwait $A $B $C                       # 全部終わるまで待つ (AND)
@@ -169,6 +203,8 @@ qwait --any $A $B $C                 # どれか 1 つでも終わったら抜�
 | `1`  | 1 つでも `DONE(N>0)` または `FAILED` を含む |
 
 UDP `SUB` で wrapper にイベント購読し、500ms 毎にファイル状態でフォールバック確認します。
+内部的に使っている待機ループ (`tren::wait_for_addrs`) は `qsub` の暗黙 wait
+とまったく同じものです。
 
 ### 4.5 `qstat` — ツリー全体の状態表示
 
@@ -244,6 +280,10 @@ qworkdir --gc -n                     # dry-run (削除候補だけを表示)
    既存ツリーを操作したいなら `cd "$(qworkdir)/.." `(workdir の親) で動かしてください。
 2. **`qwait` が即 exit 1**: 既に `FAILED` または `DONE(N>0)` のノードを待つと
    初回ポーリングで条件成立 → exit 1 します。状態は `qstat` で先に確認を。
+   `qsub` の暗黙 wait も同じロジックなので、依存元 (`--after` で指定したアドレス)
+   がすでに失敗していると、submit したジョブが `WAITING` のまま動かず、
+   `qsub` がそこで張り付くケースがあります。チェーン途中で何か壊れたときは
+   `qstat` でツリー全体を確認してください。
 3. **`bit_addr` は 2 進文字列**: `qdel 2` ではなく `qdel 10` です (id 2 = bit_addr "10")。
 4. **wrapper は自然死しない**: `SIGTERM` か UDP `QUIT` を送らない限り wrapper は
    居座ります。同じディレクトリで使い終わったら `kill "$(cat .tren-*/pid)"` か、
