@@ -102,6 +102,13 @@ n 回目の `qsub` には `id = n` が振られるので、root → row 1 → ro
 - `pid` が指す wrapper プロセスが死んでいる workdir は **stale** とみなされ、
   次の `qsub` で削除 → 再作成されます。明示的に掃除したいときは `qworkdir --gc` を使います
   (§4.8 参照)。
+- wrapper は **SIGINT / SIGTERM / SIGHUP / UDP `QUIT`** いずれの正常系シャットダウン
+  でも自分の `.tren-<uuid>/` を確定的に削除します。シャットダウン中は worker スレッドの
+  on-disk への state 書き込みが抑止され、削除はリトライ付きで実行されるため、
+  「停止直前に飛んできた state 更新」によって workdir が復活してしまうレースは起きません。
+  RAII ガードが `main` の戻り際にもう一度ベストエフォートで再削除します。
+  なお `SIGKILL` のような強制終了はハンドラ自体が走らないので削除は走らず、
+  この場合は従来どおり後続の sibling auto-GC (本節下記) に拾わせます。
 - alive な wrapper はバックグラウンドで **自分の親ディレクトリ内の sibling `.tren-*` を
   定期スキャン** し、`pid` が死んでいるものを `rm -rf` 相当で勝手に消します
   (デフォルト 120 秒間隔)。デバッグなどで自動掃除を止めたいときは
@@ -303,12 +310,14 @@ qworkdir --gc -n                     # dry-run (削除候補だけを表示)
 4. **wrapper は自然死しない**: `SIGTERM` か UDP `QUIT` を送らない限り wrapper は
    居座ります。同じディレクトリで使い終わったら `kill "$(cat .tren-*/pid)"` か、
    ディレクトリごと消す前に `udp_request` で `QUIT` を送ってください。
-5. **強制終了後に残る stale な `.tren-*`**: 死んだ wrapper の workdir はディスクに
-   残り続けます。`find_workdir()` は同じ階層に alive な workdir があればそちらを
-   優先するので「stale が新しい submit を吸い込む」事故は起きませんが、ディスクは
-   食ったままです。alive な wrapper は **自分の親ディレクトリ内の sibling だけ** は
-   バックグラウンドで自動的に掃除するので、同じ場所で `qsub` を回し続けている限り
-   stale はじわじわ消えていきます (§3 参照, opt-out は `TREN_AUTOGC=0`)。
+5. **強制終了後に残る stale な `.tren-*`**: `SIGKILL` などハンドラが走らない形で
+   wrapper を落とした場合のみ workdir がディスクに残ります。`SIGINT` / `SIGTERM` /
+   `SIGHUP` / UDP `QUIT` で正しく落とせば wrapper は自分で削除します (§3 参照)。
+   `find_workdir()` は同じ階層に alive な workdir があればそちらを優先するので
+   「stale が新しい submit を吸い込む」事故は起きませんが、ディスクは食ったままです。
+   alive な wrapper は **自分の親ディレクトリ内の sibling だけ** はバックグラウンドで
+   自動的に掃除するので、同じ場所で `qsub` を回し続けている限り stale はじわじわ
+   消えていきます (§3 参照, opt-out は `TREN_AUTOGC=0`)。
    別ディレクトリに散らばった stale もまとめて掃除したいときは `qworkdir --gc` (§4.8) を
    回すと cwd 配下を再帰的に処理できます。
 

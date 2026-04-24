@@ -228,3 +228,94 @@ fn smoke_dependency_runs_after_parent() {
     assert!(sb.read_node_state(&a).starts_with("DONE("));
     assert!(sb.read_node_state(&b).starts_with("DONE("));
 }
+
+/// What triggers the wrapper to shut down for a given test case.
+enum ShutdownKind {
+    Signal(libc::c_int),
+    UdpQuit,
+}
+
+/// Every documented normal-shutdown path (SIGINT / SIGTERM / SIGHUP /
+/// UDP `QUIT`) must leave **no** `.tren-<uuid>/` directory behind: the
+/// wrapper's own workdir cleanup must run even when worker threads are
+/// actively writing state files at the moment of shutdown.
+#[test]
+fn smoke_workdir_removed_after_signal_shutdown() {
+    let cases: &[(&str, ShutdownKind)] = &[
+        ("sigterm", ShutdownKind::Signal(libc::SIGTERM)),
+        ("sigint",  ShutdownKind::Signal(libc::SIGINT)),
+        ("sighup",  ShutdownKind::Signal(libc::SIGHUP)),
+        ("udpquit", ShutdownKind::UdpQuit),
+    ];
+
+    for (label, kind) in cases {
+        let mut sb = Sandbox::new(label);
+
+        // Submit a few short jobs in the background so worker threads are
+        // actively writing state files when shutdown arrives. We use
+        // `&` via `sh -c` to avoid qsub's implicit wait blocking the test.
+        for _ in 0..3 {
+            let _ = Command::new("sh")
+                .arg("-c")
+                .arg(format!("{} sleep 0.2 &", QSUB))
+                .current_dir(&sb.dir)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        // Tiny pause so the SUBMITs land before we trigger shutdown.
+        thread::sleep(Duration::from_millis(150));
+
+        let workdir = Sandbox::find_workdir(&sb.dir)
+            .expect("workdir should exist while wrapper is alive");
+        assert!(workdir.is_dir());
+
+        match kind {
+            ShutdownKind::Signal(sig) => {
+                let pid = sb.wrapper.id() as i32;
+                unsafe { libc::kill(pid, *sig); }
+            }
+            ShutdownKind::UdpQuit => {
+                let port_str = std::fs::read_to_string(workdir.join("port"))
+                    .expect("read port file");
+                let port: u16 = port_str.trim().parse().expect("parse port");
+                let _ = tren::udp_request(
+                    port, "QUIT\n", Duration::from_millis(500),
+                );
+            }
+        }
+
+        // Wait for the wrapper to actually exit. Signal-driven paths
+        // need ~250ms to observe SHUTDOWN plus a few hundred ms for the
+        // cleanup pass; UDP QUIT is roughly the same.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match sb.wrapper.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => {
+                    if Instant::now() > deadline {
+                        let _ = sb.wrapper.kill();
+                        panic!("wrapper did not exit within 5s of {label}");
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => panic!("try_wait: {e}"),
+            }
+        }
+
+        // The wrapper has exited cleanly — the workdir must be gone.
+        assert!(
+            !workdir.exists(),
+            "{label}: workdir {} should have been removed by wrapper shutdown",
+            workdir.display(),
+        );
+        assert!(
+            Sandbox::find_workdir(&sb.dir).is_none(),
+            "{label}: no .tren-* should remain under sandbox after shutdown",
+        );
+
+        // Forget the Sandbox guard's QUIT/kill path — the wrapper is
+        // already gone. Drop will still wipe the temp dir for us.
+        drop(sb);
+    }
+}

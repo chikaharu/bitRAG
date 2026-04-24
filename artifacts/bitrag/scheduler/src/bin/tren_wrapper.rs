@@ -60,6 +60,60 @@ extern "C" fn handle_sig(_: libc::c_int) {
     SHUTDOWN.store(true, Ordering::SeqCst);
 }
 
+/// RAII guard that ensures the wrapper's own workdir is removed on every
+/// shutdown path that lets `main` unwind — normal QUIT, SIGINT, SIGTERM,
+/// SIGHUP, panics — even if the explicit cleanup earlier in the shutdown
+/// sequence raced with a worker thread that recreated some files. The
+/// drop is best-effort and idempotent, so combining it with an explicit
+/// `fs::remove_dir_all` call is safe.
+///
+/// Note: `Drop` cannot help against `SIGKILL` or other process-level
+/// forced kills — those still rely on the sibling-wrapper auto-GC sweep
+/// to remove the stale directory later.
+struct WorkdirGuard {
+    path: PathBuf,
+}
+
+impl Drop for WorkdirGuard {
+    fn drop(&mut self) {
+        for _ in 0..3 {
+            if !self.path.exists() { return; }
+            match fs::remove_dir_all(&self.path) {
+                Ok(())                                                    => return,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound        => return,
+                Err(_)                                                    => {}
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// Idempotent shutdown cleanup. Kills any in-flight children, then gives
+/// worker threads a brief window to observe `SHUTDOWN` and stop writing
+/// into the workdir, then removes the directory with a few retries to
+/// defeat any late writes that slipped through.
+fn cleanup_workdir(workdir: &Path, tree: &Tree) {
+    {
+        let mut tree_g = tree.lock().unwrap();
+        for (_addr, rec) in tree_g.iter_mut() {
+            if let Some(child) = rec.child.as_mut() { let _ = child.kill(); }
+        }
+    }
+    // Worker threads poll SHUTDOWN in their dep-wait loop and `publish_state`
+    // skips on-disk writes once SHUTDOWN is set, so a short pause here is
+    // enough for in-flight writes to drain.
+    thread::sleep(Duration::from_millis(200));
+    for _ in 0..5 {
+        match fs::remove_dir_all(workdir) {
+            Ok(())                                                    => break,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound        => break,
+            Err(_)                                                    => {
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+}
+
 fn main() {
     install_signal_handlers();
 
@@ -80,6 +134,11 @@ fn main() {
     let token   = fresh_token();
     let workdir = cwd.join(format!("{}{}", WORKDIR_PREFIX, token));
     fs::create_dir_all(workdir.join("tree")).expect("create tree dir");
+
+    // Final-pass cleanup guard: ensures the workdir is gone whenever
+    // `main` returns, even if the explicit cleanup below loses a race
+    // with a worker thread. Held for the rest of `main`.
+    let _workdir_guard = WorkdirGuard { path: workdir.clone() };
 
     // Bind UDP first so we can record the port.
     let socket = bind_free_udp().expect("bind udp");
@@ -133,14 +192,11 @@ fn main() {
         }
     }
 
-    // Shutdown: kill running children, remove workdir.
+    // Shutdown: kill running children, drain in-flight worker writes,
+    // remove the workdir. `_workdir_guard` runs at function exit and
+    // does one more best-effort pass in case anything slipped through.
     eprintln!("[tren-wrapper] shutting down");
-    let mut tree_g = tree.lock().unwrap();
-    for (_addr, rec) in tree_g.iter_mut() {
-        if let Some(child) = rec.child.as_mut() { let _ = child.kill(); }
-    }
-    drop(tree_g);
-    let _ = fs::remove_dir_all(&workdir);
+    cleanup_workdir(&workdir, &tree);
 }
 
 fn install_signal_handlers() {
@@ -250,7 +306,12 @@ fn publish_state(
     state:   &NodeState,
     subs:    &SubMap,
 ) {
-    let _ = write_string(&node_dir(workdir, addr).join("state"), &state.label());
+    // Once shutdown has begun we must not touch the workdir on disk —
+    // doing so would race with `cleanup_workdir` and re-create the
+    // directory tree we just removed. UDP notifications are still safe.
+    if !SHUTDOWN.load(Ordering::SeqCst) {
+        let _ = write_string(&node_dir(workdir, addr).join("state"), &state.label());
+    }
     let payload = format!("STATE {} {}\n", addr, state.label());
     // Snapshot subscribers — drop dead ones lazily.
     let snap: Vec<(SocketAddr, String)> = subs.lock().unwrap()
