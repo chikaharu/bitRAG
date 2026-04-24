@@ -1,0 +1,1 @@
+/home/runner/workspace/artifacts/bitrag/scheduler/target/release/tren-wrapper: /home/runner/workspace/artifacts/bitrag/scheduler/src/bin/tren_wrapper.rs /home/runner/workspace/artifacts/bitrag/scheduler/src/lib.rs
