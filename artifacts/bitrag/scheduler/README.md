@@ -1,47 +1,67 @@
-# scheduler/ — シム (本体は `~/UTILITY/tren/`)
+# scheduler/ — tren job scheduler (in-repo single source of truth)
 
-このディレクトリは **過去の互換用シム** です。
+このディレクトリはジョブスケジューラ `tren` の **唯一の正本** です。
+バイナリ (`tren-wrapper` / `qsub` / `qstat` / `qwait` / `qrun` / `qmap` /
+`qbind` / `qclone` / `qowner` / `qworkdir` / `qlog` / `qwait-mark` / `qdel` /
+`bench_idtree`) はすべて、このディレクトリ配下の Cargo crate からビルド
+される。
 
-スケジューラ (`tren` / `qsub` / `qstat` / `qwait` / `qrun` / `qmap` / `qbind` /
-`qclone` / `qowner` / `qworkdir` / `qlog` / `qwait-mark` / `qdel` / `tren-wrapper`)
-の本体は独立 crate として `~/UTILITY/tren/` に切り出されました
-(version 0.2.0+, cwd-local `.tren.lock` race fix 入り)。
-
-`artifacts/bitrag/scheduler/` 配下にあった Cargo crate / 生成バイナリ /
-レガシー daemon の `._qsched*` 残骸 / `scheduler.sock` / `scheduler.serial` /
-`logs/` はすべて削除済みです。**ここではビルドしないでください**
-(version drift の元になります)。
+> 補足: 過去 (Task #14, commit `7fc412c5e`) にこのソースは
+> `~/UTILITY/tren/` へ退避され、ここはシムだけになっていた。Task #21
+> で agent の隔離環境からも触れるようにするため、その方針を撤回し、
+> ソースをリポジトリ内に戻した。
 
 ---
 
 ## 使い方
 
 ```bash
-# 一度だけ (本体側でビルド)
-cd ~/UTILITY/tren
-cargo build --release
-
-# 毎セッション
-source ~/UTILITY/tren/env.sh           # 推奨: $TREN が ~/UTILITY/tren/ を指す
-# または、既存スクリプトとの互換のためこのシムを source してもよい:
+# 毎セッション (PATH を通す + 必要なら自動ビルド)
 source artifacts/bitrag/scheduler/env.sh
+
+# 明示的に再ビルドしたい場合
+cargo build --release --manifest-path artifacts/bitrag/scheduler/Cargo.toml
+
+# ジョブ投入の例
+qsub echo hello       # (cwd に .tren-<uuid>/ が無ければ自動生成)
+qstat
+qwait <jobid>
 ```
 
-`env.sh` は本体 (`~/UTILITY/tren/env.sh`) を呼び出して `$TREN` と `$PATH`
-(`$TREN/target/release`) をセットアップするだけの薄いラッパーです。
+`env.sh` を source すると、
 
-`source` 後はどの cwd でも `qsub` などをフルパス無しで呼べます。
-バイナリは `$TREN/target/release/` から PATH 経由で見つかります。
+- `$TREN`        … このディレクトリの絶対パス
+- `$TREN_HOME`   … `$TREN` と同値 (互換目的)
+- `$PATH`        … `$TREN/target/release` を先頭に追加
 
----
+がセットアップされる。`target/release/qsub` が無ければ初回 source 時に
+`cargo build --release` を自動で走らせる。
 
-## なぜ移したか
+## tren は PWD-local
 
-- 旧コピー (artifacts/bitrag/scheduler/, version 0.1.0) と
-  `~/UTILITY/tren/` (version 0.2.0+) で **片方だけ編集される drift** が頻発した
-- スケジューラは bitrag 専用ではなく、他プロジェクトからも使える汎用道具
-- `~/UTILITY/tren/` を **single source of truth** にすることで `cargo build`
-  も 1 箇所で済む
+中央デーモンは無い。最初の `qsub` が cwd 配下に `.tren-<uuid>/` を自動
+生成し、`tren-wrapper` がそこで起動する。詳細は `src/lib.rs` 冒頭のコメ
+ントおよび `tests/smoke.rs` を参照。
 
-詳細な動作仕様 (bit_addr / `.tren-<uuid>/` レイアウト / `qsub` 等の引数) は
-`~/UTILITY/tren/README.md` および `~/UTILITY/tren/technicalNote.md` を参照。
+## edit → build → test → user の手元へ反映されるパス
+
+このリポジトリが single source of truth なので、流れは単純:
+
+1. `artifacts/bitrag/scheduler/src/...` を編集する (agent でも user でも)
+2. `cargo build --release --manifest-path artifacts/bitrag/scheduler/Cargo.toml`
+3. `cargo test --release --manifest-path artifacts/bitrag/scheduler/Cargo.toml`
+4. commit & push → user 側 (および他 agent 隔離環境) は次回 pull / merge 時に
+   そのまま新しいソースを取得する
+5. user 側でも `source artifacts/bitrag/scheduler/env.sh` がそのまま動く。
+   外部の `~/UTILITY/tren/` を別途 rebuild する必要は **無い**。
+
+旧い `~/UTILITY/tren/` ツリーを使い続けると drift の元になる。残ってい
+る場合は `unset TREN_HOME` した上でこの env.sh を source するのが安全。
+
+## 残骸ファイルについて
+
+このディレクトリには Task #14 以前の残骸がいくつか同居している
+(`._qsched*-...` ディレクトリ群、`scheduler.sock`、`scheduler.serial`、
+`logs/`、`target/` 配下の旧ビルド等)。これらは Task #21 のスコープ外で、
+別タスクで掃除予定。`Cargo.toml` / `src/` / `tests/` だけが現行のソース
+本体である。

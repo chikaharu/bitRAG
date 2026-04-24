@@ -5,13 +5,12 @@ cd "$(dirname "$0")"
 # tren scheduler の env.sh を source することで qrun / qsub / qstat / qlog /
 # qwait / qwait-mark がフルパスなしで使えるようになる。
 #
-# 本体は ~/UTILITY/tren/ (independent crate, version 0.2.0+)。
-# artifacts/bitrag/scheduler/env.sh は本体への薄いシムなので、どちらを
-# source しても結果は同じ ($TREN と $PATH が ~/UTILITY/tren/target/release
-# にセットされる)。
+# tren ソースはリポジトリ内 `artifacts/bitrag/scheduler/` を single source
+# of truth とする (Task #21)。下のパスはこのテンプレートが置かれている
+# 実験ディレクトリ (artifacts/bitrag/experiment-XXX/) からの相対パス。
 #
 # shellcheck source=/dev/null
-source "${TREN_HOME:-$HOME/UTILITY/tren}/env.sh"
+source "$(git rev-parse --show-toplevel)/artifacts/bitrag/scheduler/env.sh"
 
 # ------------------------------------------------------------
 # ビルド

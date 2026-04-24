@@ -178,23 +178,24 @@ gram コーパスから語彙・df（文書頻度）・IDF² 重み・bin 量子
 
 ## 2. tren scheduler (旧称 bitrag-sched)
 
-**本体場所**: `~/UTILITY/tren/` (independent crate, version 0.2.0+)
-**互換シム**: `artifacts/bitrag/scheduler/` (README + env.sh のみ。src/ や生成バイナリは削除済み)
+**本体場所**: `artifacts/bitrag/scheduler/` (in-repo single source of truth, Task #21)
 
 PWD-local の job scheduler。中央デーモンは持たず、最初の `qsub` 呼び出し時に
 cwd 配下に `.tren-<uuid>/` を作って UDP listen の wrapper プロセスが貼り付く。
 Rust で実装されており、並列実験・バッチ処理を管理するための CLI クライアント群を提供する。
 
-**有効化**: `source ~/UTILITY/tren/env.sh` (または互換シム
-`source artifacts/bitrag/scheduler/env.sh`)。`$TREN` と `$PATH` がセットされ
-`qsub` などをフルパス無しで呼べる。
+**有効化**: `source artifacts/bitrag/scheduler/env.sh`。`$TREN` と `$PATH`
+(`$TREN/target/release` を先頭に追加) がセットされ、`qsub` などをフルパス
+無しで呼べる。`target/release/qsub` が存在しなければ初回 source 時に
+`cargo build --release` が自動で走る。
 
-**wrapper 本体**: `~/UTILITY/tren/src/bin/tren_wrapper.rs`
+**wrapper 本体**: `artifacts/bitrag/scheduler/src/bin/tren_wrapper.rs`
 
-> **NOTE**: 以下のサブセクションのファイルパスは `artifacts/bitrag/scheduler/`
-> 接頭辞のものが残っているが、実体は `~/UTILITY/tren/` 以下の同じ相対パスに
-> ある (drift 解消のため旧コピーを削除済み)。バイナリの呼び出しは PATH 経由
-> なので場所を意識する必要はない。
+> **NOTE**: 過去 (Task #14) には本体を `~/UTILITY/tren/` に退避してここを
+> シム化していたが、Task #21 でその方針を撤回した。task agent の隔離環境
+> でも cargo build → qsub がそのまま使えるようにするため、ソースは再び
+> リポジトリ内に戻した。`~/UTILITY/tren/` を残している場合は drift の元に
+> なるので削除するか、`unset TREN_HOME` した上で本 env.sh を source する。
 
 ---
 

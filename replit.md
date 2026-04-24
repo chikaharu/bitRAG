@@ -28,6 +28,14 @@
 - Plotters: `x_label_area_size(0).y_label_area_size(0)` + `disable_mesh()` / caption禁止
 - Rust修正タスクは `cargo build` (or `rustc`) のpass/failを必ず結果に明示 — fail時はエラー出力(stderr末尾)、pass時は実行ファイル/成果物パスを残す
 
+## tren scheduler
+
+- 本体: `artifacts/bitrag/scheduler/` (in-repo single source of truth, Task #21 で確定)
+- 有効化: `source artifacts/bitrag/scheduler/env.sh` (target/release が無ければ初回 source 時に `cargo build --release` を自動実行)
+- 過去 Task #14 で `~/UTILITY/tren/` に退避した方針は **撤回**: agent 隔離環境では `~/UTILITY/` が見えず build 不能だったため
+- 旧 `~/UTILITY/tren/` を残している場合は drift の元 (削除推奨)。手元と agent 環境はリポジトリ内ソースだけが正
+- Task #21 採用案: A (un-retire / リポジトリに戻す) — B/C は外部リポ URL が無いため不可
+
 ## OODA サイクル運用
 
 すべての実験/タスクは下記サイクルを 1 周以上回す。雛形は `artifacts/bitrag/OODAテンプレート.md`、履歴は `artifacts/bitrag/OODA_history.json` に追記する。
