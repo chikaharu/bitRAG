@@ -1,0 +1,13 @@
+[package]
+name = "experiment-207-rustc-graft-repair"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "e207-rustc-graft"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3

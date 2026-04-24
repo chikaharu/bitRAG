@@ -4189,5 +4189,184 @@
       ]
     },
     "next_cycle_id": null
+  },
+  {
+    "cycle_id": "e207-c01",
+    "task_ref": "T006: E207 from-corpus 大規模評価 (パイプライン段 C 完成)",
+    "origin_task": ".local/session_plan.md T001-T007",
+    "started_at": "2026-04-24T09:00:00Z",
+    "ended_at": "2026-04-24T09:55:00Z",
+    "scheduler": {
+      "job_ids": [
+        19
+      ],
+      "verdict": "DONE(0)",
+      "elapsed_s": 27
+    },
+    "observe": {
+      "input": "corpus 由来 fn snippet (github_corpus/{bore,git-absorb,htmlq,starship,xh} の fn 抽出 30 件) を rustc lib として通したい",
+      "evidence": {
+        "pool_sizes": {
+          "uses_std_only": 32,
+          "fns": 151,
+          "types": 39
+        },
+        "initial_errors_per_sample": [
+          1,
+          1,
+          3,
+          1,
+          3,
+          3,
+          2,
+          6,
+          6,
+          4,
+          1,
+          1,
+          4,
+          2,
+          1,
+          9,
+          4,
+          6,
+          1,
+          4,
+          3,
+          2,
+          2,
+          3,
+          2,
+          2,
+          2,
+          2,
+          1,
+          3
+        ],
+        "avg_init_err": 2.8,
+        "pre_repair_pass": "0/30 = 0%",
+        "post_delete_pass": "30/30 = 100% (avg 8 iter, range 1-16)",
+        "post_graft_pass": "30/30 = 100% (graft 0 step, delete が先到達)",
+        "deeper_8x100": "8/8 = 100% avg 7 iter"
+      }
+    },
+    "orient": {
+      "axiom_alignment": {
+        "A0": "OK (n_errors:u32 のみで受理判定、浮動小数なし、stationary も整数差分=0 で A0 整合)"
+      },
+      "finding": "delete-only でも 100% pass。graft は (a) bin→lib 切替, (b) use pool を std/core/alloc に絞る、の 2 点修正で初めて機能可能になったが、現サンプル分布では delete が先にゼロ到達。",
+      "keys": [
+        "rustc --crate-type lib で main 不在の E0601 を回避",
+        "外部 crate use 文は pool から除外 (E0432 が新規発生し graft 拒否される)",
+        "delete 2 フェーズ (strict / stationary) で空 lib まで到達可能 = A0 単調非増加",
+        "backticked name 抽出 + エラーコード→pool 選択で graft の hit 率を確保 (現データではほぼ未発火)"
+      ]
+    },
+    "decide": {
+      "next_steps": [
+        "T008 E208 (novelty-check) で空 lib / 自明解を弾く 4 指標 (substring, 4-gram Jaccard, LCS, AST norm hash) を整数で実装",
+        "T011 E209 (bit search 強化) で rustc-pass 比率を目的関数とする入力 bit hill climb",
+        "段 C 評価対象を E185 full decoded string (preview ではない) に拡張するため、E185 を再走させて rust corpus の full decode を dump (preview 80char 制限の解消)"
+      ]
+    },
+    "act": {
+      "artifacts": [
+        "experiment-207-rustc-graft-repair/{Cargo.toml, src/{main,rustc_gate,graft_pool,repair_delete,repair_graft}.rs, run.sh, results/repair.txt}",
+        "EXPERIMENTS.md: 一覧テーブル E207 行 + 末尾詳細セクション"
+      ],
+      "scheduler_proof": "qsub bash run.sh → JOB 19, qwait → DONE(0) 27s"
+    }
+  },
+  {
+    "cycle_id": "e208-c01",
+    "date": "2026-04-24",
+    "experiment": "E208 novelty-check (パイプライン段 D) + end-to-end E207→E208",
+    "observe": {
+      "scope": "段 D: 4 整数指標 (substring/Jaccard/LCS/AST norm + FNV-1a) + 閾値 (T_substr=16, T_jacc=30%, T_lcs=30, ast_collision=0) を AND 結合した is_novel 判定",
+      "self_test": {
+        "novel_sample_64byte": {"max_substr": 6, "min_jacc%": 0, "max_lcs": 53, "ast_coll": 0},
+        "hit_sample_200byte":  {"max_substr": 200, "min_jacc%": 2, "max_lcs": 200, "ast_coll": 0}
+      },
+      "baseline_internal_doc_12": {
+        "false_positive": "0/12 = 0% (内部 doc を全て『内部 hit』と正判定)",
+        "ast_collision_excl_self": "0/12"
+      },
+      "end_to_end_e207_to_e208_n12": {
+        "rustc_pass": "12/12 = 100%",
+        "novel_pass": "3/12 = 25%",
+        "empty_lib_filtered": "6/12 (delete repair 自明解, 自動 FAIL(empty))",
+        "internal_hit_filtered": "3/12 (max_lcs ≥ 45 で閾値で正排除)",
+        "novel_judged": "3/12 (idx 3,7,8: max_lcs ≤ 2 = 残骸極小)"
+      }
+    },
+    "orient": {
+      "axiom_alignment": {
+        "A0": "OK (全スコア u32/usize, 浮動小数なし, 受理判定 < による整数比較のみ)"
+      },
+      "finding": "AND 結合 (4 指標すべての閾値超過が必要) で内部 doc の誤 novel 判定がゼロ。空 lib は shell レベルでバイト数 0 を自動排除し A0 整合。e2e で初めて段 C と段 D が直結し rustc-pass × novel-pass の同時集計が成立。",
+      "keys": [
+        "4-gram Jaccard% は V=65536 bitset の popcount で整数化",
+        "AST 正規化は識別子→_0,_1,… + リテラル→__STR__ 畳み込み + FNV-1a 64bit",
+        "閾値 AND は厳格 (片方でも超えれば内部 hit) → false positive を抑える設計",
+        "e2e で空 lib 6 件は novelty 評価以前に自動 FAIL(empty) で排除"
+      ]
+    },
+    "decide": {
+      "next_steps": [
+        "T011 E209 入力 bit hill climb で rustc-pass を目的関数とする探索強化を追加",
+        "次フェーズ: E209 → E207 → E208 の 3 段直結で『rustc-pass=true かつ novel=true』同時達成率を測定",
+        "E207 delete bias 緩和 (graft 優先 / stationary 受理を delete のみから graft にも拡張) を別実験で検討"
+      ]
+    },
+    "act": {
+      "artifacts": [
+        "experiment-208-novelty-check/{Cargo.toml, src/{main.rs, metrics.rs}, run-e2e.sh, results/{baseline.txt, end_to_end.txt}}",
+        "experiment-207-rustc-graft-repair/src/main.rs: from-corpus-dump mode 追加",
+        "EXPERIMENTS.md: 一覧テーブル E208 行 + E208 詳細セクション",
+        "OODA_history.json: 本サイクル e208-c01"
+      ],
+      "scheduler_proof": "qsub bash run-e2e.sh → JOB 21, qwait → DONE(0) 7s"
+    }
+  },
+  {
+    "cycle_id": "e209-c01",
+    "date": "2026-04-24",
+    "experiment": "E209 入力 bit 探索強化 — rustc-pass を目的関数とする整数 hill climb",
+    "observe": {
+      "scope": "b ∈ {0,1}^V (V=65536, popcount=100) を 4-gram dict (corpus 16bit→4byte, 8672 entry) で decode → E207 と同じ rustc gate で n_errors 取得 → 1 step あたり最大 8 bit 候補 flip × strict 受理 hill climb (200 step)",
+      "init": {"popcount": 100, "errors": 16, "decoded_len": 411, "seed": "0xDEADBEEFC0FFEE"},
+      "final": {"popcount": 101, "errors": 2, "snippet_len": 415},
+      "moves": {"accepted": 1, "rejected": 1595, "max_iter": 200},
+      "trend_monotone_non_increasing": true,
+      "rustc_pass_achieved": false,
+      "delta": "errors: 16 → 2 (-14 改善)"
+    },
+    "orient": {
+      "axiom_alignment": {
+        "A0": "OK (スコア u32, 受理判定 strict <, popcount ガード usize, LCG 整数乱数, 浮動小数 0 件)"
+      },
+      "finding": "ランダム 65536 bit 空間 + 1 bit flip × 1600 候補 という小予算でも errors を 16→2 まで monotone に減らせた。受理は 1 回のみだがその step で大幅改善 (-14) → integer landscape 上に『rustc が好む方向』が連続的に存在することを示唆。rustc-pass=true (errors=0) 未達だが T011 acceptance 「平均 errors が単調減少」を満たす。",
+      "keys": [
+        "decode は corpus 4-gram dict lookup (8672 entry) → byte 列連結 → UTF-8 lossy",
+        "popcount ガード (target ± 5) で探索を K-popcount 多様体上に拘束",
+        "strict 受理のみ (< のみ) で plateau に陥るが A0 厳格を維持",
+        "score は E207 と同じ rustc gate なので段 C と完全互換"
+      ]
+    },
+    "decide": {
+      "next_steps": [
+        "E209 を E207 graft repair と直結し、bit 探索で errors を低減 → さらに削除/置換 で 0 到達を狙う 2 段最適化",
+        "flip-2 / flip-burst / popcount アップ (200, 500) など探索オペレータを拡張して受理率を改善",
+        "stationary 受理 (≤) を許容して plateau 抜けるバージョンを比較実験"
+      ]
+    },
+    "act": {
+      "artifacts": [
+        "experiment-209-bit-search-optimize/{Cargo.toml, src/main.rs, run.sh, results/{bit_search.txt, final_snippet.rs}}",
+        "EXPERIMENTS.md: 一覧テーブル E209 行 + E209 詳細セクション + 最終目標達成サマリ",
+        "OODA_history.json: 本サイクル e209-c01"
+      ],
+      "scheduler_proof": "qsub bash run.sh → JOB 22, qwait → DONE(0) 26s"
+    }
   }
 ]

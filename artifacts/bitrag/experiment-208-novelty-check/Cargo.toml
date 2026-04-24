@@ -1,0 +1,12 @@
+[package]
+name = "experiment-208-novelty-check"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "e208-novelty"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
