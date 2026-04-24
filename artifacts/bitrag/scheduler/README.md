@@ -109,6 +109,10 @@ n 回目の `qsub` には `id = n` が振られるので、root → row 1 → ro
   `TREN_AUTOGC_INTERVAL_SECS=<n>` で上書きできます。
   自動掃除は **同じ親ディレクトリの兄弟だけ** が対象なので、より広い範囲を
   まとめて掃除したいときは引き続き `qworkdir --gc` (§4.8) を使います。
+- 自動掃除で消した sibling のうち **直近 16 件** は wrapper が
+  `<workdir>/autogc_log` に `<unix_ts_secs> <path>` 形式 1 行ずつ追記し、
+  `qstat` の末尾に「Recently auto-cleaned」セクションとして UTC タイムスタンプ付きで
+  表示します (§4.5)。stderr ログを掘らなくても掃除が走っていることを確認できます。
 
 ---
 
@@ -218,9 +222,20 @@ BIT_ADDR   DPTH STATE          PID          CMD
 1             0 DONE(0)        12345        sleep 1
 10            1 RUNNING        12678        make stage2
 11            1 WAITING                     echo deferred
+
+Recently auto-cleaned (last 2):
+  2026-04-24T10:11:09Z  /tmp/demo/.tren-deadbeef0000feeb
+  2026-04-24T10:09:42Z  /tmp/demo/.tren-cafef00d12345678
 ```
 
 BFS 順 (= bit_addr を ID にしたときの数値順) で並びます。
+
+末尾の `Recently auto-cleaned` セクションは、wrapper のバックグラウンド
+auto-GC (§3) が直近で消した sibling `.tren-*` ディレクトリを新しい順に
+最大 16 件表示します。掃除が一度も走っていない wrapper では出ません。
+情報源は `<workdir>/autogc_log` (1 行 = `<unix_ts_secs> <path>`) で、
+wrapper シャットダウン時には workdir ごと消えるため、再起動後は履歴が
+リセットされます。
 
 ### 4.6 `qdel` — ジョブを kill
 

@@ -510,9 +510,17 @@ fn sweep_siblings(parent: &Path, self_workdir: &Path) {
         if !(p.join("port").is_file() && p.join("pid").is_file()) { continue; }
         if tren::wrapper_alive(&p) { continue; }
         match fs::remove_dir_all(&p) {
-            Ok(()) => eprintln!(
-                "[tren-wrapper] auto-gc removed stale workdir: {}", p.display()
-            ),
+            Ok(()) => {
+                eprintln!(
+                    "[tren-wrapper] auto-gc removed stale workdir: {}", p.display()
+                );
+                if let Err(e) = tren::record_autogc_removal(self_workdir, &p) {
+                    eprintln!(
+                        "[tren-wrapper] auto-gc failed to record removal of {}: {}",
+                        p.display(), e
+                    );
+                }
+            }
             Err(e) => eprintln!(
                 "[tren-wrapper] auto-gc failed to remove {}: {}", p.display(), e
             ),

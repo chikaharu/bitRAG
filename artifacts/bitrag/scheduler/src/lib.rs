@@ -46,6 +46,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const WORKDIR_PREFIX: &str = ".tren-";
 
+/// Filename, inside the wrapper's `.tren-<uuid>/`, that records recent
+/// background auto-GC removals so external tools (e.g. `qstat`) can
+/// surface them. One line per removed sibling, format
+/// `<unix_ts_secs> <path>`. Capped to [`AUTOGC_LOG_MAX`] entries.
+pub const AUTOGC_LOG_NAME: &str = "autogc_log";
+
+/// Maximum number of recent auto-GC removals retained in
+/// `<workdir>/autogc_log`. Older entries are dropped FIFO.
+pub const AUTOGC_LOG_MAX: usize = 16;
+
 /// Convert a binary-heap node ID into its bit_addr string (used as
 /// directory name). ID 1 → "1"; ID 5 → "101".
 pub fn id_to_bit_addr(id: u64) -> String {
@@ -245,6 +255,78 @@ pub fn list_nodes(workdir: &Path) -> io::Result<Vec<String>> {
     // sort by ID (i.e. numerically by parsed binary)
     out.sort_by_key(|a| bit_addr_to_id(a).unwrap_or(0));
     Ok(out)
+}
+
+// ─── Auto-GC log (background sibling cleanups) ────────────────────────────
+
+/// Append a removal record to `<workdir>/autogc_log` and truncate the file
+/// to the last [`AUTOGC_LOG_MAX`] entries. Each record is a single line
+/// `<unix_ts_secs> <path>` so consumers can parse with one `splitn(2, ' ')`.
+///
+/// Called by the wrapper's background sweeper every time it successfully
+/// removes a stale sibling workdir. Only the wrapper writes this file, so
+/// no cross-process locking is needed; the worst a concurrent reader sees
+/// is a slightly older snapshot.
+pub fn record_autogc_removal(workdir: &Path, removed: &Path) -> io::Result<()> {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut lines = read_autogc_log_lines(workdir);
+    lines.push(format!("{} {}", secs, removed.display()));
+    while lines.len() > AUTOGC_LOG_MAX {
+        lines.remove(0);
+    }
+    let mut body = lines.join("\n");
+    body.push('\n');
+    fs::write(workdir.join(AUTOGC_LOG_NAME), body)
+}
+
+fn read_autogc_log_lines(workdir: &Path) -> Vec<String> {
+    match fs::read_to_string(workdir.join(AUTOGC_LOG_NAME)) {
+        Ok(s)  => s.lines().filter(|l| !l.is_empty()).map(str::to_string).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Read recent auto-GC removals recorded by the wrapper. Returns
+/// `(unix_ts_secs, path)` pairs in oldest-first order. Returns an empty
+/// vec when no log file exists or it is unreadable.
+pub fn read_autogc_log(workdir: &Path) -> Vec<(u64, String)> {
+    read_autogc_log_lines(workdir)
+        .into_iter()
+        .filter_map(|line| {
+            let mut it = line.splitn(2, ' ');
+            let ts   = it.next()?.parse::<u64>().ok()?;
+            let path = it.next()?.to_string();
+            Some((ts, path))
+        })
+        .collect()
+}
+
+/// Format a Unix timestamp (seconds since epoch) as
+/// `YYYY-MM-DDTHH:MM:SSZ` UTC. Falls back to `"@<secs>"` if the libc
+/// conversion fails.
+pub fn format_unix_ts_utc(secs: u64) -> String {
+    unsafe {
+        let t: libc::time_t = secs as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::gmtime_r(&t, &mut tm).is_null() {
+            return format!("@{}", secs);
+        }
+        let mut buf = [0u8; 32];
+        let fmt = b"%Y-%m-%dT%H:%M:%SZ\0";
+        let n = libc::strftime(
+            buf.as_mut_ptr() as *mut libc::c_char,
+            buf.len(),
+            fmt.as_ptr() as *const libc::c_char,
+            &tm,
+        );
+        if n == 0 {
+            return format!("@{}", secs);
+        }
+        String::from_utf8_lossy(&buf[..n]).into_owned()
+    }
 }
 
 // ─── State enum ────────────────────────────────────────────────────────────
