@@ -38,11 +38,13 @@ dyadic ensemble シリーズ (E152〜E160) の全実験を3コーパス横断で
 | E176c | AND 合成の R 感度分析 (R∈{2,4,8,16,32} × 3 コーパス = 15 ジョブ qsub) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E176d | F2 制約付き AND で b_and popcount を絞る (row-space 投影 / null 補 / popcount=k greedy 削除) | — | — | — | 法律@8・Rust@16・Mixture@20 |
 | E176e | コア bit (k=50/100/200) の 4-gram 解読 + tf-idf 識別力 + ハイブリッド (E176b モジュールタグ ∪ コア bit) 入力 b' の argmax 検証 | 100% / 100% / 100% (core/hybrid 両方) | 100% / 100% / 100% | 100% / 100% / 100% | 法律@8・Rust@16・Mixture@20 |
-| E206a | gap 整数線形予測式 (E182 4 特徴 → 4 整数係数 c_j / D_j + e, train=Rust@16+Mix@32, test=Law@*) | — | — | — | 3 corpus × NDOC∈{8,16,32} 学習/未学習切分 |
+| E203  | セグメント循環シフトでの『勝つ g』追跡 (内容由来 vs 位置由来 切分) | n/a | orig 不変 / g 変動 (内容由来 確定) | orig 不変 / g 変動 (内容由来 確定) | GitHubRust NDOC=16・Mixture NDOC=32 / rotate k∈{0..15} |
+| E204  | 勝者セグメント特徴 (pop_doc / unique_bits / ham_max / pop_b̂) + gap の rotate 不変性検証 | n/a | ALL? = YES (4 特徴 + gap 完全不変) | ALL? = YES (4 特徴 + gap 完全不変) | rotate k∈{0,4,8,12} |
+| E206a | gap 整数線形予測式 (E182 4 特徴 → 4 整数係数 c_j / D_j + e, train=Rust@16+Mix@32, test=MixN20) | TRAIN=L1 18479 (MAE_int 384) | sign 一致 = 16/16 (TRAIN) | TEST MixN20: sign 一致 20/20 (100%), MAE=1196 / 学習係数 c=(3648,819,−2952,−10), D=(11913,1002,16230,31463), e=−1491 | 3 corpus × NDOC∈{8,16,20,32} 学習/未学習切分 |
 | E206b | Sign2 多平面 (B+/B−/B*) bitRAG 統合: 符号付き AND + Spare マスク差 + Stage C(E183/E180) + popcount=50 greedy prune + ablation×ノイズ sweep | 100% | 100% | 100% | 3 corpus × NDOC∈{8,16,24,32} self-recall + ノイズ sweep |
 | E206c | prune popcount sweep — 「retrieval を壊さない最小フィンガープリント」探索 (タスク #66: target_pop ∈ {20,50,100,200,500}+NONE / タスク #70 拡張: target_pop ∈ {1,2,5,10,15,20}+NONE) | 100% | 100% | 100% | 3 corpus × NDOC∈{8,16,24,32} × (#66:5 + #70:6 target) |
-| E184  | パッチワーク (b_AND_g ~100bit を OR/AND/XOR/DIFF で全 C(N,k) 合成, k=2..5) と新規性測定 | — | — | — | 法律@8・Rust@16・Mixture@20 |
-| E185  | bitset → 文字列 beam-search デコーダ (4-gram chain 制約, HIT_W=10/MISS_W=1, B=128, L_MAX=200, TOPK_NEXT=8, 整数スコアのみ A0) | — | — | — | 法律@8・Rust@16・Mixture@12 |
+| E184  | パッチワーク (b_AND_g ~100bit を OR/AND/XOR/DIFF で全 C(N,k) 合成, k=2..5) と新規性測定 | novel=100% (全 op×k) | novel=100% (全 op×k) | novel=100% (全 op×k) | 法律@8・Rust@16・Mixture@20 |
+| E185  | bitset → 文字列 beam-search デコーダ (4-gram chain 制約, HIT_W=10/MISS_W=1, B=128, L_MAX=200, TOPK_NEXT=8, 整数スコアのみ A0) | μJacc=436/170702 (0.3%) | μJacc=1374/50607 (2.7%), rustc errs ≈ 2 / doc | μJacc=919/210726 (0.4%) | 法律@8・Rust@16・Mixture@12 |
 
 > **E206 番号衝突解消**: 当初「E206」は #49 の Sign2 多平面 (`experiment-206-sign2-multiplane-bitrag/`) と #59 の gap 線形予測式 (`experiment-206-gap-prediction-formula/`) の両方に振られていた。本リポジトリでは前者を **E206b**, 後者を **E206a** と呼び分ける (ディレクトリ名は履歴互換のため `experiment-206-*` のまま据え置き)。
 >
