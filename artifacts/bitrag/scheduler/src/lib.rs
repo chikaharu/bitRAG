@@ -122,6 +122,11 @@ pub fn read_wrapper_pid(workdir: &Path) -> io::Result<u32> {
 
 /// Locate workdir from `cwd`; if absent, spawn `tren-wrapper` in `cwd` and
 /// poll for the new workdir to appear. Returns the workdir path.
+///
+/// The wrapper inherits the parent process's environment, so setting
+/// `TREN_IDLE_TIMEOUT=<sec>` (typically via `env.sh`) is enough to make
+/// the freshly-spawned wrapper auto-shut down after that many idle
+/// seconds. See `tren-wrapper --help` for the equivalent CLI flag.
 pub fn ensure_workdir(cwd: &Path, wrapper_bin: &Path) -> io::Result<PathBuf> {
     if let Some(p) = find_workdir(cwd) {
         if wrapper_alive(&p) { return Ok(p); }

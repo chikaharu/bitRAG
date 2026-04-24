@@ -16,6 +16,14 @@
 //!   command (after dependencies finish), writes per-node files, then
 //!   pushes a state-change event to all matching subscribers via UDP.
 //!
+//! Idle timeout
+//! ------------
+//! With `--idle-timeout <sec>` (or via the `TREN_IDLE_TIMEOUT` env var),
+//! the wrapper auto-shuts down once *every* allocated node has reached a
+//! terminal state (DONE/FAILED) **and** no client message has arrived for
+//! the configured number of seconds. A value of `0` disables the feature
+//! (the historical "stay up until SIGTERM/QUIT" behaviour).
+//!
 //! Recursive sparse binary tree
 //! ---------------------------
 //! Allocation is BFS by sequence: the n-th SUBMIT becomes node id `n`, so
@@ -31,7 +39,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tren::{
     bind_free_udp, decode_text, fresh_token, id_to_bit_addr, node_dir,
@@ -63,6 +71,14 @@ extern "C" fn handle_sig(_: libc::c_int) {
 fn main() {
     install_signal_handlers();
 
+    let idle_timeout = match parse_idle_timeout(std::env::args().skip(1)) {
+        Ok(d)  => d,
+        Err(e) => {
+            eprintln!("[tren-wrapper] {}", e);
+            std::process::exit(2);
+        }
+    };
+
     let cwd = std::env::current_dir().expect("cwd");
 
     // If a live workdir already exists in this exact directory, stop —
@@ -90,12 +106,16 @@ fn main() {
     write_string(&workdir.join("seq"),  "0").expect("write seq");
 
     eprintln!(
-        "[tren-wrapper] up  cwd={}  workdir={}  port={}  pid={}",
-        cwd.display(), workdir.display(), port, std::process::id()
+        "[tren-wrapper] up  cwd={}  workdir={}  port={}  pid={}  idle_timeout={}s",
+        cwd.display(), workdir.display(), port, std::process::id(),
+        idle_timeout.as_secs()
     );
 
     let tree:  Tree   = Arc::new(Mutex::new(HashMap::new()));
     let subs:  SubMap = Arc::new(Mutex::new(HashMap::new()));
+    // Last time we received any client message. Used by the idle-timeout
+    // shutdown check below.
+    let last_activity: Arc<Mutex<Instant>> = Arc::new(Mutex::new(Instant::now()));
 
     // Watcher: periodically reaps finished children and republishes state.
     {
@@ -114,6 +134,11 @@ fn main() {
         match socket.recv_from(&mut buf) {
             Ok((n, src)) => {
                 let msg = String::from_utf8_lossy(&buf[..n]).into_owned();
+                // Any non-empty datagram counts as activity for the
+                // idle-timeout watchdog.
+                if !msg.trim().is_empty() {
+                    *last_activity.lock().unwrap() = Instant::now();
+                }
                 let reply = handle_request(&msg, &workdir, &tree, &subs, src);
                 if let Some(r) = reply {
                     let _ = socket.send_to(r.as_bytes(), src);
@@ -123,6 +148,16 @@ fn main() {
                 if e.kind() == std::io::ErrorKind::WouldBlock
                 || e.kind() == std::io::ErrorKind::TimedOut => {}
             Err(e) => eprintln!("[tren-wrapper] recv error: {}", e),
+        }
+
+        if idle_timeout > Duration::ZERO && should_idle_shutdown(
+            &tree, &last_activity, idle_timeout,
+        ) {
+            eprintln!(
+                "[tren-wrapper] idle timeout ({}s) reached — auto-shutdown",
+                idle_timeout.as_secs(),
+            );
+            SHUTDOWN.store(true, Ordering::SeqCst);
         }
     }
 
@@ -435,6 +470,57 @@ fn kill_node(
     drop(g);
     publish_state(workdir, addr, &s, subs);
     Ok(())
+}
+
+// ─── Idle-timeout helpers ─────────────────────────────────────────────────
+
+/// Parse `--idle-timeout <sec>` (or `--idle-timeout=<sec>`) from CLI args.
+/// Falls back to the `TREN_IDLE_TIMEOUT` env var when absent. `0` (the
+/// default) disables auto-shutdown.
+fn parse_idle_timeout<I: Iterator<Item = String>>(mut args: I) -> Result<Duration, String> {
+    let mut secs: Option<u64> = None;
+    while let Some(a) = args.next() {
+        if a == "--idle-timeout" {
+            let v = args.next().ok_or_else(|| "--idle-timeout needs a value".to_string())?;
+            secs = Some(v.parse().map_err(|e| format!("bad --idle-timeout value '{}': {}", v, e))?);
+        } else if let Some(v) = a.strip_prefix("--idle-timeout=") {
+            secs = Some(v.parse().map_err(|e| format!("bad --idle-timeout value '{}': {}", v, e))?);
+        } else if a == "--help" || a == "-h" {
+            eprintln!("usage: tren-wrapper [--idle-timeout <sec>]");
+            std::process::exit(0);
+        } else {
+            return Err(format!("unknown argument: {}", a));
+        }
+    }
+    if secs.is_none() {
+        if let Ok(v) = std::env::var("TREN_IDLE_TIMEOUT") {
+            let v = v.trim();
+            if !v.is_empty() {
+                secs = Some(v.parse().map_err(
+                    |e| format!("bad TREN_IDLE_TIMEOUT value '{}': {}", v, e)
+                )?);
+            }
+        }
+    }
+    Ok(Duration::from_secs(secs.unwrap_or(0)))
+}
+
+/// Returns `true` when every allocated node is in a terminal state and
+/// the time since the last client message exceeds `timeout`. An empty
+/// tree counts as "all finished" — that is the desired behaviour for a
+/// wrapper that no client ever talked to.
+fn should_idle_shutdown(
+    tree:          &Tree,
+    last_activity: &Arc<Mutex<Instant>>,
+    timeout:       Duration,
+) -> bool {
+    let all_finished = {
+        let g = tree.lock().unwrap();
+        g.values().all(|r| r.state.is_finished())
+    };
+    if !all_finished { return false; }
+    let last = *last_activity.lock().unwrap();
+    last.elapsed() >= timeout
 }
 
 // ─── Reaper loop (housekeeping) ───────────────────────────────────────────
