@@ -1,8 +1,6 @@
 # tren — PWD-local sparse binary-tree job scheduler
 
 `tren` は **常駐デーモンを持たない** ジョブスケジューラです。
-旧 `bitrag-sched` (`scheduler.sock` 前提) は完全に過去のもので、
-このバージョンは
 
 - カレント作業ディレクトリ (PWD) の真下に `.tren-<uuid>/` を作る
 - そこに **UDP 待ち受けの wrapper プロセス** が貼り付く
@@ -10,8 +8,6 @@
 
 という構成になっています。
 このドキュメントは「動かす側が事故らないための最小限のリファレンス」です。
-
-> ⚠️ ルートに残っている `scheduler.sock` / `scheduler.serial` は旧アーキテクチャの遺物で、新 `tren` は触りません。
 
 ---
 
@@ -106,8 +102,6 @@ n 回目の `qsub` には `id = n` が振られるので、root → row 1 → ro
 - `pid` が指す wrapper プロセスが死んでいる workdir は **stale** とみなされ、
   次の `qsub` で削除 → 再作成されます。明示的に掃除したいときは `qworkdir --gc` を使います
   (§4.8 参照)。
-- 旧 `scheduler.sock` / `scheduler.serial` は **使われません**。
-  消しても tren の挙動には一切影響しません。
 
 ---
 
