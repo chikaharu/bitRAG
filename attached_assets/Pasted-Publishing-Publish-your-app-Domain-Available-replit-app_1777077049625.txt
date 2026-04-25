@@ -1,0 +1,192 @@
+Publishing
+Publish your app
+Domain
+Available
+
+.replit.app
+What you're publishing
+bitRAG Routing Operators Viewer
+bitRAG Routing Operators Viewer
+URL
+https://bit-rag-5.replit.app/bitrag-operators/
+Cerebras Chat
+URL
+https://bit-rag-5.replit.app/cerebras-chat/
+bitRAG — Bit Operation Semantic Space
+bitRAG — Bit Operation Semantic Space
+URL
+https://bit-rag-5.replit.app/
+Who can access your app
+Engagement tools
+Enable feedback widget
+Add a feedback widget to the corner of your published app. Review submissions in your inbox and send to Agent for fixes.
+
+"Made with Replit" badge
+Display a "Made with Replit" referral badge on your published app, when someone signs up using your referral link, you earn credits. Learn more.
+
+Adjust settings
+Manually configure machine settings, secrets, ports, and more.
+Plan #14 - Retire the duplicated scheduler code under artifacts/bitrag/scheduler
+#14 - Retire the duplicated scheduler code under artifacts/bitrag/scheduler
+
+What & Why
+
+The job-scheduler code now lives as an independent crate at ~/UTILITY/tren/ (version 0.2.0, with the cwd-local .tren.lock race fix). The old copy at artifacts/bitrag/scheduler/ is still version 0.1.0, lacks the lock fix, and silently drifts every time someone edits one side without the other. Bitrag itself only references artifacts/bitrag/assets/fonts from this directory — the actual scheduler binaries can come from PATH (source ~/UTILITY/tren/env.sh).
+
+Done looks like
+
+artifacts/bitrag/scheduler/ either deleted, or reduced to a thin README pointing at ~/UTILITY/tren/
+Anything in bitrag that still depends on the old scheduler binary path is updated to use the new crate (PATH-based or via $TREN)
+cargo build from ~/UTILITY/tren/ is the single source of truth for q* binaries
+Any leftover ._qsched* and scheduler.sock/scheduler.serial files are gone (see technicalNote.md §5)
+Relevant files
+
+artifacts/bitrag/scheduler/ (entire directory — to be deleted or stubbed)
+~/UTILITY/tren/README.md, ~/UTILITY/tren/technicalNote.md §5 (background on the version drift)
+Any scripts/workflows under artifacts/bitrag/ that hard-code artifacts/bitrag/scheduler/target/release/
+Dependencies
+Diff: README.md
+artifacts/bitrag/EXPERIMENT_TEMPLATE/README.md
+-2
++2
+```bash
+# artifacts/bitrag/ 以下を全スキャン（終了コード 0 = pass、1 = fail）
+artifacts/bitrag/scheduler/lint-poll.sh
+"$TREN/lint-poll.sh"               # source ~/UTILITY/tren/env.sh で $TREN がセット済み
+# 特定実験ディレクトリのみスキャン
+artifacts/bitrag/scheduler/lint-poll.sh artifacts/bitrag/experiment-XXX
+"$TREN/lint-poll.sh" artifacts/bitrag/experiment-XXX
+```
+| チェック項目 | 対応 |
+Preview
+replit.md
+Git
+Commit
+There are no changes to commit.
+Secrets
+Secrets
+Secrets are accessible to anyone who has access to this App. To restrict secret access, you must update App invite permissions. For more information, visit our documentation.
+SESSION_SECRET
+••••••••
+AI_INTEGRATIONS_OPENAI_BASE_URL
+••••••••
+AI_INTEGRATIONS_OPENAI_API_KEY
+••••••••
+AI_INTEGRATIONS_ANTHROPIC_BASE_URL
+••••••••
+AI_INTEGRATIONS_ANTHROPIC_API_KEY
+••••••••
+CEREBRAS_API_KEY
+••••••••
+GITHUB_PERSONAL_ACCESS_TOKEN
+••••••••
+Configurations
+Configurations are similar to secrets, but should only be used for non-sensitive information. They're useful for having a variable that's different between your published app and when testing on Replit.
+Plan #21 - Make tren source available to task agents
+#21 - Make tren source available to task agents
+
+What & Why
+
+Task #14 で scheduler crate が artifacts/bitrag/scheduler/ から ~/UTILITY/tren/ に退避され、リポジトリ内には薄いシム (README.md + env.sh) しか残らなくなった。これにより task agent の隔離環境 (リポジトリのコピーしか見えない) では ~/UTILITY/tren/ が存在せず、qmap / qbind / qclone / qsub などのスケジューラ本体に手が入れられない状態になっている。
+
+実際 Task #16 ("Make qmap / qbind / qclone block until their submitted jobs finish") はこの理由でブロックされている。今後 tren に関わる修正タスクを agent に投げられるようにするため、tren ソースを task agent から触れる状態にする方法を 1 つ確立する。
+
+Done looks like
+
+task agent の隔離環境で、何らかの方法で ~/UTILITY/tren/ (もしくはそれと同等のソースツリー) が利用可能になっている
+その場所で cargo build --release がエラーなく通り、qsub / qstat / qwait / qmap / qbind / qclone などのバイナリが生成される
+既存の tests/smoke.rs 相当が緑である
+agent が編集 → ビルド → テストして、その変更が user の手元の本物の tren にも反映されるパスが文書化されている (例: 「シム化を取りやめてリポジトリ内 single source of truth に戻す」/「post-merge で git clone してくる」/「外部リポを git submodule として追加する」のいずれか)
+artifacts/bitrag/scheduler/README.md に新方針が反映され、Task #14 で書かれた "シム" の説明と矛盾しない状態になっている
+Out of scope
+
+qmap / qbind / qclone をブロックさせる変更そのもの (= Task #16 の本体作業)。本タスクは "agent から触れる状態にする" ところまで
+tren プロトコル (UDP コマンド集合) の仕様変更
+~/UTILITY/tren/ 側の v0.2.0+ ソースを agent 環境にコピーしてくる作業を user に肩代わりさせること (agent 側で完結するパスを選ぶ)
+旧 ._qsched*-... 残骸ディレクトリの掃除
+Steps
+
+方針選定 — 以下のうちどれが現プロジェクトに適合するか調査して 1 つ選ぶ。判断材料 (リポジトリサイズ、build 成果物の扱い、user 手元との同期方法、Task #14 の意図との整合) を replit.md または task コメントに残す。
+A) un-retire (リポジトリ内に戻す): scheduler crate のソースを artifacts/bitrag/scheduler/ に戻し、シムを撤去。~/UTILITY/tren/ 側はリポジトリのソースから rebuild する運用に変える。
+B) post-merge セットアップ: scripts/post-merge.sh で ~/UTILITY/tren/ を作る (git clone もしくはアーカイブ展開) ようにする。リポジトリ内には引き続きシムだけ残す。
+C) git submodule: 外部リポ (例: git@host:tren.git) を vendor/tren/ などに submodule として取り込む。
+採用案の実装 — 選んだ方針に従い、必要なファイル変更を行う。A なら git history (commit 7fc412c5e^) からソースを取り戻して Cargo.toml 等を再配置。B なら post-merge スクリプトに setup ロジックを追加し、scripts/setup-tren.sh 等の補助スクリプトを置く。C なら .gitmodules を追加。
+build & test 通過確認 — agent 環境で cargo build --release と cargo test --release が緑で完走することを確認する。
+ドキュメント更新 — artifacts/bitrag/scheduler/README.md を新方針に合わせて書き直す。Task #14 の "シム" 説明が古くなる場合はその点も明記。env.sh の挙動も整合させる。
+手動受け入れ — 新規ターミナルで source artifacts/bitrag/scheduler/env.sh (もしくは新方針の手順) を踏んで qsub echo hello が想定どおり動くことを目視確認する。
+Relevant files
+
+artifacts/bitrag/scheduler/README.md
+artifacts/bitrag/scheduler/env.sh
+scripts/post-merge.sh
+.replit
+Plan #24 - Consolidated tren cleanup, exit-code, docs, shim, race fix
+#24 - Consolidate tren cleanup, exit-code surfacing, docs refresh, shim retirement, race fix
+
+What & Why
+
+待機 (#22, #23) と未完了 (#17, #19, #20) の 5 タスクを 1 つに集約。tren / scheduler 周りに残った最後のメンテ束を一括で終わらせる。
+
+Done looks like
+
+A. qsub の本当の終了コードを表示 (#17 由来)
+
+qsub が wait 後に [qsub] node <addr> DONE(<code>) / [qsub] node <addr> FAILED(<msg>) を stderr に追加出力
+既存の [qsub] exit=N (0/1) 行はそのまま残す (script の grep 互換)
+README §4.1 (もしくは現行 README の該当節) に新行を追記
+プロセス終了コードのセマンティクス (0/1) は変えない
+B. TOOLS_CATALOG.md セクション 2 の刷新 (#19 由来)
+
+bitrag-sched / daemon.rs / scheduler.sock / start.sh への言及を撤去
+qsub qstat qowner qrun qwait qwait-mark qmap qbind qclone qworkdir lint-poll CascadeGuard env.sh の各サブセクションを現行 cwd-local PWD-local アーキ準拠に書き直す
+ファイルパスは artifacts/bitrag/scheduler/ 配下の現行 crate (Task #21 で復元) を指す
+注: かつての ~/UTILITY/tren/ 言及は廃止 (in-repo single source of truth に統一済み)
+C. experiment スクリプトを scheduler shim から剥がす (#20 由来)
+
+artifacts/bitrag/experiment-*/run.sh|submit.sh|sweep.sh のうち ../scheduler/env.sh を source しているものを、新規 EXPERIMENT_TEMPLATE/run.sh と同じパターン (repo-local artifacts/bitrag/scheduler/env.sh を BASH_SOURCE 経由で解決) に置換
+1〜2 個の experiment で end-to-end でジョブ起動できることを spot-check
+注: in-repo に統一済みのため shim ディレクトリ自体は残すが、ハードコード target/release/... は禁止 (env.sh 経由のみ)
+grep -r 'artifacts/bitrag/scheduler' artifacts/bitrag/experiment-*/ が env.sh source 行のみに収束
+D. 旧 scheduler 残骸ファイルの削除 (#22 由来)
+
+artifacts/bitrag/scheduler/._qsched*-... ディレクトリ群 (約 90 個) を削除
+artifacts/bitrag/scheduler/scheduler.sock, scheduler.serial を削除
+artifacts/bitrag/scheduler/logs/ を削除
+artifacts/bitrag/scheduler/target/ が .gitignore 済みであることを確認 (実体は再ビルドで生成可)
+artifacts/bitrag/scheduler/.gitignore に ._qsched*, scheduler.sock, scheduler.serial, logs/ を追加 (再発防止)
+削除後に cargo build --release と cargo test --release が緑
+E. tren v0.2.0+ race fix の取り込み (#23 由来)
+
+cwd-local .tren-<uuid>/ 生成時に同一 cwd 同時 qsub で workdir が複数できる race を修正
+Cargo.toml の version を 0.2.0 以上に bump
+修正に対する smoke test を tests/smoke.rs に追加し緑
+README もしくは CHANGELOG に v0.2.0 race fix を明記
+Out of scope
+
+tren のアーキ刷新 (現行 cwd-local PWD-local を維持)
+artifacts/bitrag/scheduler/ ディレクトリ自体の削除 (in-repo single source of truth のため残す)
+D. 以外の Rust ソース (Cargo.toml, src/, tests/) 変更は E. のみ許可
+Steps
+
+D (清掃): 残骸ファイル削除 + .gitignore 更新 → cargo build/test が緑であることを確認
+E (race fix): .tren-<uuid>/ 作成のレース修正 + smoke test 追加 + version bump + CHANGELOG
+A (exit code): qsub で NodeState を読んで DONE(code)/FAILED(msg) 行を出力 + README 追記
+C (experiment 移行): ../scheduler/env.sh を直接 source している experiment を新パターンに更新 + spot-check
+B (TOOLS_CATALOG 刷新): セクション 2 を現行アーキ準拠に書き直す
+Relevant files
+
+artifacts/bitrag/scheduler/src/lib.rs
+artifacts/bitrag/scheduler/src/bin/qsub.rs
+artifacts/bitrag/scheduler/src/bin/tren_wrapper.rs
+artifacts/bitrag/scheduler/tests/smoke.rs
+artifacts/bitrag/scheduler/Cargo.toml
+artifacts/bitrag/scheduler/README.md
+artifacts/bitrag/scheduler/.gitignore
+artifacts/bitrag/scheduler/env.sh
+artifacts/bitrag/EXPERIMENT_TEMPLATE/run.sh
+artifacts/bitrag/TOOLS_CATALOG.md
+Dependencies
+Fine-tuning token explanation
+このトークンはFineなんとかだよ
+Just now
+すみません、メッセージだけだと何のことか分からないので教えてください。「Fineなんとか」というのは Fine-tuning 用のトークン、Fireworks のトークン、それとも他の何かでしょうか？
