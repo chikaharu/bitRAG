@@ -7,7 +7,7 @@
 ## 目次
 
 1. [bitrag-core（Rust コアライブラリ）](#1-bitrag-core)
-2. [bitrag-sched（ジョブスケジューラ）](#2-bitrag-sched)
+2. [tren scheduler（ジョブスケジューラ）](#2-tren-scheduler-旧称-bitrag-sched)
 3. [lib/（TypeScript 共有ライブラリ）](#3-lib-typescript-共有ライブラリ)
 4. [実験ユーティリティスクリプト（.mjs）](#4-実験ユーティリティスクリプト)
 5. [その他ユーティリティ](#5-その他ユーティリティ)
@@ -425,7 +425,7 @@ grep '^1:42$' ./processed
 
 **ファイル**: `artifacts/bitrag/scheduler/env.sh`
 
-**概要**: 実験スクリプトの先頭で `source` するだけで `qrun` / `qsub` / `qstat` / `qlog` / `qwait` / `qwait-mark` をフルパスなしで呼び出せるようにする Bash ヘルパー。`SCHEDULER_DIR` と `PATH` を自動設定する。
+**概要**: 実験スクリプトの先頭で `source` するだけで `qsub` / `qstat` / `qlog` / `qwait` / `qwait-mark` / `qmap` / `qbind` / `qclone` / `qowner` / `qworkdir` / `qdel` / `qrun` をフルパスなしで呼び出せるようにする Bash ヘルパー。`$TREN` と `$PATH` を自動設定し、`target/release/qsub` が無ければ初回 `source` 時に `cargo build --release` を自動実行する。
 
 ```bash
 # 実験スクリプト (run.sh) の典型的な使い方
@@ -433,19 +433,20 @@ grep '^1:42$' ./processed
 set -euo pipefail
 cd "$(dirname "$0")"
 
-SCHEDULER_DIR="$(cd "../scheduler" && pwd)"
-source "$SCHEDULER_DIR/env.sh"
+# 推奨: リポジトリルートからの相対 source (Task #21 以降の正本パス)
+source "$(git rev-parse --show-toplevel)/artifacts/bitrag/scheduler/env.sh"
 
-# 以降は qrun をフルパスなしで使用できる
-qrun node experiment.mjs
+# 以降は qsub / qrun をフルパスなしで使用できる
+qsub bash -c 'node experiment.mjs'
 ```
 
 **設定される環境変数**:
 
 | 変数 | 内容 |
 |------|------|
-| `SCHEDULER_DIR` | `env.sh` が置かれているディレクトリの絶対パス |
-| `PATH` | `$SCHEDULER_DIR/target/release` を先頭に追加した PATH |
+| `TREN` | `env.sh` が置かれているディレクトリの絶対パス (=`artifacts/bitrag/scheduler/`) |
+| `TREN_HOME` | `$TREN` と同値 (互換目的) |
+| `PATH` | `$TREN/target/release` を先頭に追加した PATH |
 
 **主な用途**: 実験スクリプトの可読性・移植性向上。フルパス記述を排除し `qsub` / `qrun` / `qstat` などを 1 語で呼び出せるようにする。
 

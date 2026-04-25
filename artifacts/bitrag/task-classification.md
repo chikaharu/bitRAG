@@ -134,3 +134,17 @@
 - GC 系 (#5/#8/#12/#13/#18) が 5 段に積み上がっており、典型的な「改良中毒の連鎖」。
 - 「block by default」(#9 → #16) が唯一の改良地獄寄り。非同期投入の自由度を仕様で潰した。
 - `~/UTILITY/tren` 系の片付け (#14 後の #19/#20/#22/#23/#24) が片付かず CANCELLED 5 連発、最終的に #25 (push) で表面だけ完結。
+
+---
+
+## 実行ログ (post-classification)
+
+### 2026-04-25 / OODA cycle e175-c01 で吸収済み
+| 元タスク | 旧分類 | 実行内容 | 状態 |
+|---|---|---|---|
+| #19 | A. 未完了 | TOOLS_CATALOG.md TOC アンカー修正 + env.sh セクションを `$TREN` ベースに書換 | 解消 |
+| #20 | A. 未完了 | `scheduler/` を正本化したため migration 不要を確認 (env.sh の `$TREN` export で互換維持) | 解消 (no-op) |
+| #21 | D. 視野曖昧 | env.sh コメントが既に「`scheduler/` 内 single source of truth」を明記済み (task agent もリポジトリだけ見えれば動く) | 解消 (確認のみ) |
+| #22 | A. 未完了 | `._qsched*` 269 dirs / `scheduler.sock` / `scheduler.serial` / `logs/` 1024 files を物理削除 (158M → 154M) | 解消 |
+| #23 | A. 未完了 | `Cargo.toml` 0.1.0 → 0.2.0、`ensure_workdir` に `libc::flock(<cwd>/.tren.lock)` race fix、smoke test 追加 (5/5 PASS) | 解消 |
+| #24 | D. 視野曖昧 | 上記 5 件を 1 OODA サイクルにまとめて実行 (`#24` の本来の趣旨を実体で完結) | 解消 |

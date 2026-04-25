@@ -165,7 +165,18 @@ pub fn read_wrapper_pid(workdir: &Path) -> io::Result<u32> {
 
 /// Locate workdir from `cwd`; if absent, spawn `tren-wrapper` in `cwd` and
 /// poll for the new workdir to appear. Returns the workdir path.
+///
+/// Race fix (v0.2.0): two concurrent `qsub` invocations in the same `cwd`
+/// would each see `find_workdir() == None` and each spawn a wrapper,
+/// resulting in two duplicate `.tren-<uuid>/` siblings. To prevent this,
+/// the function takes an exclusive `flock` on `<cwd>/.tren.lock` for the
+/// entire find→spawn→poll critical section. The lock is released
+/// automatically when the `CwdLock` guard goes out of scope. The lock
+/// file itself is a 0-byte sentinel that survives across runs and is
+/// safely re-locked next time; auto-GC ignores it (it does not match the
+/// `.tren-` prefix).
 pub fn ensure_workdir(cwd: &Path, wrapper_bin: &Path) -> io::Result<PathBuf> {
+    let _lock = CwdLock::acquire(cwd)?;
     if let Some(p) = find_workdir(cwd) {
         if wrapper_alive(&p) { return Ok(p); }
         // stale — remove and recreate
@@ -192,6 +203,43 @@ pub fn ensure_workdir(cwd: &Path, wrapper_bin: &Path) -> io::Result<PathBuf> {
             ));
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Cwd-local advisory lock used by `ensure_workdir` to serialize the
+/// find→spawn critical section across concurrent `qsub` processes in the
+/// same working directory. Implemented with `libc::flock(LOCK_EX)` on a
+/// sentinel `<cwd>/.tren.lock` file that is created once and never
+/// removed. The lock is released automatically on `Drop` (file close).
+struct CwdLock {
+    file: fs::File,
+}
+
+impl CwdLock {
+    fn acquire(cwd: &Path) -> io::Result<Self> {
+        let lock_path = cwd.join(".tren.lock");
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)?;
+        use std::os::unix::io::AsRawFd;
+        let fd = file.as_raw_fd();
+        // Block until we can take an exclusive lock; flock auto-releases
+        // when the file descriptor is closed (Drop).
+        let rc = unsafe { libc::flock(fd, libc::LOCK_EX) };
+        if rc != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(CwdLock { file })
+    }
+}
+
+impl Drop for CwdLock {
+    fn drop(&mut self) {
+        use std::os::unix::io::AsRawFd;
+        let _ = unsafe { libc::flock(self.file.as_raw_fd(), libc::LOCK_UN) };
     }
 }
 

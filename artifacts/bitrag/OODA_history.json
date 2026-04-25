@@ -693,5 +693,72 @@
       "scheduler_proof": "qsub bash run.sh → JOB 9, qwait → DONE(0)"
     },
     "next_cycle_id": "e175-c01"
+  },
+  {
+    "cycle_id": "e175-c01",
+    "task_ref": "consolidated-tren-cleanup-execute",
+    "origin_tasks": [19, 20, 21, 22, 23, 24],
+    "datetime_jst": "2026-04-25T11:00+09:00",
+    "observe": {
+      "scope": "task-classification.md で抽出した CANCELLED 残務 (#19/#20/#21/#22/#23/#24) の実行",
+      "before_state": {
+        "scheduler_dir_size_mb": 158,
+        "qsched_residue_dirs": 269,
+        "scheduler_sock": "present",
+        "scheduler_serial": "present",
+        "logs_files": 1024,
+        "scheduler_version": "0.1.0",
+        "tren_lock_race_fix": "absent",
+        "stale_doc_refs": [
+          "TOOLS_CATALOG.md TOC anchor #2-bitrag-sched",
+          "TOOLS_CATALOG.md L436 SCHEDULER_DIR=../scheduler 例 (env.sh が $TREN を export する設計と不整合)"
+        ]
+      },
+      "after_state": {
+        "scheduler_dir_size_mb": 154,
+        "qsched_residue_dirs": 0,
+        "scheduler_sock": "removed",
+        "scheduler_serial": "removed",
+        "logs_files": 0,
+        "scheduler_version": "0.2.0",
+        "tren_lock_race_fix": "present (libc::flock LOCK_EX on <cwd>/.tren.lock in ensure_workdir)",
+        "smoke_tests": "5/5 PASS (smoke_concurrent_qsub_creates_single_workdir 新設で N=6 並列 qsub → .tren-* 厳密 1 件を保証)",
+        "doc_fix": [
+          "TOC anchor を #2-tren-scheduler-旧称-bitrag-sched に修正",
+          "L429-452 env.sh セクションを TREN/TREN_HOME ベースに書換 (SCHEDULER_DIR 例を撤去)"
+        ]
+      }
+    },
+    "orient": {
+      "axiom_alignment": {
+        "no_f32_f64": "verified (新規コードは usize/u32/c_int のみ、libc::flock 戻り値も c_int)",
+        "single_source_of_truth": "artifacts/bitrag/scheduler/ 1 本に統一 (~/UTILITY/tren へのシムは廃止済を再確認)",
+        "destructive_ops_constraint": "git は触らず、純粋なファイル削除と Cargo build のみ"
+      },
+      "key_finding": "task-classification.md で『CANCELLED 5 連発 (#19/#20/#22/#23/#24)』と分類した残務は、実体としては (a) 物理掃除、(b) ドキュメント整合化、(c) v0.1→v0.2 race fix の 3 群に縮約可能。1 OODA サイクルで 6 タスク分の差分を吸収し、改良中毒/視野曖昧の連鎖を 1 commit で清算した。",
+      "regression": false,
+      "comment": "smoke_concurrent_qsub_creates_single_workdir は v0.1.0 では FAIL するはずの新リグレッションガード。今後 ensure_workdir を弄った時に race を踏み抜くと即検知できる。"
+    },
+    "decide": {
+      "factors": ["physical_cleanup", "doc_alignment", "race_fix"],
+      "selected": "3 軸を 1 サイクルに圧縮実行",
+      "next_steps": [
+        "次サイクル候補: experiment-* 配下の run.sh が今も `source ../scheduler/env.sh` で動くか smoke (Task #20 の実体確認)",
+        "scheduler/logs/ を .gitignore に追加して再増殖を防ぐ",
+        "task-classification.md の #19-#24 を『実行済 (e175-c01 で吸収)』として追記更新"
+      ]
+    },
+    "act": {
+      "artifacts": [
+        "artifacts/bitrag/scheduler/Cargo.toml: version 0.1.0 → 0.2.0",
+        "artifacts/bitrag/scheduler/src/lib.rs: ensure_workdir に CwdLock (libc::flock) を導入",
+        "artifacts/bitrag/scheduler/tests/smoke.rs: smoke_concurrent_qsub_creates_single_workdir 追加",
+        "artifacts/bitrag/scheduler/{._qsched*, scheduler.sock, scheduler.serial, logs/*}: 物理削除",
+        "artifacts/bitrag/TOOLS_CATALOG.md: TOC anchor 修正 + env.sh セクション TREN ベース書換",
+        "artifacts/bitrag/OODA_history.json: 本サイクル e175-c01"
+      ],
+      "scheduler_proof": "cargo test --release --test smoke → 5 passed; 0 failed (内 1 件は新規 race fix ガード)"
+    },
+    "next_cycle_id": "e176-c01"
   }
 ]

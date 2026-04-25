@@ -319,3 +319,73 @@ fn smoke_workdir_removed_after_signal_shutdown() {
         drop(sb);
     }
 }
+
+/// v0.2.0 race fix: N concurrent `qsub` invocations in the *same* fresh
+/// cwd (no wrapper pre-existing) must end up sharing exactly one
+/// `.tren-<uuid>/` workdir. Previously each racer would `find_workdir`
+/// → `None` and each spawn its own wrapper, leaving 2+ duplicate
+/// siblings. The `.tren.lock` flock in `ensure_workdir` serializes the
+/// find→spawn critical section.
+#[test]
+fn smoke_concurrent_qsub_creates_single_workdir() {
+    // Fresh sandbox without a pre-spawned wrapper — we let qsub itself
+    // trigger `ensure_workdir`.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "tren-race-{}-{}", std::process::id(), stamp,
+    ));
+    std::fs::create_dir_all(&dir).expect("mkdir race sandbox");
+
+    // Launch N qsub processes in parallel and wait for all of them.
+    const N: usize = 6;
+    let handles: Vec<_> = (0..N).map(|i| {
+        let dir = dir.clone();
+        thread::spawn(move || {
+            Command::new(QSUB)
+                .arg(format!("echo race-{}", i))
+                .current_dir(&dir)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .status()
+                .expect("spawn qsub")
+        })
+    }).collect();
+    for h in handles {
+        let st = h.join().expect("qsub thread");
+        assert!(st.success(), "qsub exit status: {:?}", st);
+    }
+
+    // Count `.tren-*` siblings directly under the sandbox.
+    let mut workdirs: Vec<PathBuf> = Vec::new();
+    for ent in std::fs::read_dir(&dir).expect("read sandbox") {
+        let ent = ent.expect("dirent");
+        let name = ent.file_name();
+        let s = name.to_string_lossy();
+        if s.starts_with(".tren-") && ent.file_type().unwrap().is_dir() {
+            workdirs.push(ent.path());
+        }
+    }
+    assert_eq!(
+        workdirs.len(), 1,
+        "race fix violated: expected exactly 1 .tren-* under {}, got {}: {:?}",
+        dir.display(), workdirs.len(), workdirs,
+    );
+
+    // Tear down: shut the lone wrapper down via UDP QUIT so the test
+    // does not leak processes, then wipe the sandbox.
+    if let Some(wd) = workdirs.first() {
+        if let Ok(port_str) = std::fs::read_to_string(wd.join("port")) {
+            if let Ok(port) = port_str.trim().parse::<u16>() {
+                let _ = tren::udp_request(
+                    port, "QUIT\n", Duration::from_millis(500),
+                );
+            }
+        }
+    }
+    // Give the wrapper a moment to exit before removing the dir.
+    thread::sleep(Duration::from_millis(200));
+    let _ = std::fs::remove_dir_all(&dir);
+}
