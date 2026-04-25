@@ -1,6 +1,10 @@
 # LLM-less 離散勾配降下法の数学的基礎
 ## ― nibble ビット代数による Rust コンパイルエラー修正の定式化 ―
 
+> **v1 凍結 (2026-04-25, e176-c01)**: 凍結核は `THEORY_CORE_v1.md`。
+> 本書は v1 凍結時点の長文版で、本文は変更しない。
+> 以後の検証追記は `THEORY_EVIDENCE_LEDGER.md` に行うこと。
+
 **対象実装:** ensemble29-v3 (experiment-55) · C11 nibble_hash_matrix (experiment-56)  
 **記法規約:** 補題 L\*, 定理 T\*, 系 C\*, 命題 P\* で番号付け  
 **証明スタイル:** 数学的に厳密だが自然言語ベース (Lean/Coq 形式でない)

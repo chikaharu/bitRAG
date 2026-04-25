@@ -148,3 +148,10 @@
 | #22 | A. 未完了 | `._qsched*` 269 dirs / `scheduler.sock` / `scheduler.serial` / `logs/` 1024 files を物理削除 (158M → 154M) | 解消 |
 | #23 | A. 未完了 | `Cargo.toml` 0.1.0 → 0.2.0、`ensure_workdir` に `libc::flock(<cwd>/.tren.lock)` race fix、smoke test 追加 (5/5 PASS) | 解消 |
 | #24 | D. 視野曖昧 | 上記 5 件を 1 OODA サイクルにまとめて実行 (`#24` の本来の趣旨を実体で完結) | 解消 |
+
+### 2026-04-25 / OODA cycle e176-c01 (Task #26) — 理論凍結核 v1 + 検証台帳
+| 対象 | 区分 | 実行内容 | 状態 |
+|---|---|---|---|
+| Task #26 | D. 視野曖昧の予防 | 散逸する 5 本の長文 THEORY_*/MATH_FOUNDATIONS と E166–E175 の検証結果を、新設 1 ファイル (`THEORY_CORE_v1.md`) と検証台帳 1 ファイル (`THEORY_EVIDENCE_LEDGER.md`) に集約。既存 5 本は冒頭 4 行のリダイレクトブロックのみ追加し本文不変。 | 解消 |
+| 副次効果 | F. 改良中毒の予防 | §4 凍結宣言で「v1 本文は不変、差し替えは v2 を新設」を明文化。理論層への重ね書きを構造的に禁止。 | 解消 |
+| 副作用なし確認 | — | `cargo build --release` + `cargo test --release --test smoke` で scheduler 5/5 PASS を再確認 (理論ドキュメント整理がコードに無関係であることの自己監査) | 解消 |

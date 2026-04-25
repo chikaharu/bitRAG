@@ -760,5 +760,74 @@
       "scheduler_proof": "cargo test --release --test smoke → 5 passed; 0 failed (内 1 件は新規 race fix ガード)"
     },
     "next_cycle_id": "e176-c01"
+  },
+  {
+    "cycle_id": "e176-c01",
+    "task_ref": "task-26-theory-closure-v1",
+    "origin_task": 26,
+    "datetime_jst": "2026-04-25T13:00+09:00",
+    "observe": {
+      "scope": "散逸する 5 本の長文 THEORY_*/MATH_FOUNDATIONS と E166–E175 の検証結果を 1 凍結核 + 1 検証台帳に集約",
+      "before_state": {
+        "theory_docs": [
+          "THEORY_FORMALIZATION.md (655L)",
+          "THEORY_LINEAGE.md (397L)",
+          "THEORY_NAND_COMPLETENESS.md (324L)",
+          "THEORY_RUST_CODEGEN.md (296L)",
+          "MATH_FOUNDATIONS.md (655L)"
+        ],
+        "frozen_core": "absent",
+        "evidence_ledger": "absent",
+        "claim_ids_unified": false
+      },
+      "after_state": {
+        "frozen_core": "artifacts/bitrag/THEORY_CORE_v1.md (新設)",
+        "evidence_ledger": "artifacts/bitrag/THEORY_EVIDENCE_LEDGER.md (新設)",
+        "redirect_blocks_inserted": 5,
+        "claim_ids_unified": true,
+        "sha1_pinned": [
+          "THEORY_FORMALIZATION.md = 839ded17d3e06a481c6ad91fd8fd0312a33fe079",
+          "THEORY_LINEAGE.md = 77296508b2711aef883c8a8a31e882141640bf7b",
+          "THEORY_NAND_COMPLETENESS.md = ec049074de58a0a569aa4f1bfa3495b0e3360cfa",
+          "THEORY_RUST_CODEGEN.md = 36300abd1ca95a6e7975ada1224f053e2f4d9c11",
+          "MATH_FOUNDATIONS.md = 31ab066ee8f54f33bb2e6cbe92fc7540ba74c90b"
+        ]
+      }
+    },
+    "orient": {
+      "axiom_alignment": {
+        "no_f32_f64": "verified (新規ドキュメント 2 本は Markdown のみ, コード変更なし)",
+        "single_source_of_truth": "THEORY_CORE_v1.md を理論層の凍結核として 1 本化",
+        "destructive_ops_constraint": "既存 5 本の本文は変更せず、各冒頭にリダイレクトブロック 4 行のみ挿入"
+      },
+      "key_finding": "理論層の散逸 (5 本 × 平均 465 行) は『新規主張なし、既存条文の採録のみ』という制約下で 1 凍結核 + 1 検証台帳の 2 ファイルに整理可能であった。§4 凍結宣言で『v1 本文不変、差し替えは v2 を新設』を明文化することで、改良中毒・視野曖昧化が理論層に再侵入する経路を構造的に閉じた。task-classification.md でいう F (改良中毒) と D (視野曖昧) の理論版予防策。",
+      "regression": false,
+      "comment": "副作用なし確認: scheduler crate の cargo build --release + smoke test 5/5 PASS を再走し、理論ドキュメント整理がコードに何の影響も及ぼさないことを自己監査済。"
+    },
+    "decide": {
+      "factors": ["frozen_core", "evidence_ledger", "redirect_blocks", "claim_id_unification"],
+      "selected": "5 章構成の凍結核 (§1 公理 / §2 主定理 / §3 不変条件 / §4 凍結宣言 / §5 SHA1) + 6 表構成の検証台帳",
+      "next_steps": [
+        "E176 以降の OODA サイクルは THEORY_EVIDENCE_LEDGER.md 表 5 末尾に追記する運用に切替",
+        "新規定理 / 新公理が必要になった時点で THEORY_CORE_v2.md を新設 (v1 は不変)",
+        "scheduler/logs/ の .gitignore 追加 (e175-c01 next_steps 残)"
+      ]
+    },
+    "act": {
+      "artifacts": [
+        "artifacts/bitrag/THEORY_CORE_v1.md (新設)",
+        "artifacts/bitrag/THEORY_EVIDENCE_LEDGER.md (新設)",
+        "artifacts/bitrag/THEORY_FORMALIZATION.md (冒頭リダイレクトブロック挿入)",
+        "artifacts/bitrag/THEORY_LINEAGE.md (冒頭リダイレクトブロック挿入)",
+        "artifacts/bitrag/THEORY_NAND_COMPLETENESS.md (冒頭リダイレクトブロック挿入)",
+        "artifacts/bitrag/THEORY_RUST_CODEGEN.md (冒頭リダイレクトブロック挿入)",
+        "artifacts/bitrag/MATH_FOUNDATIONS.md (冒頭リダイレクトブロック挿入)",
+        "artifacts/bitrag/task-classification.md (e176-c01 実行ログ追記)",
+        "artifacts/bitrag/OODA_history.json (本サイクル e176-c01)",
+        "replit.md (理論ドキュメント階層 1 行追加)"
+      ],
+      "scheduler_proof": "cargo build --release --manifest-path artifacts/bitrag/scheduler/Cargo.toml + cargo test --release --test smoke → 5 passed; 0 failed"
+    },
+    "next_cycle_id": "e177-c01"
   }
 ]

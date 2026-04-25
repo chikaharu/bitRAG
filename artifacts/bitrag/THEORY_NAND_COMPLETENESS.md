@@ -1,5 +1,9 @@
 # bitRAG NAND 完全性証明 (背理法 + Logic-Only 公理 A0 による構成的自明化)
 
+> **v1 凍結 (2026-04-25, e176-c01)**: 凍結核は `THEORY_CORE_v1.md`。
+> 本書は v1 凍結時点の長文版で、本文は変更しない。
+> 以後の検証追記は `THEORY_EVIDENCE_LEDGER.md` に行うこと。
+
 > 上位文書: `THEORY_RUST_CODEGEN.md` (公理層 §1〜§8)
 > 本書: 公理層の上に乗る **回路層** (Task #114)
 

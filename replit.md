@@ -36,6 +36,12 @@
 - 旧 `~/UTILITY/tren/` を残している場合は drift の元 (削除推奨)。手元と agent 環境はリポジトリ内ソースだけが正
 - Task #21 採用案: A (un-retire / リポジトリに戻す) — B/C は外部リポ URL が無いため不可
 
+## 理論ドキュメント階層
+
+- 凍結核 (固定): `artifacts/bitrag/THEORY_CORE_v1.md` — 公理 / 主定理 / 不変条件 / 凍結宣言 / 参照 SHA1。本文は v1 として凍結、差し替えは v2 を新設
+- 検証台帳 (追記専用): `artifacts/bitrag/THEORY_EVIDENCE_LEDGER.md` — claim_id × evidence の表。E176 以降の検証結果はここに追記
+- 長文版 (温存): `THEORY_FORMALIZATION.md` / `THEORY_LINEAGE.md` / `THEORY_NAND_COMPLETENESS.md` / `THEORY_RUST_CODEGEN.md` / `MATH_FOUNDATIONS.md` — 凍結時点の長文として保持、各冒頭にリダイレクトブロックのみ
+
 ## OODA サイクル運用
 
 すべての実験/タスクは下記サイクルを 1 周以上回す。雛形は `artifacts/bitrag/OODAテンプレート.md`、履歴は `artifacts/bitrag/OODA_history.json` に追記する。
