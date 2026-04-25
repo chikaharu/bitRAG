@@ -785,12 +785,19 @@
         "evidence_ledger": "artifacts/bitrag/THEORY_EVIDENCE_LEDGER.md (新設)",
         "redirect_blocks_inserted": 5,
         "claim_ids_unified": true,
-        "sha1_pinned": [
+        "sha1_pre_redirect": [
           "THEORY_FORMALIZATION.md = 839ded17d3e06a481c6ad91fd8fd0312a33fe079",
           "THEORY_LINEAGE.md = 77296508b2711aef883c8a8a31e882141640bf7b",
           "THEORY_NAND_COMPLETENESS.md = ec049074de58a0a569aa4f1bfa3495b0e3360cfa",
           "THEORY_RUST_CODEGEN.md = 36300abd1ca95a6e7975ada1224f053e2f4d9c11",
           "MATH_FOUNDATIONS.md = 31ab066ee8f54f33bb2e6cbe92fc7540ba74c90b"
+        ],
+        "sha1_pinned_at_freeze": [
+          "THEORY_FORMALIZATION.md = d495c497698f9e52d9cff05cd4f4222d54a007b9",
+          "THEORY_LINEAGE.md = 8d014ea5baaad0a851cf6ca04f7204466d0cb0de",
+          "THEORY_NAND_COMPLETENESS.md = 9d7ef12915c1589aa60001f4c1136c7af12bb32e",
+          "THEORY_RUST_CODEGEN.md = ada4a3125a5bcd2565cf050ba6f5e1b071fef7f9",
+          "MATH_FOUNDATIONS.md = decb05b27947fc49347c117225eb930f31acaee1"
         ]
       }
     },

@@ -242,11 +242,15 @@ L2 + L4 (= NAND + 配線) のみで構成される。
 
 | ファイル | SHA1 |
 |----------|------|
-| `artifacts/bitrag/THEORY_FORMALIZATION.md`     | `839ded17d3e06a481c6ad91fd8fd0312a33fe079` |
-| `artifacts/bitrag/THEORY_LINEAGE.md`           | `77296508b2711aef883c8a8a31e882141640bf7b` |
-| `artifacts/bitrag/THEORY_NAND_COMPLETENESS.md` | `ec049074de58a0a569aa4f1bfa3495b0e3360cfa` |
-| `artifacts/bitrag/THEORY_RUST_CODEGEN.md`      | `36300abd1ca95a6e7975ada1224f053e2f4d9c11` |
-| `artifacts/bitrag/MATH_FOUNDATIONS.md`         | `31ab066ee8f54f33bb2e6cbe92fc7540ba74c90b` |
+| `artifacts/bitrag/THEORY_FORMALIZATION.md`     | `d495c497698f9e52d9cff05cd4f4222d54a007b9` |
+| `artifacts/bitrag/THEORY_LINEAGE.md`           | `8d014ea5baaad0a851cf6ca04f7204466d0cb0de` |
+| `artifacts/bitrag/THEORY_NAND_COMPLETENESS.md` | `9d7ef12915c1589aa60001f4c1136c7af12bb32e` |
+| `artifacts/bitrag/THEORY_RUST_CODEGEN.md`      | `ada4a3125a5bcd2565cf050ba6f5e1b071fef7f9` |
+| `artifacts/bitrag/MATH_FOUNDATIONS.md`         | `decb05b27947fc49347c117225eb930f31acaee1` |
+
+> 注: 上記 SHA1 は v1 凍結時 (e176-c01) に冒頭リダイレクトブロック挿入後の値。
+> 凍結前 (リダイレクトブロック挿入前) の値は履歴として `OODA_history.json`
+> e176-c01 サイクルの `before_state.sha1_pre_redirect` に保存する。
 
 > 再算出は `cd artifacts/bitrag && sha1sum THEORY_FORMALIZATION.md
 > THEORY_LINEAGE.md THEORY_NAND_COMPLETENESS.md THEORY_RUST_CODEGEN.md

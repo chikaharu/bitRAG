@@ -96,7 +96,7 @@
 | T7.1 | headScore 値域 [-8, 8] | theorem | `MATH_FOUNDATIONS.md` §7.4 (Cauchy-Schwarz) | verified | 代数的に自明 |
 | L7.2 | XOR キャンセル条件 (popcount(h) = 2) | lemma | `MATH_FOUNDATIONS.md` L377 (改訂版) | verified | 必要十分条件 |
 | T9.1 | nibble hash 均一性 distinct ≥ 150/256 | theorem | E56 (C11 nibble hash 256 入力) | verified | 限界均一性 |
-| T9.2 | nibble hash 近似独立性 |r_Pearson| ≤ 0.05 | theorem | E56 (65536 入力 Pearson) | verified | hash_hi/hash_lo の独立性 |
+| T9.2 | nibble hash 近似独立性 (Pearson 相関係数の絶対値が 0.05 以下) | theorem | E56 (65536 入力 Pearson) | verified | hash_hi / hash_lo の独立性, 数式は `MATH_FOUNDATIONS.md` L481 参照 |
 | T10.1 | エラー数単調非増加 H(s_t) ≤ H(s_{t-1}) | theorem | E55 ensemble29 / E70-XCORR oracle 歩行 | verified | 離散 GD の単調性 |
 | T10.2 | 有限ステップ停止 MAX_STEPS = 25 | theorem | E55 ensemble29 | verified | 停止理由 3 種 (成功 / best=null / 上限) |
 | T10.3 | 探索効率上界 (n ステップ後の期待 AUC) | theorem | E55 ensemble29 AUC 集計 | partial | combined avg AUC = 0.788 (5 件中 3 件が AUC=1.0 の flat) |
