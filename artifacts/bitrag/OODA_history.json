@@ -815,8 +815,8 @@
     },
     "act": {
       "artifacts": [
-        "artifacts/bitrag/THEORY_CORE_v1.md (新設)",
-        "artifacts/bitrag/THEORY_EVIDENCE_LEDGER.md (新設)",
+        "artifacts/bitrag/THEORY_CORE_v1.md (新設; INV-SCHEDULER は code review 指摘で削除)",
+        "artifacts/bitrag/THEORY_EVIDENCE_LEDGER.md (新設; review 指摘で schema 改訂: claim_text 列追加, status 3 値固定, claim_id 1:1 厳格化, A4-add/A6/A7/A8 を本表外に)",
         "artifacts/bitrag/THEORY_FORMALIZATION.md (冒頭リダイレクトブロック挿入)",
         "artifacts/bitrag/THEORY_LINEAGE.md (冒頭リダイレクトブロック挿入)",
         "artifacts/bitrag/THEORY_NAND_COMPLETENESS.md (冒頭リダイレクトブロック挿入)",
@@ -824,9 +824,9 @@
         "artifacts/bitrag/MATH_FOUNDATIONS.md (冒頭リダイレクトブロック挿入)",
         "artifacts/bitrag/task-classification.md (e176-c01 実行ログ追記)",
         "artifacts/bitrag/OODA_history.json (本サイクル e176-c01)",
-        "replit.md (理論ドキュメント階層 1 行追加)"
+        "replit.md (ドキュメント階層 1 行追加 — review 指摘で 1 セクション 1 行に縮小)"
       ],
-      "scheduler_proof": "cargo build --release --manifest-path artifacts/bitrag/scheduler/Cargo.toml + cargo test --release --test smoke → 5 passed; 0 failed"
+      "scheduler_proof": "cargo build --release --manifest-path artifacts/bitrag/scheduler/Cargo.toml + cargo test --release --test smoke → 5 passed; 0 failed (review 修正後にも再確認)"
     },
     "next_cycle_id": "e177-c01"
   }

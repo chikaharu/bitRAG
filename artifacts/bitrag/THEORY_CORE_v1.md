@@ -213,13 +213,6 @@ L2 + L4 (= NAND + 配線) のみで構成される。
 構成する。既存の f32/f64 混入箇所は PG4 監査表
 (`THEORY_NAND_COMPLETENESS.md` 階層 4) で個別管理する。
 
-### claim INV-SCHEDULER — tren scheduler のリポジトリ内単一正本
-
-`artifacts/bitrag/scheduler/` を tren v0.2.0 以降の正本とする
-(Task #21, e175-c01)。`ensure_workdir` の race を `libc::flock` で防ぐ
-不変条件を `tests/smoke.rs::smoke_concurrent_qsub_creates_single_workdir`
-で保証する (5/5 PASS)。
-
 ---
 
 ## §4 凍結宣言 (Freeze Declaration)
