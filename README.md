@@ -6,6 +6,7 @@ Sign2 多平面ハッシュ・ビット集合 PPR を統合した、float を一
 
 ## 関連リポジトリ
 
+- [`chikaharu/bitrag-theorems`](https://github.com/chikaharu/bitrag-theorems) — bitRAG 主定理 MAIN-B (F2 retrieval scaling law)・Lemma T5・Corollary C を独立形で公開した citable companion paper repo。
 - [`chikaharu/bitGradient`](https://github.com/chikaharu/bitGradient) —
   本リポジトリから派生した **Discrete Gradient Descent (DGD)** の
   形式化。bitRAG 主定理 MAIN-B の **Corollary 4** (整数勾配降下) を
